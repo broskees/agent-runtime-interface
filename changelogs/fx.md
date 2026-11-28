@@ -22,5 +22,13 @@
   advisory.
 - `fx` gets the host's environment and the instance's `environment`,
   credentials included, minus only the host's `envPolicy.stripAmbient`.
-- A policy without a mode leaves fx's own; the thread reports fx's `mode`
-  option value as fx names it.
+- A policy without a mode leaves fx's own; the thread reports it, mapped.
+- fx's modes are its permission modes: `ask` (`approval_required`), `auto`
+  or fx 0.0.13's `code` (`auto`) and `full-access` (`full_access`, fx 0.0.14
+  and later). A host's mode sets the matching one before the next prompt,
+  also mid-thread, and is set when a session opens even when fx reports it
+  already, because fx 0.0.13 enforces its saved default until a client sets
+  one. A mode fx lacks is refused with `unsupported`. An earlier build never
+  set fx's mode. `approval_required`, `auto` and `full_access` are declared
+  from the session's start, and follow fx's own modes once a thread shows
+  them.

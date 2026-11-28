@@ -48,3 +48,13 @@ files and the SDK devDependency match this file.
   (read 2026-11-23; v2 is in Preview).
 - Fork: https://agentclientprotocol.com/rfds/session-fork.md (a fork may be
   refused for another working directory).
+- Modes: https://agentclientprotocol.com/protocol/v1/session-modes.md
+  (`session/set_mode` with a mode the session lists; `current_mode_update`)
+  and `.../protocol/v1/session-config-options.md`, "Relationship to session
+  modes" (a client that understands config options uses the `mode` option),
+  read 2026-11-28; the v2 migration guide removes `session/set_mode` and
+  `current_mode_update`. The fake answers `session/set_mode` for a v1
+  session's own modes (`--modes`) and rejects another with invalid params;
+  each session starts in `--modes`'s current mode whenever a response opens
+  it. `--ignore-set <configId>` makes it answer a config change without
+  making it, as an agent that keeps its value.

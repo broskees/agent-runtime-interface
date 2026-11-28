@@ -45,11 +45,11 @@ export class PuppetChannel {
   #alive = true;
   readonly exited: Promise<void>;
 
-  constructor(child: childProcess.ChildProcess, onTurn: (turn: { turnId: string; sessionId: string; prompt: string }) => void) {
+  constructor(child: childProcess.ChildProcess, onTurn: (turn: { turnId: string; sessionId: string; prompt: string; mode: string | null; options: { [configId: string]: unknown } }) => void) {
     this.#child = child;
-    child.on("message", (message: { id?: number; result?: unknown; error?: string; event?: string; turnId?: string; sessionId?: string; prompt?: string }) => {
+    child.on("message", (message: { id?: number; result?: unknown; error?: string; event?: string; turnId?: string; sessionId?: string; prompt?: string; mode?: string | null; options?: { [configId: string]: unknown } }) => {
       if (message.event === "turn") {
-        onTurn({ turnId: message.turnId!, sessionId: message.sessionId!, prompt: message.prompt! });
+        onTurn({ turnId: message.turnId!, sessionId: message.sessionId!, prompt: message.prompt!, mode: message.mode ?? null, options: message.options ?? {} });
         return;
       }
       const pending = message.id === undefined ? undefined : this.#pending.get(message.id);
@@ -120,13 +120,19 @@ export function registerRecording(name: string, frames: readonly RecordedFrame[]
 
 /** A native turn of the fake agent, with one step beyond the kit's: sending any `session/update` as is. */
 export interface FakeNativeTurn extends NativeTurn {
+  /** The mode the agent's session was in when the prompt arrived: its `mode`-category option's value, else its v1 session mode; null without either. */
+  readonly mode: string | null;
+  /** The current value of each of the session's config options when the prompt arrived. */
+  readonly options: { readonly [configId: string]: unknown };
   raw(update: { readonly [key: string]: unknown }): Promise<void>;
 }
 
-function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: string }): FakeNativeTurn {
-  const { turnId, prompt } = turn;
+function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: string; mode: string | null; options: { [configId: string]: unknown } }): FakeNativeTurn {
+  const { turnId, prompt, mode, options } = turn;
   return {
     prompt,
+    mode,
+    options,
     raw: (update) => channel.call("rawUpdate", turnId, update),
     say: (text) => channel.call("say", turnId, text),
     runTool: (tool) => channel.call("runTool", turnId, tool),

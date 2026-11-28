@@ -56,7 +56,33 @@
   `1 - 2`); `status()` gives an advisory after an agent answers another.
 - A policy without a mode enforces none: every permission request goes to
   the host, and the agent keeps its own mode. The thread's `effectiveMode`
-  reports the agent's mode id, from its `mode`-category option or v1
-  `modes.currentModeId` and each update, as the agent names it. A flavor maps
-  the ids it has evidence for (`harnessMode`). A cold resume of a known
+  reports the agent's mode, from its `mode`-category option or v1
+  `modes.currentModeId` and each update, mapped where a flavor has evidence
+  of what its ids mean, else as the agent names it. A cold resume of a known
   thread now records the resume's policy.
+- A host's mode now reaches an agent that offers modes. The driver puts the
+  agent in the matching mode of its own before the next prompt: on create,
+  resume and fork, on a held thread's resume, after a restart, and mid-thread
+  on a turn whose `policy` names a mode. It uses `session/set_config_option`
+  on the agent's `mode`-category option, else v1 `session/set_mode`, and
+  sends nothing while the agent is in that mode already. The thread's
+  `effectiveMode` follows the agent's confirmation, so an agent that keeps
+  or leaves the mode is reported in its own. A mode the agent has none for
+  is refused with `unsupported`, naming the agent's modes. An earlier build
+  never told the agent, so an agent in its own auto or bypass mode never
+  asked while the thread reported the host's `approval_required`. An agent
+  that offers no modes keeps the client-boundary enforcement.
+- Runtime modes are declared from what the agent offers: once a thread's
+  agent shows modes, the ones they map to are `native`, the others off, and
+  `switchInSession` and `sessions.switchRuntimeMode` are on, with
+  `capabilities.updated`.
+- New config field `modeIds`: the agent's own mode id for an ARI runtime
+  mode, for an agent whose modes have other names. An agent mode id named
+  after an ARI mode needs none.
+- `createAcpDriver` flavors describe their agent's modes with `agentModes`,
+  which replaces `policyConfig` and `harnessMode`: the mode ids and what
+  they are, the option that is the mode switch, modes the driver enforces at
+  the client boundary with the agent held in an asking mode, whether the
+  modes are known before a thread shows them (then declared from the
+  session's start), and the modes an agent takes on its command line, fixed
+  for the session's process by its first thread (`launch` gets the mode).

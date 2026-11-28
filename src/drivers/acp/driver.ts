@@ -13,8 +13,8 @@ import { CliTooOldError } from "../../driver-kit/cli-too-old.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
-import type { ConfigValues, JsonSchema } from "../../generated/common.ts";
-import type { ConfigOption, RuntimePolicy } from "../../generated/config.ts";
+import type { JsonSchema } from "../../generated/common.ts";
+import type { ConfigOption } from "../../generated/config.ts";
 import type { CliLaunchManifest, DriverMetadata } from "../../generated/driver.ts";
 import type { CallError } from "../../generated/errors.ts";
 import type { InstanceStatus, ModelCatalog, OpenSessionInput, ProbeResult, UpdateAdvisory } from "../../generated/instance.ts";
@@ -24,7 +24,7 @@ import { ACP_TESTED_PROTOCOL_RANGE, ACP_TESTED_PROTOCOL_VERSIONS, ACP_TESTED_SCH
 import type { AcpBaseConfig } from "../../meta/acp.ts";
 import type { AcpLaunch } from "./connection.ts";
 import { AcpSession } from "./session.ts";
-import type { AcpAgentMode, AcpHarnessMode } from "./session.ts";
+import type { AcpAgentModes } from "./session.ts";
 import { ACP_IDENTITY_VERSION } from "./capabilities.ts";
 
 /** What a flavor sees of one instance. */
@@ -72,17 +72,21 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
   probeTarget(context: AcpFlavorContext<Config>): Promise<AcpProbeTarget>;
   /** Checks run before a session starts, before anything is spawned. */
   beforeSession?(context: AcpFlavorContext<Config>): Promise<void>;
-  /** The command for one agent process of a session. */
-  launch(context: AcpFlavorContext<Config>, input: OpenSessionInput): Promise<AcpLaunch>;
-  adjustCapabilities?(capabilities: Capabilities, config: Config): Capabilities;
-  /** Config values the agent should get for a runtime policy, for agents that enforce a mode through a config option. */
-  policyConfig?(policy: RuntimePolicy, config: Config): ConfigValues;
   /**
-   * The mode a thread whose policy names none runs in, from what the agent
-   * reports, for a flavor whose agent's modes evidence lets it map. Without
-   * it the thread reports the agent's own mode id (`agentModeId`).
+   * The command for one agent process of a session. `mode` is the session's
+   * launch mode, for a flavor whose agent takes its mode on its command line
+   * (`AcpAgentModes.launchModes`): undefined until the session's first thread
+   * names one, and always undefined for other flavors.
    */
-  harnessMode?(agent: AcpAgentMode, config: Config): AcpHarnessMode;
+  launch(context: AcpFlavorContext<Config>, input: OpenSessionInput, mode: string | undefined): Promise<AcpLaunch>;
+  adjustCapabilities?(capabilities: Capabilities, config: Config): Capabilities;
+  /**
+   * What the flavor knows of its agent's own modes, from evidence: which of
+   * the agent's mode ids is which ARI mode. The driver sets the agent's mode
+   * for a host's and reports the agent's mode by it. Without it, an agent
+   * mode id named after an ARI runtime mode is that mode (`ARI_NAMED_MODES`).
+   */
+  agentModes?(config: Config): AcpAgentModes;
   /** Adds or replaces session members the flavor handles differently. */
   decorateSession?(session: AcpSession, context: AcpFlavorContext<Config>): Session;
   /** Adds instance members the flavor has, such as `subProviders`. */
@@ -274,16 +278,15 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
     const id = deriveId({ kind: "session", native: { id: null, strength: "none", ordinal: this.#sessionCount }, identityVersion: ACP_IDENTITY_VERSION, scope: this.id });
     const config = this.#context.config;
     const adjust = this.#flavor.adjustCapabilities?.bind(this.#flavor);
-    const policyConfig = this.#flavor.policyConfig?.bind(this.#flavor);
-    const harnessMode = this.#flavor.harnessMode?.bind(this.#flavor);
+    const agentModes = this.#flavor.agentModes?.(config);
     const session = new AcpSession(
       this.#context.host as HostServices<unknown>,
       {
         maxProtocolVersion: config.maxProtocolVersion,
         forkAcrossDirectories: config.forkAcrossDirectories,
         configDependencies: config.configDependencies,
-        launch: async () => {
-          const launch = await this.#flavor.launch(this.#context, input);
+        launch: async (mode) => {
+          const launch = await this.#flavor.launch(this.#context, input, mode);
           return { ...launch, env: { ...this.#forwardedEnvironment(), ...launch.env } };
         },
         canonicalPath: canonicalDirectory,
@@ -295,8 +298,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
           if (model !== undefined) this.#modelOption = model;
         },
         ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities) => adjust(capabilities, config) }),
-        ...(policyConfig === undefined ? {} : { policyConfig: (policy: RuntimePolicy) => policyConfig(policy, config) }),
-        ...(harnessMode === undefined ? {} : { harnessMode: (agent: AcpAgentMode) => harnessMode(agent, config) }),
+        ...(agentModes === undefined ? {} : { agentModes }),
       },
       input,
       id,

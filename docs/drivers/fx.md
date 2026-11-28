@@ -11,13 +11,41 @@ machine shares the machine's fx login. `fx` gets the host's environment and
 the instance's `environment`, credentials included, minus only what the
 host's `envPolicy.stripAmbient` names (see the [ACP base driver](acp.md)).
 
-## The mode fx reports
+## fx's modes
 
-A policy without `mode` leaves fx's own: the driver answers no permission
-request itself. fx offers a `mode` option; ARI has no evidence of what its
-values mean, so the thread's `effectiveMode` reports the option's value as
-fx names it, as the [ACP base driver](acp.md#the-mode-the-agent-reports)
-does for any agent, or no mode while fx offers none.
+fx's modes are its permission modes, which a public fx client sets for its
+runtime modes (see Sources): `ask` for Supervised, its automatic review for
+Auto (`auto`; fx 0.0.13 calls it `code`), in which fx asks only about what
+it refused itself, and `full-access` (fx 0.0.14 and later) for Full access.
+The driver maps them for the
+[ACP driver's runtime modes](acp.md#runtime-modes-the-agents-own-or-the-client-boundary):
+
+| fx's mode | ARI |
+|---|---|
+| `ask` | `approval_required` |
+| `auto`, `code` | `auto` |
+| `full-access` | `full_access` |
+
+- A host's mode puts fx in the matching mode before the next prompt (its
+  `mode`-category option, else `session/set_mode`), on create, resume and
+  fork and on a turn whose `policy` names a mode.
+- When a session opens, the driver sets the host's mode even when fx
+  reports it already: fx 0.0.13 reports `ask` on a new or loaded session
+  but enforces its saved default until a client sets the mode. A turn that
+  names the mode fx is in sends nothing.
+- A mode fx does not offer is refused with `unsupported`, naming fx's
+  modes: `full_access` on fx 0.0.13, and `auto_accept_edits` and
+  `read_only` on every fx.
+- From the session's start, `runtimePolicy` declares `approval_required`,
+  `auto` and `full_access` `native`, so a host that checks capabilities can
+  start the first thread in any of them. Once a thread shows fx's own modes,
+  the declaration follows them: fx 0.0.13 has no `full-access`, so
+  `full_access` turns off, with `capabilities.updated`.
+- A policy without `mode` leaves fx's own, and the thread's `effectiveMode`
+  reports it, mapped, or no mode while fx offers none.
+
+No fx binary ran; the mode ids and their meaning come from that client
+only.
 
 ## Quirk: the model depends on the provider
 
@@ -109,7 +137,8 @@ with the differences in the last rows.
 | Accepts system / developer context | –/– | agent/first message | `systemPrompt` capability of `session/new` |
 | Can generate summaries | Y | – | Neither ACP version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md)) |
 | ID strength (turn / item / request) | weak/weak/weak | none/weak/weak | ACP has no turn id |
-| Policy enforcement | client-boundary | `client_boundary` | |
+| Switch runtime mode mid-session | – | agent | Declared once a thread shows fx's modes ([fx's modes](#fxs-modes)) |
+| Policy enforcement | client-boundary | agent: `native` for fx's modes, else `client_boundary` | [fx's modes](#fxs-modes) |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
 | Config option dependencies | (not in §1.2) | model `dependsOn` provider | fx's provider and model options, as fx clients configure them |
 
@@ -127,9 +156,11 @@ with `driver_unavailable` naming `fx`, and `openSession` rejects with
 ## Sources
 
 - fx publishes no ACP documentation this driver could find; the launch
-  command (`fx acp`) and the option ids (`provider`, `model`, `mode`,
-  `effort`) come from T3 Code's public fx provider, read for those facts only,
-  at commit `67c442a17e6e5d6c9f768714820cecb5f15d4f9b`:
+  command (`fx acp`), the option ids (`provider`, `model`, `mode`,
+  `effort`) and fx's modes (`ask`, `auto`, `code`, `full-access`, which
+  runtime mode each serves, and fx 0.0.13 enforcing its saved default until
+  a client sets the mode) come from T3 Code's public fx provider, read for
+  those facts only, at commit `67c442a17e6e5d6c9f768714820cecb5f15d4f9b`:
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-fx/src/server/acpSupport.ts and
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-fx/src/settings.ts.
 - fx's release dates: https://github.com/vercel-labs/fx/releases (read on

@@ -60,6 +60,13 @@ export interface AcpDriverConfig extends AcpBaseConfig {
   readonly env: { readonly [name: string]: string };
   /** Arguments that make the executable print its version, for `probe()`. */
   readonly versionArgs: readonly string[];
+  /**
+   * The agent's own mode id for an ARI runtime mode, for an agent whose modes
+   * are not named after ARI's: ARI mode to the agent's id, such as
+   * `{ "approval_required": "ask" }`. A mode id named after an ARI mode needs
+   * no entry.
+   */
+  readonly modeIds: { readonly [ariMode: string]: string };
 }
 
 /** JSON Schema properties of `AcpBaseConfig`, for flavors to reuse. */
@@ -101,13 +108,18 @@ export const ACP_CONFIG_SCHEMA: JsonSchema = {
     args: { type: "array", items: { type: "string" }, description: "Arguments that start the agent in ACP mode on stdio." },
     env: { type: "object", additionalProperties: { type: "string" }, description: "Extra environment variables for the agent. Not for credentials." },
     versionArgs: { type: "array", items: { type: "string" }, description: "Arguments that make the executable print its version." },
+    modeIds: {
+      type: "object",
+      additionalProperties: { type: "string" },
+      description: "The agent's own mode id for an ARI runtime mode, for an agent whose modes are not named after ARI's: ARI mode to the agent's id.",
+    },
     ...ACP_BASE_CONFIG_PROPERTIES,
   },
-  required: ["command", "args", "env", "versionArgs", "maxProtocolVersion", "forkAcrossDirectories", "configDependencies"],
+  required: ["command", "args", "env", "versionArgs", "modeIds", "maxProtocolVersion", "forkAcrossDirectories", "configDependencies"],
   additionalProperties: false,
 };
 
-export const ACP_DEFAULT_CONFIG: AcpDriverConfig = { command: "", args: [], env: {}, versionArgs: ["--version"], ...ACP_BASE_DEFAULTS };
+export const ACP_DEFAULT_CONFIG: AcpDriverConfig = { command: "", args: [], env: {}, versionArgs: ["--version"], modeIds: {}, ...ACP_BASE_DEFAULTS };
 
 export const meta: DriverMeta = {
   kind: "acp",
@@ -126,6 +138,7 @@ export const meta: DriverMeta = {
     args: { label: "Arguments", placeholder: "acp", description: "Arguments that start the agent in ACP mode." },
     env: { label: "Environment", advanced: true },
     versionArgs: { label: "Version arguments", advanced: true },
+    modeIds: { label: "Agent mode ids", description: "The agent's own mode id for each ARI runtime mode, when its modes have other names.", advanced: true },
     ...ACP_BASE_FORM_HINTS,
   },
   testedVersions: {

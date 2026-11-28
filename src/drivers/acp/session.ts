@@ -46,7 +46,7 @@ import type { ConfigChangePlan } from "../../generated/config.ts";
 import type { ProcessExit } from "../../generated/host.ts";
 import type { Thread } from "../../generated/thread.ts";
 import type { HostServices, Session } from "../../runtime.ts";
-import { ACP_EXTENSION, ACP_IDENTITY_VERSION, acpCapabilities, agentTakesSystemPrompt, v1ResumeMethod } from "./capabilities.ts";
+import { ACP_EXTENSION, ACP_IDENTITY_VERSION, ARI_RUNTIME_MODES, acpCapabilities, agentTakesSystemPrompt, v1ResumeMethod } from "./capabilities.ts";
 import { ACP_ERRORS, AcpConnection, callErrorFrom } from "./connection.ts";
 import type { AcpLaunch } from "./connection.ts";
 import type * as V1 from "./generated/v1.ts";
@@ -72,40 +72,160 @@ import {
 } from "./mapping.ts";
 import type { AcpToolCall, AcpVersion } from "./mapping.ts";
 
-/** What an ACP agent reports of its mode for one session: the `mode`-category options it offers, and its v1 `modes.currentModeId`. */
-export interface AcpAgentMode {
-  readonly options: readonly ConfigOption[];
-  readonly modeId: string | undefined;
-}
-
-/** A thread's mode in ARI terms, as far as the agent's report tells; empty when it tells nothing. */
+/** An agent mode in ARI terms: the runtime mode, the interaction mode, or both; empty when nothing is known. */
 export type AcpHarnessMode = Pick<EffectiveMode, "mode" | "interaction">;
 
 /**
- * The agent's own id for its current mode: the value of the select option it
- * offers in the `mode` category (config options supersede v1 modes), else its
- * v1 `modes.currentModeId`; undefined when it reports neither.
+ * What a flavor knows of its agent's own modes. The agent's mode switch is
+ * the select option it offers in the `mode` category (ACP: config options
+ * supersede session modes), else its v1 session modes (`modes`, set with
+ * `session/set_mode`); `optionId` names another option instead. An agent
+ * whose launch fixes its mode (`launchModes`) has no mode switch.
  */
-export function agentModeId(agent: AcpAgentMode): string | undefined {
-  const option = agent.options.find((candidate) => candidate.category === "mode" && candidate.type === "select" && typeof candidate.current === "string");
-  return option === undefined ? agent.modeId : (option.current as string);
+export interface AcpAgentModes {
+  /** Each mode id the agent may offer (a v1 mode id, or a value of its mode option) and what it is in ARI terms. An id not listed keeps its own name. */
+  readonly ids: { readonly [agentModeId: string]: AcpHarnessMode };
+  /** The select option that is the agent's mode switch, whatever its category; the agent's `mode`-category option and v1 modes then mean something else. */
+  readonly optionId?: string;
+  /** Set the host's mode when a session opens even when the agent reports it already, for an agent that enforces another until a client sets one. */
+  readonly setOnOpen?: boolean;
+  /**
+   * ARI runtime modes the agent has no mode for that the driver enforces in
+   * its permission replies, each with the agent mode to hold the agent in
+   * meanwhile (one that asks before it acts): `{ full_access: "default" }`.
+   */
+  readonly clientBoundary?: { readonly [ariMode: string]: string };
+  /** The flavor's evidence says the agent offers these modes, so they are declared before a thread shows the agent's own. */
+  readonly known?: boolean;
+  /**
+   * The ARI runtime modes the agent takes on its command line, for an agent
+   * whose launch fixes its mode for the process. The session's first thread
+   * decides the launch; the agent's ACP modes play no part.
+   */
+  readonly launchModes?: readonly string[];
 }
 
-/** The v1 `modes.currentModeId` of a response that opens a session; v2 has no modes, only config options. */
-function modeIdOf(response: unknown): string | undefined {
+/** The default: an agent mode id named after an ARI runtime mode (`ARI_RUNTIME_MODES`) is that mode. */
+export const ARI_NAMED_MODES: AcpAgentModes = { ids: Object.fromEntries(ARI_RUNTIME_MODES.map((mode) => [mode, { mode }])) };
+
+/** The runtime modes a session declares: each ARI runtime mode it supports and how it is enforced, the interaction modes, and whether a turn can switch. */
+export interface AcpDeclaredModes {
+  readonly modes: ReadonlyMap<string, "native" | "client_boundary">;
+  readonly interactions: readonly string[];
+  readonly switchInSession: boolean;
+}
+
+/** A thread's v1 session modes, from the response that opened its session and each `current_mode_update`. */
+interface SessionModes {
+  current: string | undefined;
+  readonly available: readonly string[];
+}
+
+/** The agent's mode switch for one thread: a config option or its v1 session modes, the values it offers and the current one. */
+interface ModeSwitch {
+  readonly kind: "option" | "modes";
+  /** The option to set, for `option`. */
+  readonly configId: string | undefined;
+  readonly values: readonly string[];
+  readonly current: string | undefined;
+}
+
+/** The v1 `modes` of a response that opens a session; v2 has no modes, only config options. */
+function sessionModesOf(response: unknown): SessionModes | undefined {
   if (typeof response !== "object" || response === null) return undefined;
   const modes = (response as { modes?: unknown }).modes;
   if (typeof modes !== "object" || modes === null) return undefined;
-  const id = (modes as { currentModeId?: unknown }).currentModeId;
-  return typeof id === "string" ? id : undefined;
+  const { currentModeId, availableModes } = modes as { currentModeId?: unknown; availableModes?: unknown };
+  const available = Array.isArray(availableModes) ? availableModes.flatMap((mode) => (typeof (mode as { id?: unknown })?.id === "string" ? [(mode as { id: string }).id] : [])) : [];
+  return { current: typeof currentModeId === "string" ? currentModeId : undefined, available };
 }
 
-/** What the driver enforces for a host's mode, and otherwise the agent's report: its mode id, which ARI maps only where a flavor has evidence. */
-function threadMode(policy: RuntimePolicy, agent: AcpAgentMode, harnessMode: ((agent: AcpAgentMode) => AcpHarnessMode) | undefined): EffectiveMode {
-  if (policy.mode !== undefined) return { mode: policy.mode, interaction: policy.interaction, source: "host" };
-  if (harnessMode !== undefined) return { ...harnessMode(agent), source: "harness" };
-  const id = agentModeId(agent);
-  return id === undefined ? { source: "harness" } : { mode: id, source: "harness" };
+/** The agent's mode switch, by the flavor's knowledge of its modes; undefined when the agent offers none, or its launch fixes its mode. */
+function modeSwitch(options: readonly ConfigOption[], modes: SessionModes | undefined, agentModes: AcpAgentModes): ModeSwitch | undefined {
+  if (agentModes.launchModes !== undefined) return undefined;
+  const option = options.find((candidate) => candidate.type === "select" && (agentModes.optionId === undefined ? candidate.category === "mode" : candidate.id === agentModes.optionId));
+  if (option !== undefined) return { kind: "option", configId: option.id, values: (option.values ?? []).map((value) => value.id), current: typeof option.current === "string" ? option.current : undefined };
+  if (agentModes.optionId === undefined && modes !== undefined) return { kind: "modes", configId: undefined, values: modes.available, current: modes.current };
+  return undefined;
+}
+
+/** An agent mode id in ARI terms: what the flavor knows it to be, else the agent's own name. */
+function harnessModeOf(id: string | undefined, agentModes: AcpAgentModes): AcpHarnessMode {
+  if (id === undefined) return {};
+  return Object.hasOwn(agentModes.ids, id) ? agentModes.ids[id]! : { mode: id };
+}
+
+/** Whether an agent mode is the one a policy names: its runtime and interaction modes (an interaction mode such as `plan` alone fits any runtime mode). */
+function fits(mode: AcpHarnessMode, policy: Pick<RuntimePolicy, "mode" | "interaction">): boolean {
+  if (mode.mode === undefined) return mode.interaction !== undefined && mode.interaction !== "default" && mode.interaction === policy.interaction;
+  return mode.mode === policy.mode && (mode.interaction ?? "default") === policy.interaction;
+}
+
+/** The agent mode the driver holds the agent in for a mode it enforces at the client boundary, when the agent offers it. */
+function clientBoundaryMode(policy: RuntimePolicy, found: ModeSwitch, agentModes: AcpAgentModes): string | undefined {
+  if (policy.mode === undefined || policy.interaction !== "default") return undefined;
+  const held = agentModes.clientBoundary?.[policy.mode];
+  return held !== undefined && found.values.includes(held) ? held : undefined;
+}
+
+/** The agent's mode id for a host's policy: the first of the agent's own that fits, else the one held for a client-boundary mode; undefined when none does. */
+function modeFor(policy: RuntimePolicy, found: ModeSwitch, agentModes: AcpAgentModes): string | undefined {
+  return found.values.find((value) => Object.hasOwn(agentModes.ids, value) && fits(agentModes.ids[value]!, policy)) ?? clientBoundaryMode(policy, found, agentModes);
+}
+
+/** The refusal of a host's mode the agent has no mode for, naming the agent's modes. */
+function noModeFor(policy: RuntimePolicy, found: ModeSwitch, agentModes: AcpAgentModes): { capability: string; message: string } {
+  // A runtime mode the agent has in the default interaction only: the interaction mode is what it lacks.
+  const modeOffered = modeFor({ ...policy, interaction: "default" }, found, agentModes) !== undefined;
+  const capability = modeOffered ? "runtimePolicy.interactionModes" : `runtimePolicy.modes.${String(policy.mode)}`;
+  const offered = found.values.length === 0 ? "none" : found.values.join(", ");
+  const where = found.kind === "option" ? `its ${String(found.configId)} option offers ${offered}` : `its session modes are ${offered}`;
+  return { capability, message: `The ACP agent has no mode for runtime mode ${String(policy.mode)} with interaction ${policy.interaction}: ${where}` };
+}
+
+/**
+ * The runtime modes a mode table supports: the ARI runtime modes its agent
+ * modes map to, enforced by the agent, and its client-boundary modes; the
+ * interaction modes it maps to. `offered` limits it to the agent's own values.
+ */
+function declaredModes(agentModes: AcpAgentModes, offered?: readonly string[]): AcpDeclaredModes {
+  const modes = new Map<string, "native" | "client_boundary">();
+  const interactions = ["default"];
+  if (agentModes.launchModes !== undefined) {
+    for (const mode of agentModes.launchModes) modes.set(mode, "native");
+    return { modes, interactions, switchInSession: false };
+  }
+  const values = offered ?? Object.keys(agentModes.ids);
+  for (const value of values) {
+    if (!Object.hasOwn(agentModes.ids, value)) continue;
+    const mode = agentModes.ids[value]!;
+    if (mode.mode !== undefined && (mode.interaction ?? "default") === "default") modes.set(mode.mode, "native");
+    if (mode.interaction !== undefined && mode.interaction !== "default" && !interactions.includes(mode.interaction)) interactions.push(mode.interaction);
+  }
+  for (const [mode, held] of Object.entries(agentModes.clientBoundary ?? {})) {
+    if (!modes.has(mode) && values.includes(held)) modes.set(mode, "client_boundary");
+  }
+  return { modes, interactions, switchInSession: true };
+}
+
+/**
+ * The mode a thread runs in. With a host's mode and an agent that offers
+ * modes, the agent's own report says it (the host's mode once the agent is in
+ * it); with no agent modes, the host's mode as the driver enforces it at the
+ * client boundary or as the launch fixed it; with no host mode, the agent's
+ * report, mapped, or the mode the session's launch fixed.
+ */
+function threadMode(policy: RuntimePolicy, found: ModeSwitch | undefined, agentModes: AcpAgentModes, launchMode: string | undefined): EffectiveMode {
+  if (policy.mode === undefined) {
+    if (agentModes.launchModes !== undefined) return launchMode === undefined ? { source: "harness" } : { mode: launchMode, interaction: "default", source: "harness" };
+    return { ...harnessModeOf(found?.current, agentModes), source: "harness" };
+  }
+  const host: EffectiveMode = { mode: policy.mode, interaction: policy.interaction, source: "host" };
+  if (found === undefined) return host;
+  const reported = harnessModeOf(found.current, agentModes);
+  if (fits(reported, policy) || (found.current !== undefined && found.current === clientBoundaryMode(policy, found, agentModes))) return host;
+  // The agent is in another mode, such as one it switched to itself; an interaction mode alone keeps the host's runtime mode.
+  return { ...(reported.mode === undefined ? { mode: policy.mode } : {}), ...reported, source: "host" };
 }
 
 /** What a driver built on the ACP base gives each session. */
@@ -113,16 +233,14 @@ export interface AcpSessionSettings {
   readonly maxProtocolVersion: AcpVersion;
   readonly forkAcrossDirectories: boolean;
   readonly configDependencies: { readonly [optionId: string]: readonly string[] };
-  /** Builds the command for one agent process; called again when the process must be restarted. */
-  readonly launch: () => Promise<AcpLaunch>;
+  /** Builds the command for one agent process, in the session's launch mode (`AcpAgentModes.launchModes`); called again when the process must be restarted. */
+  readonly launch: (mode: string | undefined) => Promise<AcpLaunch>;
   /** The canonical form of a directory, so a workspace reached through a symbolic link gives the same thread. */
   readonly canonicalPath: (directory: string) => Promise<string>;
   /** A flavor's changes to the declared capabilities. */
   readonly adjustCapabilities?: (capabilities: Capabilities) => Capabilities;
-  /** Config values a flavor sets from a thread's runtime policy, for agents that enforce a mode through a config option. */
-  readonly policyConfig?: (policy: RuntimePolicy) => ConfigValues;
-  /** A flavor's map from the agent's report to a mode, for a thread whose policy names none. */
-  readonly harnessMode?: (agent: AcpAgentMode) => AcpHarnessMode;
+  /** What the flavor knows of its agent's modes; `ARI_NAMED_MODES` when it knows nothing. */
+  readonly agentModes?: AcpAgentModes;
   /** Told the config options each time the agent sends a new list. */
   readonly onConfigOptions?: (options: readonly ConfigOption[]) => void;
   /** Told the protocol version an agent answered `initialize` with, including one the driver refuses. */
@@ -130,6 +248,8 @@ export interface AcpSessionSettings {
 }
 
 type AcpConfigOption = V1.SessionConfigOption | V2.SessionConfigOption;
+/** What a response that loads a stored session carries that the driver reads (v1 also `modes`). */
+type ResumedSession = { _meta?: { [key: string]: unknown } | null; configOptions?: AcpConfigOption[] | null };
 type ToolCallContent = V1.ToolCallContent | V2.ToolCallContent;
 type SystemPrompt = V1.SystemPrompt | V2.SystemPrompt;
 type FileChanges = ReturnType<typeof toolFileChanges>;
@@ -211,8 +331,8 @@ interface ThreadState {
   readonly nativeId: string;
   readonly cwd: string;
   policy: RuntimePolicy;
-  /** The agent's v1 `modes.currentModeId` for the session, from the response that opened it and each `current_mode_update`. */
-  modeId: string | undefined;
+  /** The agent's v1 session modes for the session, from the response that opened it and each `current_mode_update`. */
+  modes: SessionModes | undefined;
   readonly mcp: readonly LaunchMcpServer[];
   /** Host instructions for the first prompt (the `first_user_message` channel), sent once. */
   pendingInstructions: string[];
@@ -331,6 +451,10 @@ export class AcpSession implements Session {
   #current: AcpConnection | undefined;
   #generation = 0;
   #closed = false;
+  /** For an agent whose launch fixes its mode: the mode the session's agent process runs, undefined for none named. */
+  #launchMode: string | undefined;
+  /** For such an agent: whether the session's first thread has decided the launch mode. */
+  #launchDecided = false;
 
   constructor(host: HostServices<unknown>, settings: AcpSessionSettings, input: OpenSessionInput, id: string) {
     this.id = id;
@@ -365,19 +489,24 @@ export class AcpSession implements Session {
 
   async createThread(input: CreateThreadInput): Promise<AppliedThread> {
     this.#open();
+    // An agent whose launch fixes its mode starts in the first thread's.
+    await this.#decideLaunch(input.policy);
     const agent = await this.#agent();
     const cwd = await this.#settings.canonicalPath(input.cwd);
     const launch = this.#launchFor(input.launch);
     const servers = this.#mcpFor(launch);
     const instructions = this.#instructions(agent, launch, input.context);
     const created = await this.#newNative(agent, cwd, servers, instructions.systemPrompt);
-    const state = this.#register(created.sessionId, cwd, input.policy, servers, input.title, undefined, modeIdOf(created));
+    // The agent's modes come with its session: a host's mode it has no mode for is refused before the thread exists.
+    this.#refuseUnoffered(input.policy, created);
+    const state = this.#register(created.sessionId, cwd, input.policy, servers, input.title, undefined, sessionModesOf(created));
     this.#giveInstructions(state, instructions);
     this.#passMeta(created._meta, "session/new", "result", created.sessionId);
     this.#setOptions(state, created.configOptions ?? undefined);
     const commands = (created as V2.NewSessionResponse).availableCommands;
     if (commands !== undefined) this.#emit({ type: "commands.updated", commands: slashCommands(commands) }, { threadId: state.thread.id });
-    await this.#applyConfig(state, this.#withPolicy(input.policy, input.config));
+    await this.#applyConfig(state, input.config);
+    await this.#applyMode(agent, state, input.policy, true);
     return { ...state.thread, appliedConfig: this.#currentConfig(state) };
   }
 
@@ -385,7 +514,7 @@ export class AcpSession implements Session {
     this.#open();
     const nativeId = "handle" in input.native ? input.native.handle : input.native.id;
     if (nativeId === null || nativeId === "") throw callErrors.validation([{ message: "resumeThread needs a native session id or handle", path: ["native"] }]);
-    const agent = await this.#agent();
+    let agent = await this.#agent();
     const knownId = this.#threadsByNative.get(nativeId);
     const known = knownId === undefined ? undefined : this.#threads.get(knownId);
     const held = known !== undefined && known.generation === this.#generation;
@@ -395,6 +524,8 @@ export class AcpSession implements Session {
       throw callErrors.unsupported("resumeThread.purpose.history", "An ACP agent opens a session only to run it (session/resume or session/load), so the driver cannot read its history without a live runtime");
     }
     if (held) return this.#resumeHeld(agent, known, input);
+    // An agent whose launch fixes its mode starts in the first thread's: a restart gives a new connection.
+    if (await this.#decideLaunch(input.policy ?? known?.policy)) agent = await this.#agent();
     const givenCwd = input.policy?.cwd ?? known?.cwd;
     if (givenCwd === undefined || givenCwd === "") {
       throw callErrors.validation([{ message: "an ACP agent resumes a session in a directory: pass policy.cwd", path: ["policy", "cwd"] }]);
@@ -410,17 +541,21 @@ export class AcpSession implements Session {
     let reason: string;
     try {
       const resumed = await this.#resumeNative(agent, nativeId, cwd, servers, instructions.systemPrompt ?? known?.systemPrompt);
-      const state = known ?? this.#register(nativeId, cwd, { ...policy, cwd }, servers, undefined, undefined, modeIdOf(resumed));
-      if (known !== undefined) known.modeId = modeIdOf(resumed) ?? known.modeId;
+      // The thread runs the resume's policy, else the one it had: a resume that loads a session starts it, so its mode is set again.
+      const resumedPolicy: RuntimePolicy = { ...(input.policy ?? policy), cwd };
+      this.#refuseUnoffered(resumedPolicy, resumed, known);
+      const state = known ?? this.#register(nativeId, cwd, resumedPolicy, servers, undefined, undefined, sessionModesOf(resumed));
+      if (known !== undefined) known.modes = sessionModesOf(resumed) ?? known.modes;
       state.generation = this.#generation;
       this.#giveInstructions(state, instructions);
       if (known !== undefined) this.#emit({ type: "thread.upsert", thread: state.thread }, { threadId: state.thread.id });
       this.#applyResumed(state);
       this.#passMeta(resumed?._meta, "session/resume", "result", nativeId);
       this.#setOptions(state, resumed?.configOptions ?? undefined);
-      if (input.policy !== undefined && known !== undefined) state.policy = { ...input.policy, cwd };
+      if (input.policy !== undefined && known !== undefined) state.policy = resumedPolicy;
       this.#refreshMode(state);
-      await this.#applyConfig(state, this.#withPolicy(input.policy, input.config));
+      await this.#applyConfig(state, input.config);
+      await this.#applyMode(agent, state, state.policy, true);
       return { ...state.thread, appliedConfig: this.#currentConfig(state) };
     } catch (error) {
       // Only a session the agent reports missing is replaced. ACP has no error for a session another process holds,
@@ -430,15 +565,17 @@ export class AcpSession implements Session {
     }
     // The agent has no such session: start a fresh one, and say so, because the old context is gone.
     const fresh = await this.#newNative(agent, cwd, servers, instructions.systemPrompt);
+    this.#refuseUnoffered(policy, fresh);
     const threadId = deriveId({ kind: "thread", native: strong(fresh.sessionId), identityVersion: ACP_IDENTITY_VERSION });
     this.#emit(
       { type: "session.replaced", previousNativeId: nativeId, reason: `The ACP agent could not resume session ${nativeId}: ${reason}`, contextLost: true, showRuntimeNote: true },
       { threadId },
     );
-    const state = this.#register(fresh.sessionId, cwd, { ...policy, cwd }, servers, undefined, undefined, modeIdOf(fresh));
+    const state = this.#register(fresh.sessionId, cwd, { ...policy, cwd }, servers, undefined, undefined, sessionModesOf(fresh));
     this.#giveInstructions(state, instructions);
     this.#setOptions(state, fresh.configOptions ?? undefined);
-    await this.#applyConfig(state, this.#withPolicy(policy, input.config));
+    await this.#applyConfig(state, input.config);
+    await this.#applyMode(agent, state, state.policy, true);
     return { ...state.thread, appliedConfig: this.#currentConfig(state) };
   }
 
@@ -460,10 +597,15 @@ export class AcpSession implements Session {
     }
     const changes = input.config !== undefined || input.policy !== undefined || (instructions?.firstMessage.length ?? 0) > 0;
     if (changes && thread.active !== undefined) throw callErrors.invalidState("turn_active", `Thread ${thread.thread.id} runs a turn; resume it with new settings once the turn ends`);
+    const policy = input.policy === undefined ? undefined : keepingMode({ ...input.policy, cwd: thread.cwd }, thread.policy);
+    // A mode the agent has none for, or one the session's launch does not run, is refused before anything changes.
+    if (policy !== undefined) this.#refuseHeld(thread, policy, input.policy?.mode !== undefined);
     if (instructions !== undefined) this.#giveInstructions(thread, instructions);
-    if (input.policy !== undefined) thread.policy = keepingMode({ ...input.policy, cwd: thread.cwd }, thread.policy);
+    if (policy !== undefined) thread.policy = policy;
     this.#refreshMode(thread);
-    await this.#applyConfig(thread, this.#withPolicy(input.policy, input.config));
+    await this.#applyConfig(thread, input.config);
+    // Only a resume that names a mode sets it: one without keeps the mode the agent runs.
+    if (input.policy?.mode !== undefined) await this.#applyMode(agent, thread, thread.policy, false);
     return { ...thread.thread, appliedConfig: this.#currentConfig(thread) };
   }
 
@@ -477,6 +619,7 @@ export class AcpSession implements Session {
     const cwd = input.cwd === undefined ? source.cwd : await this.#settings.canonicalPath(input.cwd);
     const crossesDirectory = cwd !== source.cwd;
     if (crossesDirectory && !capabilities.threads.fork.crossCwd) throw callErrors.unsupported("threads.fork.crossCwd");
+    this.#refuseLaunch(input.policy);
     const agent = await this.#agent();
     await this.#ensureLoaded(agent, source);
     const params = { sessionId: source.nativeId, cwd, mcpServers: mcpServers(agent.version, source.mcp) };
@@ -488,10 +631,12 @@ export class AcpSession implements Session {
       throw callErrorFrom(error, "session/fork");
     }
     const policy = input.policy ?? { ...source.policy, cwd };
-    const state = this.#register(forked.sessionId, cwd, policy, source.mcp, undefined, { threadId: source.thread.id }, modeIdOf(forked));
+    this.#refuseUnoffered(policy, forked);
+    const state = this.#register(forked.sessionId, cwd, policy, source.mcp, undefined, { threadId: source.thread.id }, sessionModesOf(forked));
     this.#passMeta(forked._meta, "session/fork", "result", forked.sessionId);
     this.#setOptions(state, forked.configOptions ?? undefined);
-    await this.#applyConfig(state, this.#withPolicy(policy, input.config));
+    await this.#applyConfig(state, input.config);
+    await this.#applyMode(agent, state, policy, true);
     return state.thread;
   }
 
@@ -523,7 +668,18 @@ export class AcpSession implements Session {
     await this.#ensureLoaded(agent, thread);
     // A turn's policy without a mode keeps the thread's: the driver answers that turn's requests as the thread's mode says.
     const policy = input.policy === undefined ? thread.policy : keepingMode(input.policy, thread.policy);
-    await this.#applyConfig(thread, this.#withPolicy(input.policy, input.config));
+    const launchRefusal = this.#launchRefusal(input.policy === undefined ? undefined : policy);
+    if (launchRefusal !== undefined) return { status: "unsupported", capability: launchRefusal.capability };
+    const found = this.#modeSwitch(thread);
+    const setsMode = input.policy?.mode !== undefined && found !== undefined;
+    if (setsMode && modeFor(policy, found, this.#agentModes) === undefined) return { status: "unsupported", capability: noModeFor(policy, found, this.#agentModes).capability };
+    await this.#applyConfig(thread, input.config);
+    if (setsMode) {
+      // The agent keeps the mode after the turn, so the thread runs it from now on.
+      await this.#applyMode(agent, thread, policy, false);
+      thread.policy = { ...policy, cwd: thread.cwd };
+      this.#refreshMode(thread);
+    }
     const instructions = [...thread.pendingInstructions, ...[input.context?.system, input.context?.developer].filter((text): text is string => text !== undefined && text !== "")];
     const blocks = await this.#promptBlocks(agent, input.content);
     const prompt = instructions.length === 0 ? blocks : [{ type: "text" as const, text: instructions.join("\n\n") }, ...blocks];
@@ -671,7 +827,8 @@ export class AcpSession implements Session {
   #refreshCapabilities(): void {
     if (this.#current === undefined) return;
     const offersModel = [...this.#threads.values()].some((thread) => [...thread.options.values()].some((entry) => entry.ari.category === "model"));
-    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, offersModel });
+    const runtimeModes = this.#declaredModes();
+    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
     const next = this.#settings.adjustCapabilities?.(base) ?? base;
     const changed = this.#capabilities !== undefined && JSON.stringify(next) !== JSON.stringify(this.#capabilities);
     this.#capabilities = next;
@@ -753,7 +910,7 @@ export class AcpSession implements Session {
     cwd: string,
     servers: readonly LaunchMcpServer[],
     systemPrompt: SystemPrompt | undefined,
-  ): Promise<{ _meta?: { [key: string]: unknown } | null; configOptions?: AcpConfigOption[] | null } | undefined> {
+  ): Promise<ResumedSession | undefined> {
     const params = { sessionId: nativeId, cwd, mcpServers: mcpServers(agent.version, servers), ...(systemPrompt === undefined ? {} : { systemPrompt }) };
     this.#replaying.add(nativeId);
     try {
@@ -797,16 +954,22 @@ export class AcpSession implements Session {
   /** Loads a thread's session again after the agent process was restarted. */
   async #ensureLoaded(agent: AcpConnection, thread: ThreadState): Promise<void> {
     if (thread.generation === this.#generation) return;
+    let reloaded: ResumedSession | undefined;
     try {
-      await this.#resumeNative(agent, thread.nativeId, thread.cwd, thread.mcp, thread.systemPrompt);
+      reloaded = await this.#resumeNative(agent, thread.nativeId, thread.cwd, thread.mcp, thread.systemPrompt);
     } catch (error) {
       throw callErrors.invalidState("native_session_lost", `The ACP agent could not load session ${thread.nativeId} again after a restart: ${error instanceof Error ? error.message : String(error)}`);
     }
     thread.generation = this.#generation;
     this.#applyResumed(thread);
+    // The new process opened the session afresh: the agent may be back in its own mode, so the thread's is set again.
+    thread.modes = sessionModesOf(reloaded) ?? thread.modes;
+    this.#setOptions(thread, reloaded?.configOptions ?? undefined);
+    this.#refreshMode(thread);
+    await this.#applyMode(agent, thread, thread.policy, true);
   }
 
-  #register(nativeId: string, cwd: string, policy: RuntimePolicy, servers: readonly LaunchMcpServer[], title: string | undefined, forkedFrom: Thread["forkedFrom"] | undefined, modeId: string | undefined): ThreadState {
+  #register(nativeId: string, cwd: string, policy: RuntimePolicy, servers: readonly LaunchMcpServer[], title: string | undefined, forkedFrom: Thread["forkedFrom"] | undefined, modes: SessionModes | undefined): ThreadState {
     const id = deriveId({ kind: "thread", native: strong(nativeId), identityVersion: ACP_IDENTITY_VERSION });
     const thread: Thread = {
       id,
@@ -817,14 +980,14 @@ export class AcpSession implements Session {
       identityVersion: ACP_IDENTITY_VERSION,
       ...(title === undefined ? {} : { title }),
       ...(forkedFrom === undefined ? {} : { forkedFrom }),
-      effectiveMode: threadMode(policy, { options: [], modeId }, this.#settings.harnessMode),
+      effectiveMode: threadMode(policy, modeSwitch([], modes, this.#agentModes), this.#agentModes, this.#launchMode),
     };
     const state: ThreadState = {
       thread,
       nativeId,
       cwd,
       policy,
-      modeId,
+      modes,
       mcp: servers,
       pendingInstructions: [],
       systemPrompt: undefined,
@@ -836,6 +999,8 @@ export class AcpSession implements Session {
     this.#threads.set(id, state);
     this.#threadsByNative.set(nativeId, id);
     this.#emit({ type: "thread.upsert", thread }, { threadId: id });
+    // The runtime modes declared follow the modes the agent offers.
+    this.#refreshCapabilities();
     return state;
   }
 
@@ -853,17 +1018,142 @@ export class AcpSession implements Session {
 
   /** Records the thread's mode from its policy and the agent's report, and tells the host when it changed. */
   #refreshMode(thread: ThreadState): void {
-    const effectiveMode = threadMode(thread.policy, { options: [...thread.options.values()].map((entry) => entry.ari), modeId: thread.modeId }, this.#settings.harnessMode);
+    const effectiveMode = threadMode(thread.policy, this.#modeSwitch(thread), this.#agentModes, this.#launchMode);
     if (JSON.stringify(effectiveMode) === JSON.stringify(thread.thread.effectiveMode)) return;
     thread.thread = { ...thread.thread, effectiveMode };
     this.#emit({ type: "thread.upsert", thread: { id: thread.thread.id, effectiveMode } }, { threadId: thread.thread.id });
   }
 
-  /** The host's config values, after the values a flavor derives from the policy (the host's own values win). */
-  #withPolicy(policy: RuntimePolicy | undefined, config: ConfigValues | undefined): ConfigValues | undefined {
-    const derived = policy === undefined ? undefined : this.#settings.policyConfig?.(policy);
-    if (derived === undefined) return config;
-    return { ...derived, ...(config ?? {}) };
+  get #agentModes(): AcpAgentModes {
+    return this.#settings.agentModes ?? ARI_NAMED_MODES;
+  }
+
+  /** The agent's mode switch for a thread, from the options and v1 modes it last reported. */
+  #modeSwitch(thread: ThreadState): ModeSwitch | undefined {
+    return modeSwitch(
+      [...thread.options.values()].map((entry) => entry.ari),
+      thread.modes,
+      this.#agentModes,
+    );
+  }
+
+  /**
+   * The runtime modes the session declares: for an agent whose launch fixes
+   * its mode, its launch modes; else the modes its threads' agents offer, and
+   * before any thread exists the ones the flavor knows its agent offers.
+   * Undefined for the client-boundary default.
+   */
+  #declaredModes(): AcpDeclaredModes | undefined {
+    const agentModes = this.#agentModes;
+    if (agentModes.launchModes !== undefined) return declaredModes(agentModes);
+    if (this.#threads.size === 0) return agentModes.known === true ? declaredModes(agentModes) : undefined;
+    const offered = new Set<string>();
+    let offers = false;
+    for (const thread of this.#threads.values()) {
+      const found = this.#modeSwitch(thread);
+      if (found === undefined) continue;
+      offers = true;
+      for (const value of found.values) offered.add(value);
+    }
+    return offers ? declaredModes(agentModes, [...offered]) : undefined;
+  }
+
+  /** For an agent whose launch fixes its mode: why the session's agent process cannot run a policy, or undefined when it can. */
+  #launchRefusal(policy: RuntimePolicy | undefined): { capability: string; message: string } | undefined {
+    const modes = this.#agentModes.launchModes;
+    if (modes === undefined || policy === undefined) return undefined;
+    if (policy.interaction !== "default") return { capability: "runtimePolicy.interactionModes", message: `The ACP agent starts only in the default interaction mode, not ${policy.interaction}` };
+    if (policy.mode === undefined) return undefined;
+    if (!modes.includes(policy.mode)) return { capability: `runtimePolicy.modes.${policy.mode}`, message: `The ACP agent starts only in runtime modes ${modes.join(", ")}, not ${policy.mode}` };
+    if (!this.#launchDecided || policy.mode === this.#launchMode) return undefined;
+    const runs = this.#launchMode === undefined ? "with no mode named, in the agent's own" : `in ${this.#launchMode}`;
+    return {
+      capability: "runtimePolicy.switchInSession",
+      message: `The ACP agent's mode is fixed when the session's agent process starts, and this session's started ${runs}; ${policy.mode} needs another session`,
+    };
+  }
+
+  #refuseLaunch(policy: RuntimePolicy | undefined): void {
+    const refusal = this.#launchRefusal(policy);
+    if (refusal !== undefined) throw callErrors.unsupported(refusal.capability, refusal.message);
+  }
+
+  /**
+   * For an agent whose launch fixes its mode: the session's first
+   * `createThread` or `resumeThread` decides the launch, restarting the agent
+   * in that thread's mode before its session exists (the session opened with
+   * none named). Later threads must name the same mode or none. Returns true
+   * when it restarted the agent.
+   */
+  async #decideLaunch(policy: RuntimePolicy | undefined): Promise<boolean> {
+    if (this.#agentModes.launchModes === undefined) return false;
+    this.#refuseLaunch(policy);
+    if (this.#launchDecided) return false;
+    this.#launchDecided = true;
+    if (policy?.mode === this.#launchMode) return false;
+    this.#launchMode = policy?.mode;
+    const connection = this.#connection;
+    this.#connection = undefined;
+    this.#current = undefined;
+    if (connection !== undefined) await (await connection.catch(() => undefined))?.close();
+    return true;
+  }
+
+  /** Refuses a host's mode that a session the agent just opened has no mode for, before the thread exists or changes. */
+  #refuseUnoffered(policy: RuntimePolicy | undefined, response: unknown, known?: ThreadState): void {
+    if (policy?.mode === undefined) return;
+    const acpOptions = (response as ResumedSession | undefined)?.configOptions;
+    const options =
+      acpOptions === undefined || acpOptions === null
+        ? [...(known?.options.values() ?? [])].map((entry) => entry.ari)
+        : acpOptions.map((option) => configOption(option, this.#settings.configDependencies));
+    const found = modeSwitch(options, sessionModesOf(response) ?? known?.modes, this.#agentModes);
+    if (found === undefined || modeFor(policy, found, this.#agentModes) !== undefined) return;
+    const refusal = noModeFor(policy, found, this.#agentModes);
+    throw callErrors.unsupported(refusal.capability, refusal.message);
+  }
+
+  /** Refuses a policy the session's launch does not run, or a host's mode that the agent of a thread this session holds has no mode for. */
+  #refuseHeld(thread: ThreadState, policy: RuntimePolicy, namesMode: boolean): void {
+    this.#refuseLaunch(policy);
+    if (!namesMode) return;
+    const found = this.#modeSwitch(thread);
+    if (found === undefined || modeFor(policy, found, this.#agentModes) !== undefined) return;
+    const refusal = noModeFor(policy, found, this.#agentModes);
+    throw callErrors.unsupported(refusal.capability, refusal.message);
+  }
+
+  /**
+   * Puts the agent in the host's mode, for an agent that offers modes: its
+   * mode option with `session/set_config_option`, else `session/set_mode`
+   * (v1). Nothing is sent while the agent reports that mode already, unless
+   * the session just opened and the flavor sets it then anyway. The thread's
+   * `effectiveMode` follows the agent's answer. An agent that offers no modes
+   * gets nothing: the driver enforces the mode in its permission replies.
+   */
+  async #applyMode(agent: AcpConnection, thread: ThreadState, policy: RuntimePolicy, opening: boolean): Promise<void> {
+    if (policy.mode === undefined) return;
+    const found = this.#modeSwitch(thread);
+    if (found === undefined) return;
+    const target = modeFor(policy, found, this.#agentModes);
+    if (target === undefined) {
+      const refusal = noModeFor(policy, found, this.#agentModes);
+      throw callErrors.unsupported(refusal.capability, refusal.message);
+    }
+    if (target === found.current && !(opening && this.#agentModes.setOnOpen === true)) return;
+    if (found.kind === "option") {
+      await this.#setOption(agent, thread, found.configId!, target);
+      return;
+    }
+    try {
+      const response = await agent.requestV1("session/set_mode", { sessionId: thread.nativeId, modeId: target });
+      this.#passMeta(response?._meta, "session/set_mode", "result", thread.nativeId);
+    } catch (error) {
+      throw callErrorFrom(error, "session/set_mode");
+    }
+    // The agent's answer confirms the mode; a later current_mode_update says when it changes again.
+    thread.modes = { available: thread.modes?.available ?? [], current: target };
+    this.#refreshMode(thread);
   }
 
   #currentConfig(thread: ThreadState): ConfigValues {
@@ -883,16 +1173,21 @@ export class AcpSession implements Session {
       if (boolean ? typeof value !== "boolean" : typeof value !== "string") {
         throw callErrors.validation([{ message: `config option ${configId} takes a ${boolean ? "boolean" : "value id"}`, path: ["config", configId] }]);
       }
-      try {
-        const response =
-          agent.version === 1
-            ? await agent.requestV1("session/set_config_option", (boolean ? { sessionId: thread.nativeId, configId, type: "boolean", value } : { sessionId: thread.nativeId, configId, value }) as V1.SetSessionConfigOptionRequest)
-            : await agent.requestV2("session/set_config_option", (boolean ? { sessionId: thread.nativeId, configId, type: "boolean", value } : { sessionId: thread.nativeId, configId, type: "id", value }) as V2.SetSessionConfigOptionRequest);
-        this.#passMeta(response._meta, "session/set_config_option", "result", thread.nativeId);
-        this.#setOptions(thread, response.configOptions ?? undefined);
-      } catch (error) {
-        throw callErrorFrom(error, "session/set_config_option");
-      }
+      await this.#setOption(agent, thread, configId, value as string | boolean);
+    }
+  }
+
+  /** Sets one config option with session/set_config_option, and takes the agent's answer as the thread's options. */
+  async #setOption(agent: AcpConnection, thread: ThreadState, configId: string, value: string | boolean): Promise<void> {
+    try {
+      const response =
+        agent.version === 1
+          ? await agent.requestV1("session/set_config_option", (typeof value === "boolean" ? { sessionId: thread.nativeId, configId, type: "boolean", value } : { sessionId: thread.nativeId, configId, value }) as V1.SetSessionConfigOptionRequest)
+          : await agent.requestV2("session/set_config_option", (typeof value === "boolean" ? { sessionId: thread.nativeId, configId, type: "boolean", value } : { sessionId: thread.nativeId, configId, type: "id", value }) as V2.SetSessionConfigOptionRequest);
+      this.#passMeta(response._meta, "session/set_config_option", "result", thread.nativeId);
+      this.#setOptions(thread, response.configOptions ?? undefined);
+    } catch (error) {
+      throw callErrorFrom(error, "session/set_config_option");
     }
   }
 
@@ -1295,9 +1590,11 @@ export class AcpSession implements Session {
         this.#setOptions(thread, (params.update as { configOptions: AcpConfigOption[] }).configOptions);
         return;
       case "current_mode_update":
-        // The agent's report of its mode. The update still reaches the host as it came, below.
-        thread.modeId = (params.update as { currentModeId: string }).currentModeId;
-        this.#refreshMode(thread);
+        // The agent's report of its v1 session mode (v2 has none). The update still reaches the host as it came, below.
+        if (version === 1) {
+          thread.modes = { available: thread.modes?.available ?? [], current: (params.update as { currentModeId: string }).currentModeId };
+          this.#refreshMode(thread);
+        }
         break;
       case "session_info_update": {
         const title = (params.update as { title?: unknown }).title;
@@ -1522,7 +1819,7 @@ export class AcpSession implements Session {
   }
 
   async #spawn(): Promise<AcpConnection> {
-    const launch = await this.#settings.launch();
+    const launch = await this.#settings.launch(this.#launchMode);
     let connection: AcpConnection | undefined;
     const opened = await AcpConnection.open(
       this.#host,

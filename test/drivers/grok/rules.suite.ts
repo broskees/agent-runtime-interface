@@ -24,5 +24,5 @@ driverRuleTests({
   },
   session: acpSessionMembers(false),
   instance: acpInstanceMembers(),
-  launch: "grok --permission-mode default agent stdio",
+  launch: "grok agent stdio",
 });

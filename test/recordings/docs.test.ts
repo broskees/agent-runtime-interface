@@ -120,7 +120,7 @@ test("the docs give the sanitiser's rule for secret environment variables", () =
   );
 });
 
-test("the docs name the file the Antigravity recorder copies for the sign-in, where agy keeps it, and the sources of both", () => {
+test("the docs say where agy keeps a sign-in, with the sources, that the Antigravity recorder touches none and why, its own profile, and the one login command for it", () => {
   const signIn = section("How Antigravity finds the sign-in");
   assert.match(signIn, /`~\/\.gemini\/antigravity-cli\/antigravity-oauth-token`/);
   assert.match(signIn, /`<profile>\/antigravity-acp\/antigravity-oauth-token`/);
@@ -128,7 +128,12 @@ test("the docs name the file the Antigravity recorder copies for the sign-in, wh
   // The repository's name is spelled in two parts here: scripts/check-rules.ts keeps host product names out of test/.
   const repository = `https://github.com/pingdotgg/${"t"}${"3code"}`;
   for (const source of [`${repository}/issues/34327`, `${repository}/pull/38957`, "`google-antigravity/antigravity-cli`", "\"Local silent keyring sign-in\""]) assert.ok(signIn.includes(source), `the section cites ${source}`);
-  assert.match(signIn, /So the recorder copies only that one file/);
+  assert.match(signIn, /The recorder never reads, copies, writes, hashes or locks a sign-in/);
+  for (const source of ["https://antigravity.google/terms", `https://discuss.ai.google.dev/t/conflicting-guidance-on-using-${"t"}${"3"}-code-with-personal-google-ai-subscriptions/197131/3`]) assert.ok(signIn.includes(source), `the section cites ${source}`);
+  assert.match(signIn, /`ARI_RECORD_ANTIGRAVITY_STATE_DIR`/);
+  assert.match(signIn, /`~\/\.local\/state\/ari\/antigravity-recorder`/);
+  assert.ok(signIn.includes("`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir <state dir>/profile --app-data-dir antigravity-acp`"), "the section gives the login command");
+  assert.ok(section("Recording Antigravity").includes('agy acp --login --gemini-dir "${XDG_STATE_HOME:-$HOME/.local/state}/ari/antigravity-recorder/profile" --app-data-dir antigravity-acp'), "the steps give the login command for the default profile");
   const setup = section("How the Antigravity recorder keeps the user's setup out");
   for (const variable of ["HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "DBUS_SESSION_BUS_ADDRESS", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]) {
     assert.ok(tableRows(setup).some((row) => row[0] === `\`${variable}\``), `the table names ${variable}`);

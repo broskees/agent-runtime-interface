@@ -14,11 +14,9 @@
 // Anything else at release (it ended first, or ended another way) means the
 // lock may have been lost, and release() fails.
 //
-// The Codex recorder takes Codex's own locks this way (./codex/sign-in-lock.ts),
-// and the Antigravity recorder its lock on the folder of the user's sign-in
-// file (./antigravity/record.ts, `returnAntigravitySignIn`). Each copy-back
-// takes a failed release as a lost lock and keeps the refreshed sign-in in
-// its recovery file.
+// The Codex recorder takes Codex's own locks this way (./codex/sign-in-lock.ts).
+// Its copy-back takes a failed release as a lost lock and keeps the refreshed
+// sign-in in its recovery file.
 
 import { spawn } from "node:child_process";
 

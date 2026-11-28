@@ -1,8 +1,10 @@
 // The Antigravity recorder (scripts/record-antigravity.ts and the recording
 // function it calls) runs only when asked, keeps the user's own Antigravity
-// setup out of the recorded `agy` and unchanged, never loses a sign-in `agy`
-// refreshed, and records with the model it was asked for or its documented
-// default. Every run here is against the fake `agy` on PATH.
+// setup out of the recorded `agy` and unchanged, runs `agy` against its own
+// profile and never touches a sign-in, the user's or that profile's, stops
+// with the login command when that profile has none, and records with the
+// model it was asked for or its documented default. Every run here is
+// against the fake `agy` on PATH.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -16,15 +18,13 @@ import { DEFAULT_ANTIGRAVITY_RECORDINGS } from "../../../scripts/record-antigrav
 import { NODE_EXECUTABLE } from "../../helpers/runtime.ts";
 import { REPO_ROOT } from "../../helpers/spec.ts";
 import { readRecording } from "../../recordings/format.ts";
-import { ANTIGRAVITY_SIGN_IN_FILE, profileSignInFile, userSignInFile } from "../../recordings/antigravity/credentials.ts";
-import { AntigravitySignInMissingError, AntigravityWorkspaceCustomizedError, AntigravityWorkspaceInHomeError, antigravityEnvironment, describeAntigravityRun, failuresOf, recordAntigravity } from "../../recordings/antigravity/record.ts";
+import { ANTIGRAVITY_SIGN_IN_FILE, profileSignInFile } from "../../recordings/antigravity/credentials.ts";
+import { ANTIGRAVITY_STATE_DIR_VARIABLE, AntigravitySignInRequiredError, AntigravityWorkspaceCustomizedError, AntigravityWorkspaceInHomeError, antigravityEnvironment, antigravityLoginCommand, antigravityRecorderStateDir, failuresOf, logSizes, recordAntigravity, tokenStorageLog } from "../../recordings/antigravity/record.ts";
 import type { AntigravityRecordOutcome } from "../../recordings/antigravity/record.ts";
 import { replayAntigravity } from "../../recordings/antigravity/replay.ts";
 import { ANTIGRAVITY_RECORDER_ADDED_ENVIRONMENT, ANTIGRAVITY_RECORDER_ENV_POLICY, AntigravityModelChoiceError, antigravityRecorderConfig, createAntigravityLayout, defaultAntigravityModel } from "../../recordings/antigravity/run.ts";
 import { ANTIGRAVITY_DEFAULT_CONFIG } from "../../../src/drivers/antigravity/index.ts";
-import { holdFlock } from "../../recordings/flock.ts";
-import { dyingHolderBin, lockHolderBin } from "../../helpers/lock-holder-bins.ts";
-import { RecordingNotWrittenError, recoveryFileFor } from "../../recordings/recovery.ts";
+import { RecordingNotWrittenError } from "../../recordings/recovery.ts";
 import { SCENARIO_NAMES } from "../../recordings/scenarios.ts";
 import type { ScenarioName } from "../../recordings/scenarios.ts";
 import { buildChildEnvironment } from "../../../src/node/process.ts";
@@ -37,10 +37,6 @@ import type { ChildRecordOutcome } from "./record-in-child.ts";
 
 const DIRECTORY = fs.mkdtempSync(path.join(os.tmpdir(), "ari-antigravity-recorder-"));
 process.on("exit", () => fs.rmSync(DIRECTORY, { recursive: true, force: true }));
-
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 // Running the recorder script.
 
@@ -143,6 +139,10 @@ const MARKERS = {
 
 const SIGN_IN = JSON.stringify({ token: { access_token: `fake-access-${MARKERS.signIn}`, token_type: "Bearer", refresh_token: "fake-refresh-0001", expiry: "2100-01-01T00:00:00Z" }, auth_method: "consumer" });
 
+/** The sign-in `agy acp --login` would leave in the recorder's own profile, with a marker of its own. */
+const PROFILE_SIGN_IN_MARKER = "marker-agy-profile-sign-in-93d0";
+const PROFILE_SIGN_IN = JSON.stringify({ token: { access_token: `fake-access-${PROFILE_SIGN_IN_MARKER}`, token_type: "Bearer", refresh_token: "fake-refresh-profile-0001", expiry: "2100-01-01T00:00:00Z" }, auth_method: "consumer" });
+
 /** A temp HOME holding the user's `~/.gemini` (settings, an MCP entry, instructions, a rule, a skill) and `~/.config/antigravity` (settings, plugin secrets), each with its own marker, and the user's sign-in file. */
 function seedHome(): { home: string; env: { [name: string]: string }; files: Map<string, Buffer>; signIn: string } {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(DIRECTORY, "user-home-")));
@@ -177,25 +177,51 @@ function seedHome(): { home: string; env: { [name: string]: string }; files: Map
   return { home, env, files, signIn };
 }
 
+/** A fresh state directory for the recorder, by its real path, outside every seeded home. */
+function freshStateDir(): string {
+  return fs.realpathSync(fs.mkdtempSync(path.join(DIRECTORY, "recorder-state-")));
+}
+
+/** Signs in the recorder's profile in `stateDir` as `agy acp --login` would: the test writes the file the fake reads, never the recorder. */
+function signInRecorderProfile(stateDir: string): string {
+  const file = profileSignInFile(path.join(stateDir, "profile"));
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, PROFILE_SIGN_IN, { mode: 0o600 });
+  return file;
+}
+
+/** Every file under `directory` whose name holds the name of agy's sign-in file, relative to it. */
+function filesNamedLikeSignIn(directory: string): string[] {
+  return (fs.readdirSync(directory, { recursive: true }) as string[]).filter((name) => path.basename(name).includes(ANTIGRAVITY_SIGN_IN_FILE)).sort();
+}
+
 /** The system's PATH, which comes after the fake `agy` unless a test gives its own. */
 const SYSTEM_PATH = process.env["PATH"] ?? "/usr/bin:/bin";
 
-/** Records `scenarios` with the recorder's own process service, against a fresh fake `agy` first on PATH, then `pathAfterFake` (the system's PATH when left out). */
-async function recordWithFake(env: { [name: string]: string }, scenarios: readonly ScenarioName[], options: { source?: "fake" | "live"; outDir?: string; listModels?: boolean; requireVersion?: string; signInLockWaitMs?: number; pathAfterFake?: string } = {}): Promise<{ outDir: string; outcomes: AntigravityRecordOutcome[]; fake: FakeAgy; log: string[] }> {
+/**
+ * Records `scenarios` with the recorder's own process service, against a
+ * fresh fake `agy` first on PATH, then `pathAfterFake` (the system's PATH
+ * when left out), with ARI_RECORD_ANTIGRAVITY_STATE_DIR naming `stateDir`
+ * (a fresh one when left out) unless `env` sets it. Returns the state
+ * directory the recorder used.
+ */
+async function recordWithFake(env: { [name: string]: string }, scenarios: readonly ScenarioName[], options: { source?: "fake" | "live"; outDir?: string; listModels?: boolean; requireVersion?: string; pathAfterFake?: string; stateDir?: string } = {}): Promise<{ outDir: string; outcomes: AntigravityRecordOutcome[]; fake: FakeAgy; log: string[]; stateDir: string }> {
   const fake = fakeAgyOnPath(DIRECTORY);
-  const { pathAfterFake, ...recordOptions } = options;
+  const { pathAfterFake, stateDir, ...recordOptions } = options;
   const outDir = options.outDir ?? fs.mkdtempSync(path.join(DIRECTORY, "out-"));
   const log: string[] = [];
+  const recorderEnv = { PATH: [fake.bin, pathAfterFake ?? SYSTEM_PATH].join(path.delimiter), USER: "ari-test-user", [ANTIGRAVITY_STATE_DIR_VARIABLE]: stateDir ?? freshStateDir(), ...fake.env, ...env };
   const outcomes = await recordAntigravity({
     ...recordOptions,
     scenarios,
     outDir,
     source: options.source ?? "fake",
-    env: { PATH: [fake.bin, pathAfterFake ?? SYSTEM_PATH].join(path.delimiter), USER: "ari-test-user", ...fake.env, ...env },
+    env: recorderEnv,
     timeoutMs: 20_000,
     log: (line) => log.push(line),
   });
-  return { outDir, outcomes, fake, log };
+  const used = antigravityRecorderStateDir(recorderEnv)!;
+  return { outDir, outcomes, fake, log, stateDir: fs.existsSync(used) ? fs.realpathSync(used) : used };
 }
 
 /** The Google and Antigravity variables the recorded agy acp may get: the driver's file storage switch, and the updater switch the recorder's host adds. */
@@ -208,22 +234,36 @@ test("the fake agy, given the user's own environment, loads every seeded setting
   assert.ok(!loaded.includes(MARKERS.signIn), "the sign-in is not setup");
 });
 
-test("model preflight uses the isolated file, returns a refresh, and does not send a prompt or write a tape", async () => {
-  const { env, signIn } = seedHome();
-  const refreshed = "fake sign-in refreshed during startup";
-  const { outDir, outcomes, fake, log } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH_ON_START: refreshed }, [], { source: "live", listModels: true, requireVersion: "1.5.17-fake" });
+test("model preflight runs agy acp against the recorder's own profile, and does not send a prompt or write a tape", async () => {
+  const { env } = seedHome();
+  const { outDir, outcomes, fake, log, stateDir } = await recordWithFake(env, [], { source: "live", listModels: true, requireVersion: "1.5.17-fake" });
   assert.equal(outcomes.length, 1);
   const outcome = outcomes[0]!;
-  assert.equal(outcome.error, undefined);
+  assert.equal(outcome.error, undefined, outcome.error?.message);
   assert.deepEqual(outcome.offeredModels, FAKE_AGY_MODELS.map(({ value }) => value));
   assert.deepEqual(fake.wire().filter(({ direction }) => direction === "in").map(({ line }) => JSON.parse(line).method), ["initialize", "session/new"]);
   assert.ok(log.some((line) => line.includes("because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set")));
   const runtime = fake.processes().find(({ args }) => args[0] === "acp");
-  assert.equal(runtime?.signIn, SIGN_IN);
+  assert.deepEqual(runtime?.args, ["acp", "--gemini-dir", path.join(stateDir, "profile"), "--app-data-dir", "antigravity-acp"]);
   assert.equal(runtime?.signInStore, "file");
-  assert.equal(fs.readFileSync(signIn, "utf8"), refreshed);
   assert.deepEqual(fs.readdirSync(outDir), []);
   assert.ok(!fs.existsSync(outcome.workspace));
+});
+
+test("agy's log on where it keeps the sign-in counts only what a run added: a line an earlier run left in the recorder's profile does not, and a log started again counts whole", () => {
+  const profile = fs.mkdtempSync(path.join(DIRECTORY, "log-profile-"));
+  const file = path.join(profile, "antigravity-acp", "log", "acp.log");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const line = "Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set";
+  fs.writeFileSync(file, `${"I1125 00:00:00.000000 1 server.go:2782] an earlier run\n".repeat(4)}I1125 00:00:00.000001 1 composite_token_storage.go:207] ${line}\n`);
+  const before = logSizes(profile);
+  assert.deepEqual([...before.keys()], [file]);
+  assert.deepEqual(tokenStorageLog([profile], before), [], "the earlier run's line does not count");
+  assert.deepEqual(tokenStorageLog([profile]), [line], "without the sizes from before, it does");
+  fs.appendFileSync(file, `I1126 00:00:00.000001 1 composite_token_storage.go:207] ${line}\n`);
+  assert.deepEqual(tokenStorageLog([profile], before), [line], "this run's line counts");
+  fs.writeFileSync(file, `I1127 0 composite_token_storage.go:207] ${line}\n`);
+  assert.deepEqual(tokenStorageLog([profile], before), [line], "a log shorter than before was started again");
 });
 
 test("the required CLI version is checked before opening ACP", async () => {
@@ -290,9 +330,12 @@ test("the guard for agy's implicit command cwd permits the actual marker write o
   }
 });
 
-test("the recorder starts agy with a profile, HOME, XDG directories, TMPDIR and working directory inside its own temp dir and none of the user's Google or Antigravity variables: nothing of the user's Antigravity setup reaches agy or the recording, and every seeded file is byte-identical afterwards", async () => {
+test("the recorder starts agy with the recorder's own profile, and a HOME, XDG directories, TMPDIR and working directory inside its own temp dir and none of the user's Google or Antigravity variables: nothing of the user's Antigravity setup or sign-in reaches agy or the recording, and every seeded file is byte-identical afterwards", async () => {
   const { home, env, files } = seedHome();
-  const { outDir, outcomes, fake, log } = await recordWithFake(env, SCENARIO_NAMES);
+  const stateDir = freshStateDir();
+  const profile = path.join(stateDir, "profile");
+  const profileSignIn = signInRecorderProfile(stateDir);
+  const { outDir, outcomes, fake, log } = await recordWithFake({ ...env, ARI_FAKE_AGY_REQUIRE_SIGN_IN: "1" }, SCENARIO_NAMES, { stateDir });
   assert.deepEqual(
     outcomes.map((outcome) => [outcome.scenario, outcome.error?.message]),
     SCENARIO_NAMES.map((name) => [name, undefined]),
@@ -306,7 +349,6 @@ test("the recorder starts agy with a profile, HOME, XDG directories, TMPDIR and 
     const outcome = outcomes.find((each) => started.cwd.startsWith(`${each.workspace}${path.sep}`))!;
     assert.ok(outcome !== undefined, `agy started in a scenario's workspace: ${started.cwd}`);
     const workspace = outcome.workspace;
-    const profile = path.join(workspace, "instances", "antigravity-recorder", "state", "profile");
     assert.equal(started.cwd, path.join(workspace, "cwd"), "agy works in the workspace, not in the recorder's directory");
     assert.deepEqual(
       { HOME: started.env["HOME"], XDG_CONFIG_HOME: started.env["XDG_CONFIG_HOME"], XDG_DATA_HOME: started.env["XDG_DATA_HOME"], XDG_STATE_HOME: started.env["XDG_STATE_HOME"], XDG_CACHE_HOME: started.env["XDG_CACHE_HOME"], XDG_RUNTIME_DIR: started.env["XDG_RUNTIME_DIR"], TMPDIR: started.env["TMPDIR"], DBUS_SESSION_BUS_ADDRESS: started.env["DBUS_SESSION_BUS_ADDRESS"] },
@@ -314,19 +356,19 @@ test("the recorder starts agy with a profile, HOME, XDG directories, TMPDIR and 
       `${outcome.scenario}: agy's own directories, and a session bus nobody listens on`,
     );
     assert.equal(started.env["AGY_CLI_DISABLE_AUTO_UPDATE"], "true", "neither the probe nor the ACP runtime can auto-update");
-    assert.ok(!fs.existsSync(path.join(workspace, "no-session-bus")) || !outcome.workspaceKept);
+    assert.ok(!fs.existsSync(path.join(workspace, "no-session-bus")));
     assert.deepEqual(
       Object.keys(started.env).filter((name) => /^(GEMINI_|GOOGLE_|GCLOUD_|CLOUDSDK_|AGY_)/.test(name)).sort(),
       started.args[0] === "acp" ? ALLOWED_AGENT_VARIABLES : ["AGY_CLI_DISABLE_AUTO_UPDATE"],
       `${outcome.scenario}: none of the user's Google or Antigravity variables`,
     );
     if (started.args[0] !== "acp") continue;
-    assert.deepEqual(started.args, ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"], "the instance's own profile");
+    assert.deepEqual(started.args, ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"], "the recorder's own profile");
     assert.equal(started.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1", "the driver's file storage switch");
     for (const source of antigravitySetupSources(started.env, started.cwd, profile, "antigravity-acp")) assert.ok(!source.startsWith(`${home}${path.sep}`), `${outcome.scenario}: agy would read ${source}`);
     assert.deepEqual(started.loaded, [], `${outcome.scenario}: agy loaded nothing of the user's setup`);
-    assert.equal(started.signIn, SIGN_IN, `${outcome.scenario}: agy got the user's sign-in`);
-    assert.equal(started.signInFile, profileSignInFile(profile));
+    assert.equal(started.signIn, PROFILE_SIGN_IN, `${outcome.scenario}: agy found the sign-in of the recorder's own profile, never the user's`);
+    assert.equal(started.signInFile, profileSignIn);
     assert.equal(started.signInStore, "file");
   }
   for (const name of SCENARIO_NAMES) {
@@ -334,14 +376,18 @@ test("the recorder starts agy with a profile, HOME, XDG directories, TMPDIR and 
   }
   for (const outcome of outcomes) {
     const text = fs.readFileSync(outcome.file!, "utf8");
-    for (const marker of Object.values(MARKERS)) assert.ok(!text.includes(marker), `${outcome.scenario}'s recording holds ${marker}`);
+    for (const marker of [...Object.values(MARKERS), PROFILE_SIGN_IN_MARKER]) assert.ok(!text.includes(marker), `${outcome.scenario}'s recording holds ${marker}`);
     assert.ok(!text.includes(home), `${outcome.scenario}'s recording holds the user's HOME`);
-    assert.ok(!text.includes("fake-refresh-0001") && !text.includes("fake-gemini-api-key"), `${outcome.scenario}'s recording holds a sign-in`);
+    assert.ok(!text.includes(stateDir), `${outcome.scenario}'s recording holds the recorder's state directory`);
+    assert.ok(!text.includes("fake-refresh-") && !text.includes("fake-gemini-api-key"), `${outcome.scenario}'s recording holds a sign-in`);
+    for (const { frame } of (await readRecording(outcome.file!)).frames.filter(({ frame }) => frame.kind === "spawn" && (frame["args"] as string[])[0] === "acp")) {
+      assert.deepEqual(frame["args"], ["acp", "--gemini-dir", "<WORKSPACE>/instances/antigravity-recorder/state/profile", "--app-data-dir", "antigravity-acp"], `${outcome.scenario}: the recording names the profile where a replay's driver keeps it`);
+    }
     assert.ok(!fs.existsSync(outcome.workspace), `${outcome.scenario}: the temp dir is removed`);
     await replayAntigravity(outcome.file!);
   }
   for (const [file, bytes] of files) assert.ok(fs.readFileSync(file).equals(bytes), `${file} changed`);
-  assert.ok(!fs.existsSync(recoveryFileFor(path.join(home, ".gemini", "antigravity-cli", ANTIGRAVITY_SIGN_IN_FILE))), "no recovery file: nothing was refreshed");
+  assert.equal(fs.readFileSync(profileSignIn, "utf8"), PROFILE_SIGN_IN, "the profile's sign-in is as agy's login left it");
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 
@@ -369,260 +415,193 @@ test("the recorder names profile instance itself, whatever the driver's default,
   assert.deepEqual(ANTIGRAVITY_RECORDER_ADDED_ENVIRONMENT, { AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
 });
 
-// The sign-in.
+// The sign-in. The recorder never reads, copies, writes or locks one: the user signs the recorder's own profile in with agy's own login.
 
-test("the user's sign-in file is ~/.gemini/antigravity-cli/antigravity-oauth-token, and the recorded agy finds its copy in <profile>/antigravity-acp/", () => {
-  assert.equal(userSignInFile({ HOME: "/srv/someone" }), "/srv/someone/.gemini/antigravity-cli/antigravity-oauth-token");
-  assert.equal(userSignInFile({ HOME: "/srv/someone", GEMINI_HOME: "/elsewhere" }), "/srv/someone/.gemini/antigravity-cli/antigravity-oauth-token", "agy 1.5.17 does not read GEMINI_HOME");
-  assert.equal(userSignInFile({}), undefined);
-  assert.equal(profileSignInFile("/x/profile"), "/x/profile/antigravity-acp/antigravity-oauth-token");
-});
+/**
+ * A module that writes down every node:fs call (sync, callback or promise,
+ * through `node:fs` or `node:fs/promises`) given a path that holds the name
+ * of agy's sign-in file, and reports them when the process exits. A path is
+ * the first argument, and the second of the calls that take two (copy,
+ * rename, link); what is read or written is data, not a path.
+ */
+const FS_TRAP = `
+import { createRequire, syncBuiltinESMExports } from "node:module";
+const fs = createRequire(import.meta.url)("node:fs");
+const { writeFileSync } = fs;
+const touched = [];
+const TWO_PATHS = /^(copyFile|cp|rename|link|symlink)(Sync)?$/;
+const names = (value) => (typeof value === "string" || value instanceof URL || Buffer.isBuffer(value)) && String(value).includes(${JSON.stringify(ANTIGRAVITY_SIGN_IN_FILE)});
+for (const [object, prefix] of [[fs, "fs."], [fs.promises, "fs.promises."]]) {
+  for (const name of Object.keys(object)) {
+    const original = object[name];
+    if (typeof original !== "function" || /^[A-Z]/.test(name)) continue;
+    object[name] = Object.assign(function (...args) {
+      for (const arg of args.slice(0, TWO_PATHS.test(name) ? 2 : 1)) if (names(arg)) touched.push(prefix + name + " " + String(arg));
+      return original.apply(this, args);
+    }, original);
+  }
+}
+syncBuiltinESMExports();
+process.on("exit", () => writeFileSync(process.env.ARI_TEST_FS_REPORT, JSON.stringify(touched)));
+`;
 
-test("a sign-in agy refreshes during the run goes back to the user's file, and the temp dir is removed", async () => {
-  const { env, signIn } = seedHome();
-  const refreshed = JSON.stringify({ token: { access_token: "fake-access-0002", refresh_token: "fake-refresh-0002" }, auth_method: "consumer" });
-  const { outcomes, fake } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: refreshed }, ["simple"]);
-  assert.equal(outcomes[0]!.error, undefined, outcomes[0]!.error?.message);
-  assert.equal(fake.processes().find((each) => each.args[0] === "acp")!.signIn, SIGN_IN, "agy started with the user's sign-in");
-  assert.equal(fs.readFileSync(signIn, "utf8"), refreshed, "the user's file holds the refreshed sign-in");
-  assert.equal(fs.statSync(signIn).mode & 0o777, 0o600, "and stays readable only by the user");
-  assert.ok(!fs.existsSync(outcomes[0]!.workspace), "the temp dir, with its copy of the sign-in, is removed");
-  assert.ok(!fs.readFileSync(outcomes[0]!.file!, "utf8").includes("fake-refresh"), "the recording holds no sign-in");
-});
-
-test("after a run that fails, the refreshed sign-in still goes back and the temp dir is still removed", async () => {
-  const { env, signIn } = seedHome();
-  const refreshed = JSON.stringify({ token: { refresh_token: "fake-refresh-0003" } });
-  const { outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: refreshed, ARI_FAKE_AGY_CRASH: "1" }, ["approval_allowed"]);
-  assert.ok(outcomes[0]!.error !== undefined, "the scenario failed: agy died in its first turn");
-  assert.equal(fs.readFileSync(signIn, "utf8"), refreshed);
-  assert.ok(!fs.existsSync(outcomes[0]!.workspace), "the temp dir is removed");
-});
-
-test("when the user's sign-in also changed during the run, the recorder leaves it as it is, keeps the refreshed value in the run's recovery file and reports the scenario failed", async () => {
-  const { env, signIn } = seedHome();
-  const { outDir, outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy", ARI_FAKE_AGY_TOUCH: signIn, ARI_FAKE_AGY_TOUCH_VALUE: "changed-by-another-agy" }, ["simple"]);
-  const kept = recoveryFileFor(signIn);
-  assert.match(outcomes[0]!.error?.message ?? "", new RegExp(`${escape(signIn)} changed while the recorder ran, and agy also refreshed the recorder's copy; the recorder left ${escape(signIn)} as it is; it kept the refreshed sign-in in ${escape(kept)}`));
-  assert.equal(fs.readFileSync(signIn, "utf8"), "changed-by-another-agy");
-  assert.equal(outcomes[0]!.recoveryFile, kept);
-  assert.equal(kept, `${signIn}.ari-recorder-refreshed-${process.pid}.json`);
-  assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-by-the-recorded-agy" }], "the refreshed value is not lost");
-  assert.equal(fs.statSync(kept).mode & 0o777, 0o600);
-  assert.ok(!fs.existsSync(outcomes[0]!.workspace));
-  assert.equal(describeAntigravityRun(outcomes, outDir).filter((line) => line.includes(kept)).length, 1, "the run's last lines name the recovery file");
-});
-
-test("refreshed sign-ins that cannot go back in two scenarios both survive in the run's recovery file", async () => {
-  const { env, signIn } = seedHome();
-  const kept = recoveryFileFor(signIn);
-  const first = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-1", ARI_FAKE_AGY_TOUCH: signIn, ARI_FAKE_AGY_TOUCH_VALUE: "changed-1" }, ["simple"]);
-  const second = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-2", ARI_FAKE_AGY_TOUCH: signIn, ARI_FAKE_AGY_TOUCH_VALUE: "changed-2" }, ["multi_turn"]);
-  assert.equal(first.outcomes[0]!.recoveryFile, kept);
-  assert.equal(second.outcomes[0]!.recoveryFile, kept);
-  assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-2", olderValues: ["refreshed-1"] }]);
-});
-
-/** Every sign-in value the user can still find: their sign-in file's, and each one in a recovery file of any recorder run beside it. */
-function survivingSignIns(signIn: string): string[] {
-  const folder = path.dirname(signIn);
-  const recoveryFiles = fs.readdirSync(folder).filter((name) => name.startsWith(`${path.basename(signIn)}.ari-recorder-refreshed-`) && name.endsWith(".json"));
-  const kept = recoveryFiles.flatMap((name) => (JSON.parse(fs.readFileSync(path.join(folder, name), "utf8")) as Array<{ value: string; olderValues?: string[] }>).flatMap((record) => [record.value, ...(record.olderValues ?? [])]));
-  return [fs.readFileSync(signIn, "utf8"), ...kept];
+/** Runs Node with FS_TRAP loaded first, with a HOME of its own. The trap uses node:module, which Bun lacks, so this is Node whichever runtime runs the test. */
+function runFsTrapped(args: string[]): { status: number | null; stdout: string; stderr: string; touched: string[] } {
+  const directory = fs.mkdtempSync(path.join(DIRECTORY, "fs-trap-"));
+  const trap = path.join(directory, "trap.mjs");
+  const report = path.join(directory, "report.json");
+  fs.writeFileSync(trap, FS_TRAP);
+  fs.mkdirSync(path.join(directory, "home"));
+  const child = spawnSync(NODE_EXECUTABLE, ["--import", pathToFileURL(trap).href, ...args], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 300_000,
+    env: { PATH: SYSTEM_PATH, HOME: path.join(directory, "home"), TMPDIR: os.tmpdir(), ARI_TEST_FS_REPORT: report },
+  });
+  return { status: child.status, stdout: child.stdout, stderr: child.stderr, touched: JSON.parse(fs.readFileSync(report, "utf8")) as string[] };
 }
 
 const RECORD_IN_CHILD = path.join(REPO_ROOT, "test", "drivers", "antigravity", "record-in-child.ts");
 
-for (const [label, pathAfterFake] of [
-  ["the system's PATH", undefined],
-  ["only flock, sh and node, and no cat, on PATH", () => lockHolderBin(DIRECTORY)],
-] as const) test(`with ${label} after the fake agy, two recorder runs that share the user's sign-in, each refreshing it, keep both refreshes when the second run puts its refresh back between the first run's comparison of the user's file and its replace`, async () => {
-  const { env, signIn } = seedHome();
-  const afterFake = pathAfterFake?.();
-  const refreshedByFirst = JSON.stringify({ token: { access_token: "fake-access-first-run", refresh_token: "fake-refresh-first-run" }, auth_method: "consumer" });
-  const refreshedBySecond = JSON.stringify({ token: { access_token: "fake-access-second-run", refresh_token: "fake-refresh-second-run" }, auth_method: "consumer" });
-  const secondFake = fakeAgyOnPath(DIRECTORY);
-  const secondOptions = {
-    outDir: fs.mkdtempSync(path.join(DIRECTORY, "out-")),
-    env: { PATH: [secondFake.bin, afterFake ?? SYSTEM_PATH].join(path.delimiter), USER: "ari-test-user", ...secondFake.env, ...env, ARI_FAKE_AGY_REFRESH: refreshedBySecond },
-    timeoutMs: 20_000,
-    // The first run holds on at its comparison until the second run ends, so the second gives up waiting for the sign-in lock after 1 s rather than 30.
-    signInLockWaitMs: 1_000,
-  };
-  const original = Buffer.from(SIGN_IN);
-  let secondRun: { status: number | null; stdout: string; stderr: string } | undefined;
-  // The copy-back compares the user's file with the sign-in it copied, and replaces the file only when they are the same. At the moment the first
-  // run finds them the same, the second run (same HOME, its own fake agy and workspace) records in a process of its own, runtime as this test's,
-  // and finishes before the first run goes on. Buffer.prototype is shared by every module under Node and Bun alike, so this needs no module patch.
-  const realEquals = Buffer.prototype.equals;
-  Buffer.prototype.equals = function (this: Buffer, other: Uint8Array): boolean {
-    const same = realEquals.call(this, other);
-    if (secondRun === undefined && same && realEquals.call(this, original)) {
-      secondRun = spawnSync(process.execPath, [RECORD_IN_CHILD, JSON.stringify(secondOptions)], { encoding: "utf8", timeout: 120_000 });
-    }
-    return same;
-  };
-  let first;
-  try {
-    first = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: refreshedByFirst }, ["simple"], afterFake === undefined ? {} : { pathAfterFake: afterFake });
-  } finally {
-    Buffer.prototype.equals = realEquals;
-  }
-  assert.ok(secondRun !== undefined, "the second run recorded while the first run compared the user's sign-in file with the sign-in it copied");
-  assert.equal(secondRun.status, 0, `the second run's process: ${secondRun.stderr}`);
-  const [secondOutcome] = JSON.parse(secondRun.stdout) as ChildRecordOutcome[];
-  const [firstOutcome] = first.outcomes;
-  const runs = [
-    { name: "the first run", refreshed: refreshedByFirst, workspace: firstOutcome!.workspace, recoveryFile: firstOutcome!.recoveryFile, error: firstOutcome!.error?.message },
-    { name: "the second run", refreshed: refreshedBySecond, workspace: secondOutcome!.workspace, recoveryFile: secondOutcome!.recoveryFile, error: secondOutcome!.error?.message },
-  ];
-  const surviving = survivingSignIns(signIn);
-  const report = JSON.stringify({ signIn: fs.readFileSync(signIn, "utf8"), surviving, runs });
-  for (const run of runs) {
-    assert.ok(surviving.includes(run.refreshed), `${run.name}'s refreshed sign-in survives in the user's file or a recovery file: ${report}`);
-    if (fs.readFileSync(signIn, "utf8") !== run.refreshed) {
-      assert.ok(run.recoveryFile !== undefined, `${run.name} says where it kept its refresh: ${report}`);
-      assert.ok((JSON.parse(fs.readFileSync(run.recoveryFile, "utf8")) as Array<{ value: string }>).some((record) => record.value === run.refreshed), `${run.name}'s recovery file holds its refresh: ${report}`);
-    }
-    assert.ok(!fs.existsSync(run.workspace), `${run.name}'s workspace is removed: ${report}`);
-  }
-  const folder = path.dirname(signIn);
-  assert.deepEqual(fs.readdirSync(folder).filter((name) => name.includes(".ari-recorder-") && !/\.ari-recorder-refreshed-\d+\.json$/.test(name)), [], "no staged file is left beside the user's sign-in");
-  assert.equal(spawnSync("flock", ["--exclusive", "--nonblock", folder, "true"]).status, 0, "nobody holds a lock on the sign-in's folder afterwards");
+test("the fs trap sees a program's node:fs calls given a path that names a sign-in file, through node:fs and node:fs/promises alike, and not data that holds the name", () => {
+  const program = [
+    `import * as fs from "node:fs";`,
+    `import { readFile } from "node:fs/promises";`,
+    `fs.existsSync("/nowhere/${ANTIGRAVITY_SIGN_IN_FILE}");`,
+    `await readFile("/nowhere/x/${ANTIGRAVITY_SIGN_IN_FILE}").catch(() => undefined);`,
+    `try { fs.copyFileSync(process.execPath, "/nowhere/y/${ANTIGRAVITY_SIGN_IN_FILE}"); } catch {}`,
+    `fs.writeFileSync("/dev/null", "data naming ${ANTIGRAVITY_SIGN_IN_FILE}");`,
+  ].join(" ");
+  const probe = runFsTrapped(["--input-type=module", "-e", program]);
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.deepEqual(probe.touched, [`fs.existsSync /nowhere/${ANTIGRAVITY_SIGN_IN_FILE}`, `fs.promises.readFile /nowhere/x/${ANTIGRAVITY_SIGN_IN_FILE}`, `fs.copyFileSync /nowhere/y/${ANTIGRAVITY_SIGN_IN_FILE}`]);
 });
 
-test("when the holder of the lock on the sign-in's folder ends before the recorder lets go, the recorder takes the lock as lost: the refreshed sign-in also goes to the recovery file, and the run names it", async () => {
-  const { env, signIn } = seedHome();
-  const folder = path.dirname(signIn);
-  const run = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy" }, ["simple"], { pathAfterFake: [dyingHolderBin(DIRECTORY), lockHolderBin(DIRECTORY)].join(path.delimiter) });
-  const [outcome] = run.outcomes;
-  const kept = recoveryFileFor(signIn);
-  assert.match(outcome!.error?.message ?? "", new RegExp(`the recorder wrote the sign-in agy refreshed back to ${escape(signIn)}, but the lock on ${escape(folder)} may have been lost before it let go \\(.+\\), so another recorder run may have written the file meanwhile; it kept the refreshed sign-in in ${escape(kept)}`));
-  assert.equal(outcome!.recoveryFile, kept);
-  assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-by-the-recorded-agy" }], "the refreshed value is in the recovery file");
-  assert.ok(!fs.existsSync(outcome!.workspace), "the workspace is removed");
-  assert.ok(describeAntigravityRun(run.outcomes, run.outDir).some((line) => line.includes(kept)), "the run's last lines name the recovery file");
+test("a recorder run watched in its own process never opens, copies or changes the user's ~/.gemini/antigravity-cli/antigravity-oauth-token: none of its node:fs calls names a sign-in file, the file is the same file with the same bytes, agy never gets it, and no file named like it appears in the recorder's profile", () => {
+  const { env, files, signIn } = seedHome();
+  const before = fs.statSync(signIn);
+  const fake = fakeAgyOnPath(DIRECTORY);
+  const stateDir = freshStateDir();
+  const outDir = fs.mkdtempSync(path.join(DIRECTORY, "out-"));
+  const options = { scenarios: SCENARIO_NAMES, outDir, timeoutMs: 20_000, env: { PATH: [fake.bin, SYSTEM_PATH].join(path.delimiter), USER: "ari-test-user", [ANTIGRAVITY_STATE_DIR_VARIABLE]: stateDir, ...fake.env, ...env } };
+  const run = runFsTrapped([RECORD_IN_CHILD, JSON.stringify(options)]);
+  assert.equal(run.status, 0, run.stderr);
+  const outcomes = JSON.parse(run.stdout) as ChildRecordOutcome[];
+  assert.deepEqual(outcomes.map((outcome) => [outcome.scenario, outcome.error?.message]), SCENARIO_NAMES.map((name) => [name, undefined]));
+  assert.deepEqual(run.touched, [], "no node:fs call of the recorder's process named a sign-in file");
+  const after = fs.statSync(signIn);
+  assert.deepEqual([after.ino, after.size, after.mtimeMs, after.mode], [before.ino, before.size, before.mtimeMs, before.mode], "the user's sign-in file is the same file, unchanged");
+  for (const [file, bytes] of files) assert.ok(fs.readFileSync(file).equals(bytes), `${file} changed`);
+  const acp = fake.processes().filter((each) => each.args[0] === "acp");
+  assert.equal(acp.length, 7, "one agy acp per session");
+  for (const started of acp) {
+    assert.equal(started.signIn, null, "agy found no sign-in: the user's never reached it");
+    assert.equal(started.signInFile, profileSignInFile(path.join(stateDir, "profile")));
+  }
+  assert.deepEqual(filesNamedLikeSignIn(stateDir), [], "no file named like the sign-in appeared in the recorder's state directory");
+  for (const outcome of outcomes) {
+    assert.ok(!fs.readFileSync(outcome.file!, "utf8").includes(MARKERS.signIn), `${outcome.scenario}'s recording holds the user's sign-in`);
+    assert.ok(!fs.existsSync(outcome.workspace), `${outcome.scenario}: the temp dir is removed`);
+  }
 });
 
-test("while another holder keeps the lock on the sign-in's folder, or flock fails, a refreshed sign-in goes to the recovery file and the user's file stays as it is; an unchanged copy takes no lock", async () => {
-  for (const [label, refreshes, failingFlock] of [
-    ["another holder keeps the lock", true, false],
-    ["flock fails", true, true],
-    ["agy refreshes nothing", false, false],
+test("with no sign-in in the recorder's profile, the preflight and a scenario run each stop before any prompt, record nothing, leave the user's files as they are, and name the one login command for that profile", async () => {
+  for (const listModels of [true, false]) {
+    const { env, files } = seedHome();
+    const { outDir, outcomes, fake, log, stateDir } = await recordWithFake({ ...env, ARI_FAKE_AGY_REQUIRE_SIGN_IN: "1" }, ["simple", "multi_turn"], { source: "live", listModels });
+    const label = listModels ? "preflight" : "scenario run";
+    const profile = path.join(stateDir, "profile");
+    const command = `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir ${profile} --app-data-dir antigravity-acp`;
+    assert.equal(outcomes.length, 1, `${label}: the run stopped`);
+    const failure = failuresOf(outcomes[0]!).find((each) => each instanceof AntigravitySignInRequiredError);
+    assert.ok(failure !== undefined, `${label}: ${outcomes[0]!.error?.message}`);
+    assert.equal(failure.profile, profile);
+    assert.ok(failure.message.includes(`run \`${command}\``), failure.message);
+    assert.ok(log.some((line) => line.includes("FAILED: ") && line.includes(command)), `${label}: the run's log names the command:\n${log.join("\n")}`);
+    assert.deepEqual(fake.wire().filter(({ direction }) => direction === "in").map(({ line }) => JSON.parse(line).method), ["initialize", "session/new"], `${label}: agy refused the first request after initialize, and no prompt reached it`);
+    assert.equal(outcomes[0]!.file, undefined);
+    assert.deepEqual(fs.readdirSync(outDir), [], `${label}: nothing recorded`);
+    assert.ok(!fs.existsSync(outcomes[0]!.workspace));
+    assert.deepEqual(filesNamedLikeSignIn(stateDir), [], `${label}: the recorder signed nothing in`);
+    for (const [file, bytes] of files) assert.ok(fs.readFileSync(file).equals(bytes), `${file} changed`);
+  }
+});
+
+test(`node scripts/record-antigravity.ts with ${LIVE_RECORD_VARIABLE}=1 and no sign-in in the recorder's default profile, $XDG_STATE_HOME/ari/antigravity-recorder/profile, exits 2 before any prompt and prints the login command for that profile`, () => {
+  const { env, files } = seedHome();
+  const stateHome = fs.realpathSync(fs.mkdtempSync(path.join(DIRECTORY, "xdg-state-")));
+  const fake = fakeAgyOnPath(DIRECTORY);
+  const outDir = path.join(fs.mkdtempSync(path.join(DIRECTORY, "out-")), "recordings");
+  const child = spawnSync(NODE_EXECUTABLE, ["scripts/record-antigravity.ts", "--out", outDir, "simple", "multi_turn"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { PATH: [fake.bin, SYSTEM_PATH].join(path.delimiter), TMPDIR: os.tmpdir(), USER: "ari-test-user", ...env, XDG_STATE_HOME: stateHome, [LIVE_RECORD_VARIABLE]: "1", ARI_FAKE_AGY_REQUIRE_SIGN_IN: "1", ...fake.env },
+  });
+  const profile = path.join(stateHome, "ari", "antigravity-recorder", "profile");
+  assert.equal(child.status, 2, child.stderr);
+  assert.ok(child.stderr.includes(`record-antigravity: stopped before the first prompt. agy reports no sign-in in the recorder's own Antigravity profile ${profile}. Sign it in once with agy's own login: run \`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir ${profile} --app-data-dir antigravity-acp\``), child.stderr);
+  assert.deepEqual(fake.processes().filter((each) => each.args[0] === "acp").map((each) => each.args), [["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"]], "one agy acp, against the recorder's default profile");
+  assert.ok(!fake.wire().some(({ direction, line }) => direction === "in" && JSON.parse(line).method === "session/prompt"), "no prompt reached agy");
+  assert.ok(!fs.existsSync(outDir) || fs.readdirSync(outDir).length === 0, "nothing recorded");
+  for (const [file, bytes] of files) assert.ok(fs.readFileSync(file).equals(bytes), `${file} changed`);
+});
+
+test("the recorder's state directory is the one ARI_RECORD_ANTIGRAVITY_STATE_DIR names, else ari/antigravity-recorder in $XDG_STATE_HOME, else in ~/.local/state; the login command quotes a profile path a shell would split", () => {
+  assert.equal(antigravityRecorderStateDir({ ARI_RECORD_ANTIGRAVITY_STATE_DIR: "/srv/recorder", XDG_STATE_HOME: "/x/state", HOME: "/home/someone" }), "/srv/recorder");
+  assert.equal(antigravityRecorderStateDir({ XDG_STATE_HOME: "/x/state", HOME: "/home/someone" }), "/x/state/ari/antigravity-recorder");
+  assert.equal(antigravityRecorderStateDir({ ARI_RECORD_ANTIGRAVITY_STATE_DIR: "", XDG_STATE_HOME: "relative/state", HOME: "/home/someone" }), "/home/someone/.local/state/ari/antigravity-recorder", "an empty variable is unset, and a relative XDG_STATE_HOME does not count");
+  assert.equal(antigravityRecorderStateDir({}), undefined);
+  assert.equal(antigravityLoginCommand("/srv/recorder/profile"), "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir /srv/recorder/profile --app-data-dir antigravity-acp");
+  assert.equal(antigravityLoginCommand("/srv/my recorder/it's/profile"), "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir '/srv/my recorder/it'\\''s/profile' --app-data-dir antigravity-acp");
+});
+
+test("the recorder starts agy acp with --gemini-dir its own profile, --app-data-dir antigravity-acp and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1, by default in $XDG_STATE_HOME and else where ARI_RECORD_ANTIGRAVITY_STATE_DIR says, and a later run uses the sign-in agy's login left there", async () => {
+  const stateHome = fs.realpathSync(fs.mkdtempSync(path.join(DIRECTORY, "xdg-state-")));
+  const named = freshStateDir();
+  for (const [label, variables, stateDir] of [
+    ["by default", { [ANTIGRAVITY_STATE_DIR_VARIABLE]: "", XDG_STATE_HOME: stateHome }, path.join(stateHome, "ari", "antigravity-recorder")],
+    [`with ${ANTIGRAVITY_STATE_DIR_VARIABLE}`, { [ANTIGRAVITY_STATE_DIR_VARIABLE]: named, XDG_STATE_HOME: stateHome }, named],
   ] as const) {
-    const { env, signIn } = seedHome();
-    const folder = path.dirname(signIn);
-    const bin = fs.mkdtempSync(path.join(DIRECTORY, "failing-flock-"));
-    fs.writeFileSync(path.join(bin, "flock"), "#!/bin/sh\necho 'flock: cannot lock' >&2\nexit 1\n", { mode: 0o755 });
-    const held = failingFlock ? undefined : await holdFlock(folder, 1_000, process.env);
-    assert.ok(failingFlock || held !== undefined, `${label}: the test holds the lock`);
-    let run;
-    try {
-      run = await recordWithFake({ ...env, ...(refreshes ? { ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy" } : {}) }, ["simple"], { signInLockWaitMs: 500, ...(failingFlock ? { pathAfterFake: [bin, SYSTEM_PATH].join(path.delimiter) } : {}) });
-    } finally {
-      await held?.release();
+    const profile = path.join(stateDir, "profile");
+    const { env } = seedHome();
+    // The first run finds no sign-in; the user then signs in once, as agy acp --login would, and the next run records.
+    const first = await recordWithFake({ ...env, ...variables, ARI_FAKE_AGY_REQUIRE_SIGN_IN: "1" }, ["simple"]);
+    assert.equal(first.stateDir, stateDir, label);
+    assert.ok(first.outcomes[0]!.error instanceof AntigravitySignInRequiredError, `${label}: ${first.outcomes[0]!.error?.message}`);
+    signInRecorderProfile(stateDir);
+    const second = await recordWithFake({ ...env, ...variables, ARI_FAKE_AGY_REQUIRE_SIGN_IN: "1" }, ["simple", "resume"]);
+    assert.deepEqual(second.outcomes.map((outcome) => outcome.error?.message), [undefined, undefined], label);
+    const acp = [...first.fake.processes(), ...second.fake.processes()].filter((each) => each.args[0] === "acp");
+    assert.equal(acp.length, 4, `${label}: one agy acp in the first run, three in the second`);
+    for (const started of acp) {
+      assert.deepEqual(started.args, ["acp", "--gemini-dir", profile, "--app-data-dir", "antigravity-acp"], label);
+      assert.equal(started.env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1", label);
+      assert.equal(started.signInFile, profileSignInFile(profile), label);
     }
-    const [outcome] = run.outcomes;
-    const kept = recoveryFileFor(signIn);
-    assert.ok(!fs.existsSync(outcome!.workspace), `${label}: the workspace is removed`);
-    if (!refreshes) {
-      assert.equal(outcome!.error, undefined, `${label}: ${outcome!.error?.message}`);
-      assert.equal(fs.readFileSync(signIn, "utf8"), SIGN_IN);
-      assert.ok(!fs.existsSync(kept), `${label}: no recovery file`);
-      continue;
-    }
-    const why = failingFlock ? `the recorder could not lock ${escape(folder)} to write the sign-in agy refreshed back to ${escape(signIn)} \\(flock exited with 1 before it held ${escape(folder)}: flock: cannot lock\\)` : `another recorder run held its lock on ${escape(folder)} for 0\\.5 s, so the recorder did not write the sign-in agy refreshed back to ${escape(signIn)}`;
-    assert.match(outcome!.error?.message ?? "", new RegExp(`${why}; it kept the refreshed sign-in in ${escape(kept)}`), label);
-    assert.equal(fs.readFileSync(signIn, "utf8"), SIGN_IN, `${label}: the user's file stays as it is`);
-    assert.equal(outcome!.recoveryFile, kept, label);
-    assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-by-the-recorded-agy" }], label);
-    assert.ok(describeAntigravityRun(run.outcomes, run.outDir).some((line) => line.includes(kept)), `${label}: the run's last lines name the recovery file`);
+    assert.deepEqual(acp.map((each) => each.signIn), [null, PROFILE_SIGN_IN, PROFILE_SIGN_IN, PROFILE_SIGN_IN], `${label}: the later run used the sign-in agy's login left in the profile`);
+    assert.equal((fs.statSync(stateDir).mode & 0o777).toString(8), "700", `${label}: only the user can enter the recorder's state directory`);
   }
 });
 
-test("when the recorder cannot write a refreshed sign-in back, it keeps it in the recovery file beside the user's file and says where", async () => {
-  const { env, signIn } = seedHome();
-  // During the run the user's sign-in file becomes a directory: the recorder can neither read nor replace it.
-  const { outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy", ARI_FAKE_AGY_BREAK: signIn }, ["simple"]);
-  const kept = recoveryFileFor(signIn);
-  assert.match(outcomes[0]!.error?.message ?? "", new RegExp(`the recorder could not write the sign-in agy refreshed back to ${escape(signIn)} \\(.+\\); it kept the refreshed sign-in in ${escape(kept)}`));
-  assert.equal(outcomes[0]!.recoveryFile, kept);
-  assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-by-the-recorded-agy" }]);
-  assert.equal(fs.statSync(kept).mode & 0o777, 0o600);
+test("after a scenario that fails, the temp dir is still removed", async () => {
+  const { env } = seedHome();
+  const { outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_CRASH: "1" }, ["approval_allowed"]);
+  assert.ok(outcomes[0]!.error !== undefined, "the scenario failed: agy died in its first turn");
   assert.ok(!fs.existsSync(outcomes[0]!.workspace), "the temp dir is removed");
 });
 
-test("when the recovery file cannot take a refreshed sign-in either, the recorder keeps the workspace with its copy, stops the run and names both", async () => {
-  const { env, signIn } = seedHome();
-  const kept = recoveryFileFor(signIn);
-  // Nothing can be written where the recovery file goes.
-  fs.mkdirSync(kept);
-  fs.writeFileSync(path.join(kept, "occupied"), "");
-  const { outDir, outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy", ARI_FAKE_AGY_TOUCH: signIn, ARI_FAKE_AGY_TOUCH_VALUE: "changed-by-another-agy" }, ["simple", "multi_turn"]);
+test("when a recording cannot be written, the recorder stops after that scenario and names the file", async () => {
+  const { env } = seedHome();
+  // The output directory is a file: no recording can be written there.
+  const outDir = path.join(fs.mkdtempSync(path.join(DIRECTORY, "out-file-")), "not-a-directory");
+  fs.writeFileSync(outDir, "");
+  const { outcomes } = await recordWithFake(env, ["simple", "multi_turn"], { outDir });
   assert.equal(outcomes.length, 1, "the run stopped: no other scenario ran");
   const [outcome] = outcomes;
-  const copy = profileSignInFile(path.join(outcome!.workspace, "instances", "antigravity-recorder", "state", "profile"));
-  try {
-    assert.equal(outcome!.workspaceKept, true);
-    assert.equal(outcome!.recoveryFile, undefined);
-    assert.equal(fs.readFileSync(copy, "utf8"), "refreshed-by-the-recorded-agy", "the workspace with its copy of the refreshed sign-in is kept");
-    const message = outcome!.error?.message ?? "";
-    assert.match(message, new RegExp(`could not keep the refreshed sign-in in ${escape(kept)} either`));
-    assert.match(message, new RegExp(`only in the recorder's copy, ${escape(copy)}`));
-    assert.match(message, new RegExp(`the recorder kept the workspace ${escape(outcome!.workspace)}`));
-    const ending = describeAntigravityRun(outcomes, outDir);
-    assert.ok(ending.some((line) => line.includes(outcome!.workspace)), "the run's last lines name the kept workspace");
-  } finally {
-    fs.rmSync(outcome!.workspace, { recursive: true, force: true });
-  }
-});
-
-for (const [label, blockRecovery] of [
-  ["kept in the recovery file", false],
-  ["kept only in the workspace", true],
-] as const) {
-  test(`when the recording cannot be written either, the recorder stops and still names a refreshed sign-in ${label}`, async () => {
-    const { env, signIn } = seedHome();
-    const kept = recoveryFileFor(signIn);
-    if (blockRecovery) {
-      fs.mkdirSync(kept);
-      fs.writeFileSync(path.join(kept, "occupied"), "");
-    }
-    // The output directory is a file: no recording can be written there.
-    const outDir = path.join(fs.mkdtempSync(path.join(DIRECTORY, "out-file-")), "not-a-directory");
-    fs.writeFileSync(outDir, "");
-    const { outcomes } = await recordWithFake({ ...env, ARI_FAKE_AGY_REFRESH: "refreshed-by-the-recorded-agy", ARI_FAKE_AGY_TOUCH: signIn, ARI_FAKE_AGY_TOUCH_VALUE: "changed-by-another-agy" }, ["simple", "multi_turn"], { outDir });
-    assert.equal(outcomes.length, 1, "the run stopped: no other scenario ran");
-    const [outcome] = outcomes;
-    try {
-      assert.equal(outcome!.file, undefined, "no recording was written");
-      assert.ok(failuresOf(outcome!).some((failure) => failure instanceof RecordingNotWrittenError && failure.file === path.join(outDir, "simple.ndjson")), outcome!.error?.message);
-      const ending = describeAntigravityRun(outcomes, outDir).join("\n");
-      if (blockRecovery) {
-        assert.equal(outcome!.workspaceKept, true);
-        assert.ok(ending.includes(outcome!.workspace), ending);
-      } else {
-        assert.equal(outcome!.recoveryFile, kept);
-        assert.ok(ending.includes(kept), ending);
-        assert.deepEqual(JSON.parse(fs.readFileSync(kept, "utf8")), [{ id: ANTIGRAVITY_SIGN_IN_FILE, value: "refreshed-by-the-recorded-agy" }]);
-      }
-    } finally {
-      if (outcome?.workspaceKept === true) fs.rmSync(outcome.workspace, { recursive: true, force: true });
-    }
-  });
-}
-
-test("a live run without the user's sign-in file stops before it starts agy, naming the file, and records nothing", async () => {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(DIRECTORY, "no-sign-in-")));
-  const { outcomes, fake, log } = await recordWithFake({ HOME: home }, ["simple", "multi_turn"], { source: "live" });
-  assert.equal(outcomes.length, 1, "the run stopped");
-  assert.ok(outcomes[0]!.error instanceof AntigravitySignInMissingError, outcomes[0]!.error?.message);
-  assert.ok(outcomes[0]!.error!.message.includes(path.join(home, ".gemini", "antigravity-cli", ANTIGRAVITY_SIGN_IN_FILE)));
-  assert.ok(outcomes[0]!.error!.message.includes(`\`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir ${path.join(home, ".gemini")} --app-data-dir antigravity-cli\``), "the error gives the step that signs in into that file");
-  assert.ok(!log.some((line) => line.includes("agy's log")), "no agy ran, so the run quotes no agy log");
-  assert.equal(outcomes[0]!.file, undefined);
-  assert.deepEqual(fake.processes(), [], "agy never started");
-  assert.ok(!fs.existsSync(outcomes[0]!.workspace));
+  assert.equal(outcome!.file, undefined, "no recording was written");
+  assert.ok(failuresOf(outcome!).some((failure) => failure instanceof RecordingNotWrittenError && failure.file === path.join(outDir, "simple.ndjson")), outcome!.error?.message);
+  assert.ok(!fs.existsSync(outcome!.workspace), "the temp dir is removed");
 });
 
 test("a temp workspace inside the user's home stops the run before it starts agy: agy reads AGENTS.md, GEMINI.md and .agents/ in the folders above its own", async () => {

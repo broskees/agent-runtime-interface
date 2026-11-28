@@ -20,7 +20,7 @@ after(() => fs.rmSync(DIRECTORY, { recursive: true, force: true }));
 
 type Env = { readonly PATH: string };
 
-/** The two ways a recorder takes a lock: the Antigravity recorder's on a folder, and the Codex recorder's on a lock file it creates. */
+/** The two ways in: holdFlock on a folder, and the Codex recorder's on a lock file it creates. */
 const WAYS_IN: ReadonlyArray<{ readonly label: string; readonly target: () => string; readonly take: (target: string, env: Env) => Promise<HeldFlock | undefined> }> = [
   { label: "holdFlock on a folder", target: () => fs.mkdtempSync(path.join(DIRECTORY, "folder-")), take: (target, env) => holdFlock(target, 1_000, env) },
   { label: "takeCodexSignInLock on auth.lock", target: () => path.join(fs.mkdtempSync(path.join(DIRECTORY, "codex-home-")), "auth.lock"), take: (target, env) => takeCodexSignInLock(target, 1_000, env) },

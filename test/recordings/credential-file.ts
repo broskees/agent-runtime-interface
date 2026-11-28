@@ -4,18 +4,16 @@
 // token is never lost. When it cannot go back (the user's file also changed
 // meanwhile, or the recorder cannot write it), the refreshed content goes into
 // the run's recovery file beside the user's file (./recovery.ts); when that
-// fails too, the caller keeps the copy. The Antigravity and Claude recorders
-// (./antigravity/record.ts, ./claude/record.ts) keep their sign-ins this way.
+// fails too, the caller keeps the copy. The Claude recorder
+// (./claude/record.ts) keeps its sign-in this way, and the Codex recorder
+// copies its sign-in with it (./codex/record.ts). The Antigravity recorder
+// copies no sign-in (./antigravity/record.ts).
 //
 // An agent may guard its own writes of the file with a lock (Claude Code
 // does: ./claude/record.ts, `claudeCredentialLock`). Then the recorder takes
 // the same lock to compare the user's file and replace it, so another session
 // of the agent cannot save a refresh between the two; without the lock, such
-// a save is overwritten. The Antigravity recorder, whose agent documents no
-// such lock, holds a lock of its own around this copy-back instead, so two
-// recorder runs cannot overwrite each other's refresh
-// (./antigravity/record.ts, `returnAntigravitySignIn`). docs/recordings.md
-// says what window remains.
+// a save is overwritten. docs/recordings.md says what window remains.
 
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -59,7 +59,15 @@
   `auto_accept_edits`, `auto` to `auto`, `plan` to the plan interaction.
 - A host's mode puts `agy` in the matching mode through its `mode` option
   before the next prompt, also mid-thread, including the plan interaction.
-  `agy` has no mode that acts without asking, so `full_access` is refused
-  with `unsupported`; an earlier build accepted it, left `agy` in `default`
-  and answered its permission requests itself. `approval_required` sends
-  nothing to an `agy` in `default`, so the live recordings replay unchanged.
+  `approval_required` sends nothing to an `agy` in `default`, so the live
+  recordings replay unchanged. `agy` has no mode that acts without asking:
+  `full_access` holds `agy` in `default` and the driver answers each
+  permission request with the narrowest accepting option, and a thread can
+  switch into and out of it. `read_only` is refused with `unsupported`.
+- `agy`'s modes, and `full_access` at the client boundary, are declared from
+  the session's start, so a host that checks capabilities can start the
+  first thread in any of them.
+- The live recorder runs `agy acp` against its own profile, kept across runs
+  and signed in once through `agy acp --login`, and never reads, copies or
+  locks a sign-in token. An earlier recorder copied the user's sign-in into
+  a temporary profile and wrote refreshed tokens back.

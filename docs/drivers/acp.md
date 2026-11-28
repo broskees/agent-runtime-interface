@@ -244,7 +244,8 @@ client that understands config options uses them instead of `modes`
 "Relationship to session modes"), and v2 has only the option
 ([v2 migration](https://agentclientprotocol.com/protocol/v2/migration.md):
 `session/set_mode` and `current_mode_update` are removed). A flavor may name
-another option instead (`kiro`'s `autopilot`). The agent reports its mode in
+another option instead (`kiro`'s `autopilot`), and an agent whose launch
+fixes its mode has no switch (below). The agent reports its mode in
 the response that opens a session (`session/new`, `session/resume`,
 `session/load`, `session/fork`), in each `config_option_update` and
 `session/set_config_option` response, and in each v1 `current_mode_update`.
@@ -284,6 +285,27 @@ reject, and `startTurn` returns `{ status: "unsupported", capability }`
 without sending the prompt. The driver never claims a mode the agent is not
 in.
 
+**A mode the driver enforces while the agent asks.** A flavor may name an
+ARI mode its agent has no mode for that the driver enforces at the client
+boundary, and the agent mode to hold the agent in meanwhile, one that asks
+before it acts: `antigravity` runs `full_access` with `agy` held in its
+`default`. The driver puts the agent in that mode as above and answers each
+permission request itself with the narrowest accepting option; a turn can
+switch into and out of it. The thread reports the host's mode while the
+agent is in the held mode, and `runtimePolicy` declares the mode with
+`enforcement: "client_boundary"`.
+
+**A mode the agent's launch fixes.** A flavor whose agent takes its mode on
+its command line (`grok`) has no mode switch: its ACP modes play no part.
+The session opens the agent with no mode named; the session's first
+`createThread` or `resumeThread` that names one restarts the agent in it
+before the thread's session exists. From then on the mode is fixed for the
+session's agent process, which its threads share: another mode, or one
+named when the session started with none, is refused with `unsupported`
+(`runtimePolicy.switchInSession`), naming the session's mode, and a
+restarted process starts in the same mode. A policy that names no mode
+reports the session's mode with `source: "harness"`.
+
 **The thread's `effectiveMode`** follows the agent's confirmation: the
 host's mode with `source: "host"` once the agent reports a mode that fits
 it, from the response to the driver's request (an empty `session/set_mode`
@@ -307,16 +329,25 @@ agent offers none. A turn's or a held thread's resume policy that names no
 mode keeps the thread's mode. A `current_mode_update` still reaches the host
 as `x:acp.update` too.
 
-**Capabilities.** Until a thread's agent shows its modes, the session
-declares the client-boundary modes above, because ACP gives an agent's modes
-only with a session. Once a thread's agent offers modes, `runtimePolicy`
-declares each ARI runtime mode those modes map to as supported with
-`enforcement: "native"` and the others off, adds `plan` to
-`interactionModes` when one of them is the plan interaction, and turns
-`switchInSession` and `sessions.switchRuntimeMode` on;
-`capabilities.updated` says so. A host that checks capabilities before its
-first thread may therefore see a mode refused that it saw declared, or
-declared that it saw off; it reads them again after `capabilities.updated`.
+**Capabilities.** ACP gives an agent's modes only with a session, so before
+the first thread the session declares what is known:
+
+- the `antigravity`, `kiro` and `fx` flavors declare the modes their mapping
+  says the agent offers, and `grok` its launch modes, so a host that checks
+  capabilities can start the first thread in any of them;
+- this driver knows nothing of an unknown agent's modes, so it declares the
+  client-boundary modes above until a thread's agent shows its own.
+
+Once a thread's agent offers modes, `runtimePolicy` declares each ARI
+runtime mode those modes map to as supported with `enforcement: "native"`
+(a held client-boundary mode with `"client_boundary"`) and the others off,
+adds `plan` to `interactionModes` when one of them is the plan interaction,
+and turns `switchInSession` and `sessions.switchRuntimeMode` on (off for a
+launch-fixed mode); `capabilities.updated` says when that changes. A thread
+whose agent offers no modes returns the session to the client-boundary
+declaration. A host may therefore see a mode refused that it saw declared,
+such as `full_access` on an fx 0.0.13 that has no such mode; it reads the
+capabilities again after `capabilities.updated`.
 
 ## Optional members (42)
 

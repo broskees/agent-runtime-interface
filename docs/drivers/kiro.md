@@ -37,9 +37,11 @@ agent as the user chose it.
   A host's `policy.mode` wins over a `config` value for `autopilot`.
 - Any other mode, such as `auto`, is refused with `unsupported`, naming
   `on, off`: Kiro has no such mode, and the driver does not claim one.
-- Once a thread shows the option, `runtimePolicy` declares
-  `approval_required` and `full_access` `native` and the others off, with
-  `switchInSession`.
+- From the session's start, `runtimePolicy` declares `approval_required`
+  and `full_access` `native` and the others off, with `switchInSession`, so
+  a host that checks capabilities can start the first thread in either. A
+  first thread whose Kiro offers no `autopilot` returns the session to the
+  client-boundary declaration.
 - A policy without `mode` leaves `autopilot` as the user set it. The
   thread's `effectiveMode` maps the option's current value through the same
   rule, with `source: "harness"`; each change of the option updates it.

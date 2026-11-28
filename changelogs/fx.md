@@ -29,4 +29,6 @@
   also mid-thread, and is set when a session opens even when fx reports it
   already, because fx 0.0.13 enforces its saved default until a client sets
   one. A mode fx lacks is refused with `unsupported`. An earlier build never
-  set fx's mode.
+  set fx's mode. `approval_required`, `auto` and `full_access` are declared
+  from the session's start, and follow fx's own modes once a thread shows
+  them.

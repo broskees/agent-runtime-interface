@@ -79,6 +79,10 @@
 - New config field `modeIds`: the agent's own mode id for an ARI runtime
   mode, for an agent whose modes have other names. An agent mode id named
   after an ARI mode needs none.
-- `createAcpDriver` flavors describe their agent's modes with `agentModes`
-  (the mode ids and what they are, the option that is the mode switch, and
-  two quirks), which replaces `policyConfig` and `harnessMode`.
+- `createAcpDriver` flavors describe their agent's modes with `agentModes`,
+  which replaces `policyConfig` and `harnessMode`: the mode ids and what
+  they are, the option that is the mode switch, modes the driver enforces at
+  the client boundary with the agent held in an asking mode, whether the
+  modes are known before a thread shows them (then declared from the
+  session's start), and the modes an agent takes on its command line, fixed
+  for the session's process by its first thread (`launch` gets the mode).

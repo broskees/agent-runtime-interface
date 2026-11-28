@@ -36,6 +36,11 @@ The driver maps them for the
 - A mode fx does not offer is refused with `unsupported`, naming fx's
   modes: `full_access` on fx 0.0.13, and `auto_accept_edits` and
   `read_only` on every fx.
+- From the session's start, `runtimePolicy` declares `approval_required`,
+  `auto` and `full_access` `native`, so a host that checks capabilities can
+  start the first thread in any of them. Once a thread shows fx's own modes,
+  the declaration follows them: fx 0.0.13 has no `full-access`, so
+  `full_access` turns off, with `capabilities.updated`.
 - A policy without `mode` leaves fx's own, and the thread's `effectiveMode`
   reports it, mapped, or no mode while fx offers none.
 

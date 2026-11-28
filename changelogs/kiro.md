@@ -15,7 +15,8 @@
   refused with `unsupported`; an earlier build accepted it and claimed it.
   `autopilot` is a select of `on` and `off`, as live Kiro transcripts show;
   an earlier build sent it a boolean. Kiro's session modes and `mode` option
-  are its agents and are left alone. Tested range `>=3.0.0 <4.0.0`.
+  are its agents and are left alone. `approval_required` and `full_access`
+  are declared from the session's start. Tested range `>=3.0.0 <4.0.0`.
 - Runs the `kiro-cli` the user installed and never downloads, installs or
   updates one. A `kiro-cli` older than the minimum, 3.0.0 (the lower bound of
   the tested range), is refused: `status()` is `unavailable` with

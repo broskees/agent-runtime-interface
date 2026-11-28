@@ -63,9 +63,10 @@ none. Each driver's changelog says what its harness reports:
   `system/status` report the mode. `codex`: no approval settings; every
   start, resume and fork answer and `thread/settings/updated` report them.
   `acp`: the agent's mode option or v1 mode id, as the agent names it;
-  `antigravity`, `kiro`, `fx` and `grok` map theirs; `grok` now launches
-  with no `--permission-mode`, so Grok follows the user's own permission
-  mode. `muse`: Muse's approval mode, in its own words.
+  `antigravity`, `kiro` and `fx` map theirs; `grok` launches with no
+  `--permission-mode` when no mode is named, so Grok follows the user's own
+  permission mode, and reports none. `muse`: Muse's approval mode, in its
+  own words.
   `cursor`: `full_access`, the options it gives a thread without a mode.
   `opencode` and `pi`: unknown.
 - A turn's policy, or a resume of a thread the session holds, that names no
@@ -78,8 +79,12 @@ none. Each driver's changelog says what its harness reports:
   `unsupported`, naming the agent's modes; an earlier build accepted any
   mode, never told the agent, and reported the host's mode even when the
   agent's own mode never asked. Runtime modes are declared `native` from
-  what the agent offers, with `switchInSession`. An agent without modes
-  keeps the client-boundary enforcement.
+  what the agent offers, with `switchInSession`, and from the session's
+  start for the flavors whose agents' modes are known. An agent without
+  modes keeps the client-boundary enforcement. `grok` takes its mode on the
+  command line instead, fixed for the session's Grok process by its first
+  thread; `antigravity` runs `full_access` at the client boundary with
+  `agy` held in `default`.
 - `codex` and `claude` no longer record `approval_required` for a resume
   without a policy and send it again later; `codex` applies a loaded
   thread's resume policy and model with `thread/settings/update`, and

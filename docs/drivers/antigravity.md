@@ -44,10 +44,16 @@ section).
     does. Nothing is sent while `agy` is in that mode already, so
     `approval_required`, `agy`'s `default`, sends nothing: the six live
     recordings, all `approval_required`, replay unchanged.
-  - `agy` has no mode that acts without asking, so a host's `full_access`
-    (and `read_only`) is refused with `unsupported`, naming `agy`'s four
-    modes. An earlier build accepted `full_access` and enforced it at the
-    client boundary, while `agy` stayed in `default`.
+  - `agy` has no mode that acts without asking, so the driver runs a host's
+    `full_access` at the client boundary: it holds `agy` in `default`
+    (setting it when `agy` is in another mode) and answers each permission
+    request itself with the narrowest accepting option. A turn can switch a
+    thread into `full_access` and out of it again, and the thread reports
+    `full_access` with `source: "host"`. `read_only` is none of `agy`'s
+    modes and is refused with `unsupported`, naming the four.
+  - The four, and `full_access` at the client boundary, are declared from
+    the session's start, so a host that checks capabilities can start the
+    first thread in any of them; the plan interaction too.
   - `default` asks only as `agy`'s own `toolPermission` setting says (its
     description: "per your permission settings"), so a user's
     `always-proceed` there keeps `agy` from asking even in `default`; the
@@ -220,7 +226,7 @@ with the differences in the last rows.
 | Can generate summaries | Y | – | Neither ACP version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md)) |
 | ID strength (turn / item / request) | weak/weak/weak | none/weak/weak | ACP has no turn id |
 | Switch runtime mode mid-session | – | agent | Declared once a thread shows `agy`'s modes ([Quirks](#quirks)) |
-| Policy enforcement | client-boundary | agent: `native` for `agy`'s modes (`approval_required`, `auto_accept_edits`, `auto`, the `plan` interaction), else `client_boundary` | `agy`'s `mode` option ([Quirks](#quirks)) |
+| Policy enforcement | client-boundary | `native` for `agy`'s modes (`approval_required`, `auto_accept_edits`, `auto`, the `plan` interaction); `client_boundary` for `full_access`, with `agy` held in `default` | `agy`'s `mode` option ([Quirks](#quirks)) |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
 | Roll back thread | Y | present, rejects `unsupported` | Antigravity cannot roll back its conversation |
 | Custom answers to prompts | (not in §1.2) | – | Antigravity's permission prompts take fixed choices |
@@ -241,6 +247,16 @@ updates `agy`, so over `ari/wire` its `InstanceDescriptor.members` lists no
 With `agy` not on PATH, `create()` succeeds, `status()` is `unavailable`
 with `driver_unavailable` naming `agy`, and `openSession` rejects with
 `driver_unavailable`.
+
+## Terms of service
+
+ARI runs the user's own, unmodified `agy acp`, the way Google's ACP page
+shows it ("Any ACP client can launch Antigravity CLI",
+https://antigravity.google/docs/ide/extensions/acp). It never runs headless
+`agy -p`, and never reads, copies or proxies `agy`'s sign-in token. On a
+consumer plan, a host must not automate account rotation
+([FAQ](https://antigravity.google/docs/faq);
+[Terms](https://antigravity.google/terms), §6).
 
 ## Sources
 

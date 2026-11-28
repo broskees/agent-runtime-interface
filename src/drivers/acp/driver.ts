@@ -72,8 +72,13 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
   probeTarget(context: AcpFlavorContext<Config>): Promise<AcpProbeTarget>;
   /** Checks run before a session starts, before anything is spawned. */
   beforeSession?(context: AcpFlavorContext<Config>): Promise<void>;
-  /** The command for one agent process of a session. */
-  launch(context: AcpFlavorContext<Config>, input: OpenSessionInput): Promise<AcpLaunch>;
+  /**
+   * The command for one agent process of a session. `mode` is the session's
+   * launch mode, for a flavor whose agent takes its mode on its command line
+   * (`AcpAgentModes.launchModes`): undefined until the session's first thread
+   * names one, and always undefined for other flavors.
+   */
+  launch(context: AcpFlavorContext<Config>, input: OpenSessionInput, mode: string | undefined): Promise<AcpLaunch>;
   adjustCapabilities?(capabilities: Capabilities, config: Config): Capabilities;
   /**
    * What the flavor knows of its agent's own modes, from evidence: which of
@@ -280,8 +285,8 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
         maxProtocolVersion: config.maxProtocolVersion,
         forkAcrossDirectories: config.forkAcrossDirectories,
         configDependencies: config.configDependencies,
-        launch: async () => {
-          const launch = await this.#flavor.launch(this.#context, input);
+        launch: async (mode) => {
+          const launch = await this.#flavor.launch(this.#context, input, mode);
           return { ...launch, env: { ...this.#forwardedEnvironment(), ...launch.env } };
         },
         canonicalPath: canonicalDirectory,

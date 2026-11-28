@@ -43,24 +43,30 @@ export interface AcpCapabilityOptions {
   /** Some thread's agent offers a config option in the `model` category, so `session/set_config_option` can change the model. */
   readonly offersModel: boolean;
   /**
-   * The ARI runtime and interaction modes the agents of the session's threads
-   * offer as their own modes, which the driver sets; absent while no thread's
-   * agent offers modes.
+   * The runtime modes the session supports through the agent's own modes or
+   * its launch, and how each is enforced; absent for an agent the driver
+   * knows no modes of, whose modes it enforces at the client boundary only.
    */
-  readonly offeredModes?: { readonly modes: ReadonlySet<string>; readonly interactions: ReadonlySet<string> };
+  readonly runtimeModes?: {
+    readonly modes: ReadonlyMap<string, "native" | "client_boundary">;
+    readonly interactions: readonly string[];
+    readonly switchInSession: boolean;
+  };
 }
 
 /** ARI's runtime modes, the keys of `runtimePolicy.modes`. */
 export const ARI_RUNTIME_MODES = ["read_only", "approval_required", "auto_accept_edits", "auto", "full_access"] as const;
 
 /**
- * The runtime policy an ACP session declares. An agent that offers modes
- * enforces the ones it has (`native`), and a turn can switch them
- * (`session/set_mode`, or `session/set_config_option` on its mode option).
- * ACP itself has no policy: without agent modes the driver enforces a mode
- * only in how it answers permission requests (`client_boundary`).
+ * The runtime policy an ACP session declares. An agent that offers modes, or
+ * takes its mode on its command line, enforces the ones it has (`native`); a
+ * mode the driver holds the agent in an asking mode for is enforced in its
+ * permission replies (`client_boundary`). A turn can switch an agent's own
+ * modes (`session/set_mode`, or `session/set_config_option` on its mode
+ * option), not a launch's. ACP itself has no policy: without known modes the
+ * driver enforces a mode only in how it answers permission requests.
  */
-function runtimePolicy(offered: AcpCapabilityOptions["offeredModes"]): Capabilities["runtimePolicy"] {
+function runtimePolicy(offered: AcpCapabilityOptions["runtimeModes"]): Capabilities["runtimePolicy"] {
   if (offered === undefined) {
     const client = "client_boundary" as const;
     return {
@@ -75,8 +81,8 @@ function runtimePolicy(offered: AcpCapabilityOptions["offeredModes"]): Capabilit
       switchInSession: false,
     };
   }
-  const modes = Object.fromEntries(ARI_RUNTIME_MODES.map((mode) => [mode, { supported: offered.modes.has(mode), enforcement: "native" }])) as Capabilities["runtimePolicy"]["modes"];
-  return { modes, interactionModes: [...offered.interactions], switchInSession: true };
+  const modes = Object.fromEntries(ARI_RUNTIME_MODES.map((mode) => [mode, { supported: offered.modes.has(mode), enforcement: offered.modes.get(mode) ?? "native" }])) as Capabilities["runtimePolicy"]["modes"];
+  return { modes, interactionModes: [...offered.interactions], switchInSession: offered.switchInSession };
 }
 
 export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityOptions): Capabilities {
@@ -88,7 +94,7 @@ export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityO
       // ACP has no model method: the model changes only through a config option the agent offers.
       switchModel: options.offersModel,
       // Likewise the runtime mode, through the agent's own modes.
-      switchRuntimeMode: options.offeredModes !== undefined,
+      switchRuntimeMode: options.runtimeModes?.switchInSession ?? false,
       pendingRequestsSurviveRestart: false,
       release: false,
       feedbackUpload: false,
@@ -126,7 +132,7 @@ export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityO
     },
     checkpointing: { workspace: false, conversationRollback: false, rollbackReturnsSnapshot: false },
     identity: { threadIds: "strong", turnIds: "none", itemIds: "weak", requestIds: "weak", identityVersion: ACP_IDENTITY_VERSION },
-    runtimePolicy: runtimePolicy(options.offeredModes),
+    runtimePolicy: runtimePolicy(options.runtimeModes),
     requests: {
       responseModes: ["live"],
       allowCustomAnswer: false,

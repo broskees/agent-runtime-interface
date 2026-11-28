@@ -12,17 +12,33 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
 
 ## Grok
 
-- Launch: `grok agent stdio`, and the six values of the top-level
+- Launch: `grok agent stdio`, the six values of the top-level
   `--permission-mode` option (`default, acceptEdits, auto, dontAsk,
-  bypassPermissions, plan`), from `grok --help` and `grok agent --help` of
-  Grok Build **1.0.70** (`grok 1.0.70 (f50904eaee6c)`, the CLI installed on
-  the build machine; only `--help` and `--version` were run). The driver
-  passes no `--permission-mode`.
-- Whether Grok offers those six as ACP session modes is not confirmed. The
-  fake offers them as v1 session modes in `grok.suite.ts`, and offers
-  reasoning efforts as modes in one test, because a public client of Grok
+  bypassPermissions, plan`) and `grok agent --always-approve`, from
+  `grok --help` and `grok agent --help` of Grok Build **1.0.70**
+  (`grok 1.0.70 (f50904eaee6c)`, the CLI installed on the build machine; only
+  `--help` and `--version` were run).
+- Grok's ACP `initialize` answer, read on 2026-11-28 from the installed Grok
+  1.0.70 by sending only `initialize` (no session, no prompt):
+  `agentCapabilities.loadSession: true`; `sessionCapabilities` with `list`,
+  `resume` and `close`; `_meta.availableCommands` listing 7 commands, among
+  them `always-approve <on|off>` ("Toggle always-approve mode (skip all
+  permission prompts)"), and none for `default` or `auto`. So a later driver
+  could switch `full_access` mid-session with that command, or any mode by
+  restarting Grok and loading its sessions; this one fixes the mode per
+  process.
+- The launch per runtime mode (`approval_required`
+  `--permission-mode default agent stdio`, `auto`
+  `--permission-mode auto agent stdio`, `full_access`
+  `agent --always-approve stdio`), the modes refused (`auto_accept_edits`,
+  `read_only`, the plan interaction), the mode fixed per process and auto's
+  requests always reaching the host come from the public ACP client xAI built
+  for Grok, cited in `docs/drivers/grok.md` (the repository rule on host
+  names keeps its name out of `test/`).
+- Grok's ACP session modes are not permission modes: a public client of Grok
   sends `session/set_mode` to change Grok's reasoning effort (cited in
-  `docs/drivers/grok.md`).
+  `docs/drivers/grok.md`). `grok.suite.ts` offers efforts as session modes in
+  one test, and the driver neither sets nor reads them.
 - ACP registry entry `grok-build` **1.0.93**
   (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json, read
   2026-11-23): npx package `@xai-official/grok@1.0.93`, arguments

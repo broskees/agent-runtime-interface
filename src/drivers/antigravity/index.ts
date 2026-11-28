@@ -97,9 +97,11 @@ function refuseUnknownProfile(config: AntigravityConfig): void {
  * `default` "Ask before edits and commands, per your permission settings",
  * `accept-edits` "Approve file edits in the workspace without asking", `auto`
  * "Approve edits and safe commands; ask before irreversible actions" and
- * `plan` "Plan carefully before executing a task". `agy` has no mode that
- * acts without asking, so a host's `full_access` is refused. Any other id
- * keeps its name.
+ * `plan` "Plan carefully before executing a task". Any other id keeps its
+ * name. `agy` has no mode that acts without asking, so the driver enforces a
+ * host's `full_access` at the client boundary: `agy` stays in `default`, and
+ * the driver answers each permission request with the narrowest accepting
+ * option.
  */
 export const ANTIGRAVITY_MODES: AcpAgentModes = {
   ids: {
@@ -108,6 +110,8 @@ export const ANTIGRAVITY_MODES: AcpAgentModes = {
     auto: { mode: "auto", interaction: "default" },
     plan: { interaction: "plan" },
   },
+  clientBoundary: { full_access: "default" },
+  known: true,
 };
 
 /** An Antigravity driver. */

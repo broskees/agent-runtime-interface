@@ -36,6 +36,7 @@ export const FX_MODES: AcpAgentModes = {
     "full-access": { mode: "full_access", interaction: "default" },
   },
   setOnOpen: true,
+  known: true,
 };
 
 export const fxDriver: Driver<FxConfig> = createAcpDriver<FxConfig>({

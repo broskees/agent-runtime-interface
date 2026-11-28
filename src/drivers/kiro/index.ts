@@ -37,6 +37,7 @@ export const KIRO_MODES: AcpAgentModes = {
     on: { mode: "full_access" },
     off: { mode: "approval_required" },
   },
+  known: true,
 };
 
 export const kiroDriver: Driver<KiroConfig> = createAcpDriver<KiroConfig>({

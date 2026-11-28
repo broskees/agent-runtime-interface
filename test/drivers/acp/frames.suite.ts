@@ -26,13 +26,14 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   "test/drivers/acp/protocol.suite.ts": 43,
   "test/drivers/acp/standalone.suite.ts": 4,
   // The user's own profile (3), profile instance (2), the host policies (2), rollback (1), the command in both profiles (3), no maintenance (1),
-  // agy's own mode (5: its four mode option values and a v1 mode id), and a host's mode set through agy's mode option (1).
-  "test/drivers/antigravity/antigravity.suite.ts": 18,
+  // agy's own mode (5: its four mode option values and a v1 mode id), a host's mode set through agy's mode option (1),
+  // full_access at the client boundary (1), and the modes declared before the first thread (1).
+  "test/drivers/antigravity/antigravity.suite.ts": 20,
   // The dependent model option (1), and a host's mode with fx 0.0.13's modes and fx 0.0.14's (2).
   "test/drivers/fx/fx.suite.ts": 3,
-  // The launch with and without stripping (2), Grok's own mode (7: its six modes and none), a host's mode (1), and
-  // reasoning efforts offered as modes (1).
-  "test/drivers/grok/grok.suite.ts": 11,
+  // The launch with and without stripping (2), the launch per mode (1), the refused modes (1), the mode fixed per process
+  // (2: a session started in a mode, and one started with none), auto and full_access requests (1), and the declared modes (1).
+  "test/drivers/grok/grok.suite.ts": 8,
   // The autopilot launch (1), and a thread without a mode (1).
   "test/drivers/kiro/kiro.suite.ts": 2,
 };

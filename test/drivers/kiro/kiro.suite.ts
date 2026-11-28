@@ -24,6 +24,18 @@ test("kiro runs `kiro-cli acp --agent-engine=v3 --auth-method=cli`, turns autopi
   const rig = await openRig({ name: "kiro", driver: kiroDriver, config: { ...KIRO_DEFAULT_CONFIG }, executable: "kiro-cli", protocol: 1, agentArgs: KIRO_ARGS });
   try {
     const { session, waitFor } = await rig.open();
+    // Before any thread, the modes autopilot gives are declared, so a guarded host may start the first thread in either.
+    assert.deepEqual(session.capabilities().runtimePolicy, {
+      modes: {
+        read_only: { supported: false, enforcement: "native" },
+        approval_required: { supported: true, enforcement: "native" },
+        auto_accept_edits: { supported: false, enforcement: "native" },
+        auto: { supported: false, enforcement: "native" },
+        full_access: { supported: true, enforcement: "native" },
+      },
+      interactionModes: ["default"],
+      switchInSession: true,
+    });
     const runtime = rig.host.spawns.find((spawn) => spawn.purpose === "runtime")!;
     assert.equal(runtime.command, "kiro-cli");
     assert.deepEqual(runtime.args, ["acp", "--agent-engine=v3", "--auth-method=cli"]);

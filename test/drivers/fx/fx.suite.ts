@@ -21,10 +21,15 @@ test("fx: a host's mode puts fx in its matching mode before the prompt, even one
   const rig = await openRig({ name: "fx-0.0.13-modes", driver: fxDriver, config: { ...FX_DEFAULT_CONFIG }, executable: "fx", protocol: 1, agentArgs: ["--modes", JSON.stringify(FX_MODES_0_0_13)] });
   try {
     const { session, waitFor } = await rig.open();
+    // Before any thread, the modes fx is known to offer are declared; fx 0.0.13 then shows it has no full-access mode.
+    const declared = (): Array<[string, boolean]> => Object.entries(session.capabilities().runtimePolicy.modes).map(([mode, support]) => [mode, support.supported]);
+    assert.deepEqual(declared(), [["read_only", false], ["approval_required", true], ["auto_accept_edits", false], ["auto", true], ["full_access", true]]);
     // fx 0.0.13 reports ask on a new session but enforces its saved default until a client sets the mode, so ask is set anyway.
     const supervised = await session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") });
     assert.deepEqual(setModes(rig.harness.frames), ["ask"]);
     assert.deepEqual(supervised.effectiveMode, { mode: "approval_required", interaction: "default", source: "host" });
+    await waitFor((event) => event.body.type === "capabilities.updated" && !event.body.capabilities.runtimePolicy.modes.full_access.supported, "capabilities.updated without full_access");
+    assert.deepEqual(declared(), [["read_only", false], ["approval_required", true], ["auto_accept_edits", false], ["auto", true], ["full_access", false]]);
     // A turn that names the mode fx is in sends nothing; one that names auto sets fx 0.0.13's `code`.
     const turn = async (key: string, mode: "approval_required" | "auto"): Promise<string | null> => {
       const started = await session.startTurn({ threadId: supervised.id, clientTurnKey: key, intent: "start", content: [{ type: "text", text: key }], policy: rig.policy(mode) });

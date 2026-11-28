@@ -6,23 +6,15 @@ holds its label, icon, config schema and form hints.
 
 ## Launch
 
-`grok --permission-mode default agent stdio`
+`grok agent stdio`
 
 - `agent stdio` runs Grok without its UI, as an ACP agent on stdio
   (`grok agent --help` of Grok 1.0.70; the ACP registry entry `grok-build`
   1.0.93 launches `agent stdio` too).
-- `--permission-mode default` makes Grok ask before it acts whatever the
-  user's Grok config says, so a supervised thread never inherits an
-  always-approve setting. Under `full_access` the ACP driver answers each
-  permission request itself with the narrowest accepting option
-  (`client_boundary`).
-- The flag holds for the session's one Grok process, which every thread of
-  the session shares, so the driver cannot leave one thread to the user's
-  configured permission mode. A thread whose policy names no mode runs in
-  Grok's `default` mode too, and the driver answers none of its requests
-  itself: its `effectiveMode` is `approval_required` with `source:
-  "harness"`, from the launch, not from a report of Grok's. The user's own
-  Grok permission mode never applies.
+- The launch names no `--permission-mode`, so Grok runs in the permission
+  mode the user configured for it. An earlier build launched
+  `grok --permission-mode default agent stdio`, so the user's own mode never
+  applied.
 - `probe()` runs `grok --version` with `GROK_DISABLE_AUTOUPDATER=1`, so a
   health check never starts Grok's updater; sessions keep the user's update
   setting.
@@ -31,6 +23,55 @@ holds its label, icon, config schema and form hints.
   names. The CLI manifest's terminal fallback is `grok`,
   `grok --resume <id>` and `grok --resume <id> --fork-session` (all in
   `grok --help`), with the same environment.
+
+## Grok's permission modes
+
+Grok Build 1.0.70's `grok --help` lists the values of `--permission-mode`:
+`default, acceptEdits, auto, dontAsk, bypassPermissions, plan`, Claude Code's
+names. The driver maps them as the [Claude driver](claude.md) maps Claude
+Code's:
+
+| Grok's mode | ARI |
+|---|---|
+| `default` | `approval_required` |
+| `acceptEdits` | `auto_accept_edits` |
+| `auto` | `auto` |
+| `bypassPermissions` | `full_access` |
+| `dontAsk` | `dontAsk` (no ARI mode; kept as Grok names it) |
+| `plan` | the `plan` interaction |
+
+What is confirmed and what is not:
+
+- Confirmed: the six names, from `grok --help` of Grok 1.0.70, run locally
+  with `--help` only.
+- Not confirmed: that Grok offers them over ACP, as its session modes or a
+  `mode` option. No xAI source says so, and the driver has never run against
+  a signed-in Grok. One public client, HAPI, launches `grok agent stdio` and
+  sends `session/set_mode` to Grok, but to change Grok's reasoning effort,
+  not its permission mode; it changes the permission mode with Grok's
+  `/auto` and `/always-approve off` commands. Another, T3 Code, sets Grok's
+  permission mode only with launch flags (`--permission-mode`,
+  `--always-approve`), and notes that "grok agent treats settings-only
+  acceptEdits as ask".
+
+So the driver uses whatever Grok offers in its session response, by the
+[ACP driver's rules](acp.md#runtime-modes-the-agents-own-or-the-client-boundary),
+counting only a mode list that names at least one of the six:
+
+- **Grok offers its permission modes.** A host's mode puts Grok in the
+  matching one (`session/set_mode`, or `session/set_config_option` on its
+  `mode` option) before the next prompt, on create, resume, fork and on a
+  turn whose `policy` names a mode; `read_only`, which none of the six is, is
+  refused with `unsupported`. A thread without a mode reports Grok's
+  current mode, mapped.
+- **Grok offers modes that name none of the six,** such as reasoning
+  efforts, or **no modes.** The driver neither sets nor reports them. A
+  host's mode is enforced at the client boundary only (`full_access`
+  answers each permission request with the narrowest accepting option), and
+  the thread reports the host's mode. Grok follows the user's configured
+  permission mode, so if that mode acts without asking, Grok never asks and
+  `approval_required` does not hold. A thread without a mode reports no
+  mode (`{ source: "harness" }`): Grok does not say which it runs.
 
 ## Config
 
@@ -98,9 +139,9 @@ with the differences in the last rows.
 | Accepts system / developer context | –/– | agent/first message | `systemPrompt` capability of `session/new` |
 | Can generate summaries | Y | – | Neither ACP version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md)) |
 | ID strength (turn / item / request) | weak/weak/weak | none/weak/weak | ACP has no turn id |
-| Policy enforcement | client-boundary | `client_boundary` | |
+| Switch runtime mode mid-session | – | agent | Declared once Grok offers its permission modes over ACP ([above](#groks-permission-modes)) |
+| Policy enforcement | client-boundary | agent: `native` for Grok's permission modes, else `client_boundary` | [Grok's permission modes](#groks-permission-modes) |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
-| Runtime mode enforcement | (not in §1.2) | `client_boundary` | Grok's own `--always-approve` is not used, so `full_access` is enforced by the driver's replies |
 
 ## Optional members
 
@@ -117,9 +158,19 @@ rejects with `driver_unavailable`.
 
 ## Sources
 
-- `grok --help` and `grok agent --help` of Grok Build 1.0.70 (run locally).
+- `grok --help` and `grok agent --help` of Grok Build 1.0.70 (run locally),
+  for the launch and the six `--permission-mode` values.
 - ACP registry entry `grok-build`: https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json (read 2026-11-23).
 - T3 Code's public provider, read for the launch arguments per runtime mode and
   the probe's updater switch only, at commit `67c442a17e6e5d6c9f768714820cecb5f15d4f9b`:
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-grok/src/server/acpSupport.ts and
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-grok/src/server/probeEnvironment.ts.
+- HAPI, a public client that runs `grok agent stdio`, read 2026-11-28 for how
+  it sets Grok's modes only: its guide, https://hapi.run/docs/guide/agents
+  ("Grok Build"), and its source at commit
+  `88c2c1372274600b5614dfcd2e79aeb1ead7ddc1`:
+  https://github.com/tiann/hapi/blob/88c2c1372274600b5614dfcd2e79aeb1ead7ddc1/cli/src/grok/grokRemoteLauncher.ts
+  (effort through `setMode`, permission modes through `/auto` and
+  `/always-approve off`) and
+  https://github.com/tiann/hapi/blob/88c2c1372274600b5614dfcd2e79aeb1ead7ddc1/cli/src/grok/utils/grokBackend.ts
+  (the launch).

@@ -19,18 +19,39 @@ holds its label, icon, config schema and form hints.
   credentials included, minus only what the host's `envPolicy.stripAmbient`
   names (see the [ACP base driver](acp.md)).
 
-## Quirk: autopilot follows the runtime mode
+## Quirk: autopilot is Kiro's mode switch
 
-Kiro's `autopilot` session option decides whether Kiro acts without asking.
-The driver sets it from the thread's runtime mode whenever Kiro offers it:
-off under `approval_required`, on under `full_access`
-(`test/drivers/kiro/kiro.suite.ts`). The host's own config values win.
+Kiro's `autopilot` session option, a select of `on` and `off`, decides
+whether Kiro acts without asking. It is Kiro's mode switch for the
+[ACP driver's runtime modes](acp.md#runtime-modes-the-agents-own-or-the-client-boundary):
+`off` is `approval_required` and `on` is `full_access`. Kiro's session
+modes and its `mode`-category option are something else, its agents
+(`/agent` "Change[s] the advertised mode", Kiro's V3 migration guide), so
+the driver neither sets nor reads them as permission modes and leaves the
+agent as the user chose it.
 
-A policy without `mode` leaves `autopilot` as the user set it. Kiro reports
-it as the option's current value, and the thread's `effectiveMode` maps it
-back through the same rule: on is `full_access`, off is
-`approval_required`, with `source: "harness"`; each change of the option
-updates it. While Kiro offers no `autopilot` option the mode is unknown.
+- A host's `approval_required` or `full_access` sets `autopilot` with
+  `session/set_config_option` before the next prompt, on create, resume and
+  fork and on a turn whose `policy` names a mode; nothing is sent while
+  `autopilot` has that value already (`test/drivers/kiro/kiro.suite.ts`).
+  A host's `policy.mode` wins over a `config` value for `autopilot`.
+- Any other mode, such as `auto`, is refused with `unsupported`, naming
+  `on, off`: Kiro has no such mode, and the driver does not claim one.
+- Once a thread shows the option, `runtimePolicy` declares
+  `approval_required` and `full_access` `native` and the others off, with
+  `switchInSession`.
+- A policy without `mode` leaves `autopilot` as the user set it. The
+  thread's `effectiveMode` maps the option's current value through the same
+  rule, with `source: "harness"`; each change of the option updates it.
+  While Kiro offers no `autopilot` option the mode is unknown, and a host's
+  mode is enforced at the client boundary only.
+
+An earlier build set `autopilot` as a boolean in the `mode` category. Live
+Kiro 2.32.0 transcripts that a public Kiro client recorded show a select of
+`on` and `off` with no category, and that client sets it to `"off"` or
+`"on"`; the driver and its fake now follow them. No transcript of a Kiro in
+the tested range (3.x) was available, and the driver has never run against a
+signed-in Kiro.
 
 ## Config
 
@@ -101,9 +122,9 @@ with the differences in the last rows.
 | Accepts system / developer context | –/– | agent/first message | `systemPrompt` capability of `session/new` |
 | Can generate summaries | Y | – | Neither ACP version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md)) |
 | ID strength (turn / item / request) | weak/weak/weak | none/weak/weak | ACP has no turn id |
-| Policy enforcement | client-boundary | `client_boundary` | |
+| Switch runtime mode mid-session | – | agent | Declared once a thread shows Kiro's `autopilot` option ([above](#quirk-autopilot-is-kiros-mode-switch)) |
+| Policy enforcement | client-boundary | agent: `native` through `autopilot` (`approval_required`, `full_access`), else `client_boundary` | Kiro's `autopilot` session option |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
-| Runtime mode | (not in §1.2) | `client_boundary`, plus Kiro's `autopilot` | Kiro CLI docs and its `autopilot` session option |
 
 ## Optional members
 
@@ -120,6 +141,15 @@ With `kiro-cli` not on PATH, `create()` succeeds, `status()` is
 
 - Kiro CLI ACP docs: https://kiro.dev/docs/cli/acp/ (page updated 2026-11-18).
 - ACP registry entry `kiro` 3.0.0: https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json.
+- Kiro's V3 ACP migration guide, https://kiro.dev/docs/cli/v3/acp-migration/
+  (read 2026-11-28): `session/set_mode` and the `mode` option choose Kiro's
+  agent (`/agent` "Change the advertised mode", `_kiro.dev/agent/switched`
+  becomes `current_mode_update`).
 - T3 Code's public Kiro provider, read for the launch arguments and the
   `autopilot` option only, at commit `67c442a17e6e5d6c9f768714820cecb5f15d4f9b`:
-  https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-kiro/src/server/acpSupport.ts.
+  https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-kiro/src/server/acpSupport.ts
+  (`autopilot` set to `"on"` or `"off"`; `mode` is Kiro's agent select), and
+  its live Kiro transcripts at the same commit, such as
+  https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/apps/server/src/orchestration-v2/testkit/fixtures/kiro_model_switch/kiro_transcript.ndjson
+  (Kiro 2.32.0: `autopilot` a select of `on` and `off` with no category) and
+  `kiro_cloud_config/kiro_transcript.ndjson` (`"configId":"autopilot","value":"off"`).

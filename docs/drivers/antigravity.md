@@ -26,18 +26,34 @@ section).
 
 ## Quirks
 
-- **`agy`'s own mode.** A policy without `mode` leaves `agy`'s mode alone.
-  `agy` reports it as the value of its `mode` option, whose four values the
-  recordings in `test/drivers/antigravity/recordings/` show with `agy`'s own
-  descriptions. The thread's `effectiveMode` maps them: `default` ("Ask
-  before edits and commands, per your permission settings") to
-  `approval_required`, `accept-edits` ("Approve file edits in the workspace
-  without asking") to `auto_accept_edits`, `auto` ("Approve edits and safe
-  commands; ask before irreversible actions") to `auto`, and `plan` ("Plan
-  carefully before executing a task") to the `plan` interaction. Another id
-  keeps `agy`'s name. The driver never sets `agy`'s mode for a host's mode:
-  it enforces `full_access` at the client boundary, as the [ACP base
-  driver](acp.md#the-mode-the-agent-reports) does.
+- **`agy`'s modes.** `agy` 1.5 offers four modes, both as its `mode`
+  option and as v1 session modes, which the recordings in
+  `test/drivers/antigravity/recordings/` show with `agy`'s own
+  descriptions. The driver maps them: `default` ("Ask before edits and
+  commands, per your permission settings") to `approval_required`,
+  `accept-edits` ("Approve file edits in the workspace without asking") to
+  `auto_accept_edits`, `auto` ("Approve edits and safe commands; ask before
+  irreversible actions") to `auto`, and `plan` ("Plan carefully before
+  executing a task") to the `plan` interaction. Another id keeps `agy`'s
+  name.
+  - A host's mode puts `agy` in the matching one through its `mode` option
+    (`session/set_config_option`; ACP says a client uses the option over
+    session modes) before the next prompt, on create, resume and fork and on
+    a turn whose `policy` names a mode or the `plan` interaction, as the
+    [ACP base driver](acp.md#runtime-modes-the-agents-own-or-the-client-boundary)
+    does. Nothing is sent while `agy` is in that mode already, so
+    `approval_required`, `agy`'s `default`, sends nothing: the six live
+    recordings, all `approval_required`, replay unchanged.
+  - `agy` has no mode that acts without asking, so a host's `full_access`
+    (and `read_only`) is refused with `unsupported`, naming `agy`'s four
+    modes. An earlier build accepted `full_access` and enforced it at the
+    client boundary, while `agy` stayed in `default`.
+  - `default` asks only as `agy`'s own `toolPermission` setting says (its
+    description: "per your permission settings"), so a user's
+    `always-proceed` there keeps `agy` from asking even in `default`; the
+    driver cannot change that setting.
+  - A policy without `mode` leaves `agy`'s mode alone, and the thread's
+    `effectiveMode` reports it, mapped.
 - **The user's own profile, by default.** With `profile: "user"` the driver
   adds nothing to `agy acp`, so `agy` finds everything where it always does:
   `--gemini-dir` defaults to `.gemini` in the home directory and
@@ -203,7 +219,8 @@ with the differences in the last rows.
 | Accepts system / developer context | –/– | agent/first message | `systemPrompt` capability of `session/new` |
 | Can generate summaries | Y | – | Neither ACP version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md)) |
 | ID strength (turn / item / request) | weak/weak/weak | none/weak/weak | ACP has no turn id |
-| Policy enforcement | client-boundary | `client_boundary` | |
+| Switch runtime mode mid-session | – | agent | Declared once a thread shows `agy`'s modes ([Quirks](#quirks)) |
+| Policy enforcement | client-boundary | agent: `native` for `agy`'s modes (`approval_required`, `auto_accept_edits`, `auto`, the `plan` interaction), else `client_boundary` | `agy`'s `mode` option ([Quirks](#quirks)) |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
 | Roll back thread | Y | present, rejects `unsupported` | Antigravity cannot roll back its conversation |
 | Custom answers to prompts | (not in §1.2) | – | Antigravity's permission prompts take fixed choices |
@@ -234,6 +251,10 @@ with `driver_unavailable` naming `agy`, and `openSession` rejects with
   `67c442a17e6e5d6c9f768714820cecb5f15d4f9b`:
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/apps/server/src/provider/antigravityAuthSupport.ts and
   https://github.com/pingdotgg/t3code/blob/be6ff17f5171c8a55969ec74af46ff1d86666c3a/docs/internals/providers.md (cited by the proposal §1.3).
+- `agy`'s modes: their ids and descriptions from the committed live
+  recordings (`agy` 1.5.17); that `default` asks only as `agy`'s own
+  `toolPermission` setting says, from HAPI's guide to the agents it runs
+  (https://hapi.run/docs/guide/agents, "Antigravity", read 2026-11-28).
 - Google's Antigravity CLI README, for the install commands:
   https://github.com/google-antigravity/antigravity-cli#installation; and
   the Antigravity CLI docs, for the update step:

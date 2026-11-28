@@ -36,6 +36,7 @@ const instance = await acpDriver.create(host, {
 | `args` | `[]` | Arguments that start the agent in ACP mode. |
 | `env` | `{}` | Extra environment variables for the agent, set over the instance's `environment`. Not for credentials: config is not secret. |
 | `versionArgs` | `["--version"]` | What `probe()` runs to read the agent's version. |
+| `modeIds` | `{}` | The agent's own mode id for an ARI runtime mode, for an agent whose modes have other names: ARI mode to the agent's id, such as `{ "approval_required": "ask", "full_access": "code" }`. An agent mode id named after an ARI mode needs no entry ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)). |
 | `maxProtocolVersion` | `1` | The newest ACP version to request. ACP v2 is in Preview and ACP's migration guide suggests clients request it opt-in, so the default asks for v1; set `2` to ask for v2 (a v1 agent still answers with v1). |
 | `forkAcrossDirectories` | `true` | Whether `forkThread` asks the agent for a fork into another directory. The agent may refuse a destination; `false` refuses every such fork before the agent hears of it. |
 | `configDependencies` | `{}` | Dependencies between the agent's config options that ACP cannot state, as option id to the ids it depends on. |
@@ -117,8 +118,10 @@ const instance = await acpDriver.create(host, {
   is `accept_always` reaching `project` (ACP says the choice is remembered,
   not how widely, so the driver claims the widest reach a local agent can
   have). Under `full_access` the driver answers itself with the narrowest
-  accepting option. On Stop, v1 pending requests are answered `cancelled`;
-  v2 agents cancel them with `$/cancel_request`.
+  accepting option, whether or not the agent has a mode of its own for it
+  ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)).
+  On Stop, v1 pending requests are answered `cancelled`; v2 agents cancel
+  them with `$/cancel_request`.
 - **Config options** become ARI config options (`scope: "thread"`,
   `changeEffect: "next_turn"`); values passed to `createThread` or
   `startTurn` are sent with `session/set_config_option` first. Every list the
@@ -160,7 +163,8 @@ const instance = await acpDriver.create(host, {
   prompt results, updates, tool calls, permission requests and their options)
   reach the host as `x:acp.meta` events; session updates the driver does not
   map arrive as `x:acp.update` events, and so does v1 `current_mode_update`,
-  which also updates the thread's `effectiveMode`.
+  which also updates the thread's `effectiveMode`, and the empty
+  `session/set_mode` response's `_meta` as `x:acp.meta`.
   `session.ext("acp", "_method", params)` sends an ACP extension request.
   Schemas: `spec/v1/extensions/acp.schema.json`.
 
@@ -198,7 +202,7 @@ declares. "Agent" means it depends on what the agent advertises in
 | Capability | §1.2 ACP base | This driver | Source for the difference |
 |---|---|---|---|
 | Switch model mid-session | – | agent | ACP has no model method; `session/set_config_option` changes a running session's option in the `model` category ([v1](https://agentclientprotocol.com/protocol/v1/session-config-options.md), [v2](https://agentclientprotocol.com/protocol/v2/session-config-options.md)). Declared while a thread's agent offers such an option; `capabilities.updated` reports the change |
-| Switch runtime mode mid-session | – | – | |
+| Switch runtime mode mid-session | – | agent | ACP has no runtime mode of ARI's; a turn's `policy.mode` sets the agent's own mode, with `session/set_mode` ([v1 session modes](https://agentclientprotocol.com/protocol/v1/session-modes.md)) or `session/set_config_option` on its `mode`-category option ([v1](https://agentclientprotocol.com/protocol/v1/session-config-options.md), [v2](https://agentclientprotocol.com/protocol/v2/session-config-options.md)). Declared (`sessions.switchRuntimeMode`, `runtimePolicy.switchInSession`) once a thread's agent offers modes, with `capabilities.updated` |
 | Read thread snapshot | – | – | |
 | Roll back thread | Y | – | ACP defines no rollback method in v1 or v2 (the `x-method` tables of `vendor-schemas/acp/schema-v2.0.0-beta.3`); host checkpoints stay in the host (proposal §16) |
 | Fork thread / fork from a turn | –/– | agent/– | Draft `session/fork` ([RFD](https://agentclientprotocol.com/rfds/session-fork.md)), declared when the agent advertises `session.fork`; forking at a position needs session cursors, which this driver does not use |
@@ -221,31 +225,98 @@ declares. "Agent" means it depends on what the agent advertises in
 | Accepts system / developer context | –/– | agent/first message | v1 `sessionCapabilities.systemPrompt` and v2 `session.systemPrompt` (schema `SessionSystemPromptCapabilities`) |
 | Can generate summaries | Y | – | Neither version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md), "Agent"); a compaction summary comes only when the agent compacts on its own ([v1 prompt turn, "Session compaction"](https://agentclientprotocol.com/protocol/v1/prompt-turn.md#session-compaction)) |
 | Native turn / item / request ID strength | weak/weak/weak | none/weak/weak | ACP has no turn id ([prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md)) |
-| Policy enforcement | client-boundary | `client_boundary` for every mode | |
+| Policy enforcement | client-boundary | agent: `native` for the agent's own modes, else `client_boundary` | An agent that offers modes enforces the one the driver sets; one that offers none gets the driver's permission replies only ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)) |
 | Session model | (not in §1.2) | `process_per_session` | `openSession` starts one agent process for the ARI session, and its threads share it (an ACP connection holds many sessions: [v2 session setup](https://agentclientprotocol.com/protocol/v2/session-setup.md)). None of the four named `SessionModel` values says that; the schema allows other strings |
 
-Runtime modes: `approval_required` and `full_access` are supported, both
-`client_boundary`; the others are declared off. `requests.allowCustomAnswer`
-is false, `responseModes` is `live`. Diffs are emitted and can be turned off.
+Runtime modes follow the agent's own modes (next section). Until a thread's
+agent shows modes, and for an agent that offers none, `approval_required`
+and `full_access` are supported, both `client_boundary`, and the others are
+declared off. `requests.allowCustomAnswer` is false, `responseModes` is
+`live`. Diffs are emitted and can be turned off.
 
-### The mode the agent reports
+### Runtime modes: the agent's own, or the client boundary
 
-ACP has no runtime mode of ARI's: the driver enforces a host's mode only in
-how it answers permission requests (`full_access` answers each itself with
-the narrowest accepting option). A policy without `mode` enforces nothing:
-every permission request goes to the host, and the agent applies its own
-mode. The agent reports that mode as the current value of the select option
-it offers in the `mode` category (config options supersede modes), else as
-v1 `modes.currentModeId` in the response that opened the session
-(`session/new`, `session/resume`, `session/load`, `session/fork`), updated
-by each `config_option_update` and `current_mode_update`. ARI knows no
-meaning for an agent's mode ids, so the thread's `effectiveMode` reports the
-agent's id as given (`{ mode: "<id>", source: "harness" }`), or no mode when
-the agent offers neither; a flavor maps the ids it has evidence for
-([antigravity](antigravity.md), [kiro](kiro.md), [grok](grok.md)). A host's
-mode is reported with `source: "host"`. A turn's or a held thread's resume
-policy that names no mode keeps the thread's mode. A
-`current_mode_update` still reaches the host as `x:acp.update` too.
+ACP has no runtime mode of ARI's, but an agent may offer modes of its own.
+Its mode switch is the select option it offers in the `mode` category, else
+its v1 session modes (`modes`, set with `session/set_mode`); ACP says a
+client that understands config options uses them instead of `modes`
+([v1 session config options](https://agentclientprotocol.com/protocol/v1/session-config-options.md),
+"Relationship to session modes"), and v2 has only the option
+([v2 migration](https://agentclientprotocol.com/protocol/v2/migration.md):
+`session/set_mode` and `current_mode_update` are removed). A flavor may name
+another option instead (`kiro`'s `autopilot`). The agent reports its mode in
+the response that opens a session (`session/new`, `session/resume`,
+`session/load`, `session/fork`), in each `config_option_update` and
+`session/set_config_option` response, and in each v1 `current_mode_update`.
+
+ARI maps an agent's mode ids only where there is evidence of what they mean.
+This driver knows that an id named after an ARI runtime mode (`read_only`,
+`approval_required`, `auto_accept_edits`, `auto`, `full_access`) is that
+mode, and the config's `modeIds` names the agent's other ids. Each flavor
+maps its own agent's ids from evidence: [`antigravity`](antigravity.md),
+[`grok`](grok.md), [`kiro`](kiro.md), [`fx`](fx.md).
+
+**A host's mode, when the agent offers modes.** The driver puts the agent in
+the first of its own modes that fits the host's `policy.mode` and
+`policy.interaction` (an interaction mode such as `plan` alone fits any
+runtime mode), before the next prompt:
+
+- on `createThread`, a `resumeThread` that opens the session (its policy, or
+  the thread's own when it names none), and `forkThread`;
+- on a `startTurn` whose `policy` names a mode, mid-thread, before that
+  turn's `session/prompt`. The agent keeps that mode after the turn, so the
+  thread runs it from then on; a later turn without a mode sends nothing;
+- on a `resumeThread` of a thread the session holds whose `policy` names a
+  mode;
+- after the agent process restarted, when the driver loads the thread's
+  session again, before the next prompt.
+
+It sends `session/set_config_option` on the mode option, or
+`session/set_mode` with the agent's mode id, and nothing while the agent
+reports that mode already (a flavor whose agent needs it sets it anyway when
+a session opens: `fx`). The host's `config` values go first, so a host's
+`policy.mode` wins over a `config` value for the agent's mode option. A
+host's mode the agent offers no mode for is refused with `unsupported`
+(capability `runtimePolicy.modes.<mode>`, or `runtimePolicy.interactionModes`
+when only the interaction is missing), naming the agent's modes, before the
+thread exists or changes: `createThread`, `resumeThread` and `forkThread`
+reject, and `startTurn` returns `{ status: "unsupported", capability }`
+without sending the prompt. The driver never claims a mode the agent is not
+in.
+
+**The thread's `effectiveMode`** follows the agent's confirmation: the
+host's mode with `source: "host"` once the agent reports a mode that fits
+it, from the response to the driver's request (an empty `session/set_mode`
+response confirms the mode it asked for) or any later update. An agent that
+keeps or leaves the host's mode, such as one that switches itself, is
+reported in its own mode, mapped, still with `source: "host"` (an
+interaction mode alone keeps the host's runtime mode).
+
+**A host's mode, when the agent offers none.** The driver enforces it only
+in how it answers permission requests: `full_access` answers each itself
+with the narrowest accepting option, and the others leave every request to
+the host. The thread reports the host's mode. An agent that sits in its own
+mode that acts without asking never asks, so the driver cannot enforce
+`approval_required` on it; it can only report what the host chose.
+
+**No host mode.** A policy without `mode` sends the agent nothing: every
+permission request goes to the host, and the agent applies its own mode. The
+thread's `effectiveMode` reports the agent's mode, mapped, else its id as the
+agent names it (`{ mode: "<id>", source: "harness" }`), or no mode when the
+agent offers none. A turn's or a held thread's resume policy that names no
+mode keeps the thread's mode. A `current_mode_update` still reaches the host
+as `x:acp.update` too.
+
+**Capabilities.** Until a thread's agent shows its modes, the session
+declares the client-boundary modes above, because ACP gives an agent's modes
+only with a session. Once a thread's agent offers modes, `runtimePolicy`
+declares each ARI runtime mode those modes map to as supported with
+`enforcement: "native"` and the others off, adds `plan` to
+`interactionModes` when one of them is the plan interaction, and turns
+`switchInSession` and `sessions.switchRuntimeMode` on;
+`capabilities.updated` says so. A host that checks capabilities before its
+first thread may therefore see a mode refused that it saw declared, or
+declared that it saw off; it reads them again after `capabilities.updated`.
 
 ## Optional members (42)
 
@@ -283,7 +354,11 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
   written with `@agentclientprotocol/sdk` 2.9.1, once over v1 and once over
   v2, with every frame checked against ACP's schema.
 - `test/drivers/acp/protocol.suite.ts`: negotiation, the v2 lifecycle, upserts,
-  fork constraints, `dependsOn`, native option ids, `_meta` passthrough.
+  fork constraints, `dependsOn`, native option ids, `_meta` passthrough, and
+  runtime modes: the agent's mode set on create, on a turn, on a held resume
+  and after a restart (v1 `session/set_mode`, v2 mode option), a mode the
+  agent lacks refused, `effectiveMode` from the agent's confirmation, the
+  declared capabilities, and an agent without modes.
 - `test/drivers/acp/standalone.suite.ts`: the self-contained fake agent under
   real `ari/node` host services.
 - `test/drivers/acp/frames.suite.ts`: every recording the ACP suites make
@@ -294,9 +369,11 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
 ## Not done
 
 - ACP authentication (`authenticate`, `auth/login`), elicitation, subagents
-  and session list/delete are not mapped. The driver reads v1 session modes
-  for the thread's `effectiveMode` but never sets one
-  (`session/set_mode`).
+  and session list/delete are not mapped.
+- A host's mode refused on `createThread`, `resumeThread` or `forkThread`
+  is refused after the agent opened the session, because ACP gives an
+  agent's modes only with it: the driver does not close that session, and
+  the agent may keep it in its own history.
 - A v1 agent that can neither resume nor load sessions cannot resume:
   `resumeThread` refuses with `unsupported` (`acp.session/resume`).
 - A v2 tool call's `kind` and `status` reset by `null` are not applied: an

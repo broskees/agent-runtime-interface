@@ -57,3 +57,9 @@
   `effectiveMode` maps `agy`'s `mode` option, as its recorded descriptions
   say: `default` to `approval_required`, `accept-edits` to
   `auto_accept_edits`, `auto` to `auto`, `plan` to the plan interaction.
+- A host's mode puts `agy` in the matching mode through its `mode` option
+  before the next prompt, also mid-thread, including the plan interaction.
+  `agy` has no mode that acts without asking, so `full_access` is refused
+  with `unsupported`; an earlier build accepted it, left `agy` in `default`
+  and answered its permission requests itself. `approval_required` sends
+  nothing to an `agy` in `default`, so the live recordings replay unchanged.

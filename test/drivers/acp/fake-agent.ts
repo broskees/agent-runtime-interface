@@ -17,7 +17,9 @@
 //   --system-prompt         advertise system prompts on session/new
 //   --load                  v1: advertise session/load instead of session/resume
 //   --config-options <json> session config options to offer, in the version's shape
-//   --modes <json>          v1: the SessionModeState (currentModeId, availableModes) each response that opens a session carries
+//   --modes <json>          v1: the SessionModeState (currentModeId, availableModes) a session starts in, each time a response opens
+//                           it; session/set_mode changes the session's current mode until it is opened again
+//   --ignore-set <configId> answer session/set_config_option for that option without changing it, as an agent that keeps its value
 //   --meta                  put vendor _meta on initialize, updates and tool calls
 //   --print-version <text>  the version --version prints
 //   --answer-protocol <n>   answer initialize with protocol version n (in the --protocol version's shape)
@@ -126,10 +128,23 @@ let messageCounter = 0;
 let echoCounter = 0;
 const withMeta = flag("--meta");
 const modesArg = option("--modes");
+const ignoredSet = option("--ignore-set");
+/** v1: each session's current mode, from the time a response opened it. */
+const currentModes = new Map<string, string>();
 
-/** v1: the session's mode state on the responses that open a session (session/new, session/resume, session/load, session/fork). */
-function modesV1(): { modes?: acp1.SessionModeState } {
-  return modesArg === undefined ? {} : { modes: JSON.parse(modesArg) as acp1.SessionModeState };
+/** v1: the mode state of a session a response opens (session/new, session/resume, session/load, session/fork); it starts in --modes's current mode. */
+function modesV1(sessionId: string): { modes?: acp1.SessionModeState } {
+  if (modesArg === undefined) return {};
+  const modes = JSON.parse(modesArg) as acp1.SessionModeState;
+  currentModes.set(sessionId, modes.currentModeId);
+  return { modes };
+}
+
+/** v1 session/set_mode: a mode the session offers becomes its current one. */
+function setMode(sessionId: string, modeId: string): void {
+  const offered = modesArg === undefined ? [] : (JSON.parse(modesArg) as acp1.SessionModeState).availableModes.map((mode) => mode.id);
+  if (!offered.includes(modeId)) throw acp1.RequestError.invalidParams(undefined, `no session mode ${modeId}`);
+  currentModes.set(sessionId, modeId);
 }
 
 function send(message: unknown): void {
@@ -213,11 +228,19 @@ async function setOption(sessionId: string, configId: string, value: unknown): P
   const options = optionsOf(sessionId);
   const target = options.find((entry) => (entry["configId"] ?? entry["id"]) === configId);
   if (target === undefined) throw acp1.RequestError.invalidParams(undefined, `no config option ${configId}`);
-  target["currentValue"] = value;
+  if (configId !== ignoredSet) target["currentValue"] = value;
   // Options can depend on each other (fx's model list follows its provider), so the agent also re-announces
   // the list, before it answers, so the order of frames never depends on timing.
   await update(sessionId, { sessionUpdate: "config_option_update", configOptions: options });
   return options;
+}
+
+/** What the session's mode is when a prompt arrives, for the puppet: its `mode`-category option's value, else its v1 mode, and every option's value. */
+function modeReport(sessionId: string): { mode: string | null; options: { [configId: string]: unknown } } {
+  const options = optionsOf(sessionId);
+  const modeOption = options.find((entry) => entry["category"] === "mode" && entry["type"] === "select");
+  const mode = typeof modeOption?.["currentValue"] === "string" ? modeOption["currentValue"] : (currentModes.get(sessionId) ?? null);
+  return { mode, options: Object.fromEntries(options.map((entry) => [String(entry["configId"] ?? entry["id"]), entry["currentValue"]])) };
 }
 
 function echo(params: unknown): unknown {
@@ -261,21 +284,25 @@ function buildV1(): acp1.AgentApp {
     }))
     .onRequest("session/new", async ({ params }) => {
       const session = newSession(params.cwd, params.systemPrompt, params.mcpServers);
-      return { sessionId: session.sessionId, configOptions: optionsOf(session.sessionId) as acp1.SessionConfigOption[], ...modesV1(), ...meta("session/new") };
+      return { sessionId: session.sessionId, configOptions: optionsOf(session.sessionId) as acp1.SessionConfigOption[], ...modesV1(session.sessionId), ...meta("session/new") };
     })
     .onRequest("session/resume", async ({ params }) => {
       resume(params.sessionId, params.cwd);
-      return { configOptions: optionsOf(params.sessionId) as acp1.SessionConfigOption[], ...modesV1() };
+      return { configOptions: optionsOf(params.sessionId) as acp1.SessionConfigOption[], ...modesV1(params.sessionId) };
     })
     .onRequest("session/load", async ({ params, client: context }) => {
       const session = resume(params.sessionId, params.cwd);
       // session/load replays the history before it answers.
       for (const prompt of session.prompts) await context.notify("session/update", { sessionId: session.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: prompt } } });
-      return { configOptions: optionsOf(params.sessionId) as acp1.SessionConfigOption[], ...modesV1() };
+      return { configOptions: optionsOf(params.sessionId) as acp1.SessionConfigOption[], ...modesV1(params.sessionId) };
     })
     .onRequest("session/fork", async ({ params }) => {
       const forked = fork(params.sessionId, params.cwd);
-      return { sessionId: forked.sessionId, configOptions: optionsOf(forked.sessionId) as acp1.SessionConfigOption[], ...modesV1() };
+      return { sessionId: forked.sessionId, configOptions: optionsOf(forked.sessionId) as acp1.SessionConfigOption[], ...modesV1(forked.sessionId) };
+    })
+    .onRequest("session/set_mode", async ({ params }) => {
+      setMode(params.sessionId, params.modeId);
+      return {};
     })
     .onRequest("session/close", async ({ params }) => {
       loaded.delete(params.sessionId);
@@ -289,7 +316,7 @@ function buildV1(): acp1.AgentApp {
           if (error !== undefined) reject(new acp1.RequestError(error.code, error.message));
           else resolve({ stopReason: stopReason as acp1.StopReason, ...meta("prompt") });
         });
-        send({ event: "turn", turnId: turn.turnId, sessionId: params.sessionId, prompt: promptText(params.prompt as Array<{ type: string; text?: string }>) });
+        send({ event: "turn", turnId: turn.turnId, sessionId: params.sessionId, prompt: promptText(params.prompt as Array<{ type: string; text?: string }>), ...modeReport(params.sessionId) });
       }),
     )
     .onNotification("session/cancel", ({ params }) => {
@@ -347,7 +374,7 @@ function buildV2(): acp2.AgentApp {
         for (const block of params.prompt) await context.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "user_message_chunk", messageId, content: block } });
       } else await context.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "user_message", messageId, content: params.prompt } });
       await context.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "state_update", state: "running" } });
-      send({ event: "turn", turnId: turn.turnId, sessionId: params.sessionId, prompt: text });
+      send({ event: "turn", turnId: turn.turnId, sessionId: params.sessionId, prompt: text, ...modeReport(params.sessionId) });
       return { messageId, ...meta("prompt") };
     })
     .onNotification("session/cancel", ({ params }) => {

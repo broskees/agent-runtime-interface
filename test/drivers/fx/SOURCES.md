@@ -18,4 +18,8 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
   ACP client of fx, at the commit cited in `docs/drivers/fx.md` (the
   repository rule on host names keeps its name out of `test/`).
 - `fixtures.ts` holds the provider and model options in ACP v1's
-  `SessionConfigOption` shape, which the schema checks.
+  `SessionConfigOption` shape, which the schema checks, and fx's modes as
+  v1 session modes: `ask` and `code` for fx 0.0.13, `ask`, `auto` and
+  `full-access` for fx 0.0.14 and later, as that client reads them
+  (`ask` for Supervised, `auto` or `code` for Auto, `full-access` for Full
+  access; fx 0.0.13 enforces its saved default until a client sets one).

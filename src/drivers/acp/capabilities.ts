@@ -42,18 +42,53 @@ export interface AcpCapabilityOptions {
   readonly forkAcrossDirectories: boolean;
   /** Some thread's agent offers a config option in the `model` category, so `session/set_config_option` can change the model. */
   readonly offersModel: boolean;
+  /**
+   * The ARI runtime and interaction modes the agents of the session's threads
+   * offer as their own modes, which the driver sets; absent while no thread's
+   * agent offers modes.
+   */
+  readonly offeredModes?: { readonly modes: ReadonlySet<string>; readonly interactions: ReadonlySet<string> };
+}
+
+/** ARI's runtime modes, the keys of `runtimePolicy.modes`. */
+export const ARI_RUNTIME_MODES = ["read_only", "approval_required", "auto_accept_edits", "auto", "full_access"] as const;
+
+/**
+ * The runtime policy an ACP session declares. An agent that offers modes
+ * enforces the ones it has (`native`), and a turn can switch them
+ * (`session/set_mode`, or `session/set_config_option` on its mode option).
+ * ACP itself has no policy: without agent modes the driver enforces a mode
+ * only in how it answers permission requests (`client_boundary`).
+ */
+function runtimePolicy(offered: AcpCapabilityOptions["offeredModes"]): Capabilities["runtimePolicy"] {
+  if (offered === undefined) {
+    const client = "client_boundary" as const;
+    return {
+      modes: {
+        read_only: { supported: false, enforcement: client },
+        approval_required: { supported: true, enforcement: client },
+        auto_accept_edits: { supported: false, enforcement: client },
+        auto: { supported: false, enforcement: client },
+        full_access: { supported: true, enforcement: client },
+      },
+      interactionModes: ["default"],
+      switchInSession: false,
+    };
+  }
+  const modes = Object.fromEntries(ARI_RUNTIME_MODES.map((mode) => [mode, { supported: offered.modes.has(mode), enforcement: "native" }])) as Capabilities["runtimePolicy"]["modes"];
+  return { modes, interactionModes: [...offered.interactions], switchInSession: true };
 }
 
 export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityOptions): Capabilities {
   const forks = agentForks(handshake);
-  const client = "client_boundary" as const;
   return {
     ariVersion: ARI_VERSION,
     sessions: {
       multipleThreads: true,
       // ACP has no model method: the model changes only through a config option the agent offers.
       switchModel: options.offersModel,
-      switchRuntimeMode: false,
+      // Likewise the runtime mode, through the agent's own modes.
+      switchRuntimeMode: options.offeredModes !== undefined,
       pendingRequestsSurviveRestart: false,
       release: false,
       feedbackUpload: false,
@@ -91,18 +126,7 @@ export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityO
     },
     checkpointing: { workspace: false, conversationRollback: false, rollbackReturnsSnapshot: false },
     identity: { threadIds: "strong", turnIds: "none", itemIds: "weak", requestIds: "weak", identityVersion: ACP_IDENTITY_VERSION },
-    runtimePolicy: {
-      // ACP has no policy of its own: the driver enforces modes only in how it answers permission requests.
-      modes: {
-        read_only: { supported: false, enforcement: client },
-        approval_required: { supported: true, enforcement: client },
-        auto_accept_edits: { supported: false, enforcement: client },
-        auto: { supported: false, enforcement: client },
-        full_access: { supported: true, enforcement: client },
-      },
-      interactionModes: ["default"],
-      switchInSession: false,
-    },
+    runtimePolicy: runtimePolicy(options.offeredModes),
     requests: {
       responseModes: ["live"],
       allowCustomAnswer: false,

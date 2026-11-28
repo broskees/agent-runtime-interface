@@ -26,6 +26,7 @@ import type { AriEvent } from "../../../src/generated/events.ts";
 import { isAriError } from "../../../src/index.ts";
 import type { Instance, Session } from "../../../src/runtime.ts";
 import { meta } from "../../../src/meta/antigravity.ts";
+import type { FakeNativeTurn } from "../acp/harness.ts";
 import { openRig } from "../acp/rig.ts";
 import { createProcessService } from "../../../src/node/process.ts";
 import type { ProcessService } from "../../../src/node/process.ts";
@@ -398,6 +399,51 @@ test("a policy without a mode leaves agy's own mode: the thread reports its mode
     const { session } = await rig.open();
     const thread = await session.createThread({ cwd: rig.cwd, policy: { interaction: "default", cwd: rig.cwd } });
     assert.deepEqual(thread.effectiveMode, { mode: "yolo", source: "harness" });
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("a host's mode puts agy in its matching mode through its mode option, before the prompt and mid-thread; agy has no mode for full_access, so that is refused", async () => {
+  // agy 1.5 offers its modes both ways, as the committed recordings show: ACP says a client uses the option.
+  const descriptions: { [id: string]: string } = {
+    default: "Ask before edits and commands, per your permission settings.",
+    "accept-edits": "Approve file edits in the workspace without asking.",
+    auto: "Approve edits and safe commands; ask before irreversible actions.",
+    plan: "Plan carefully before executing a task.",
+  };
+  const ids = Object.keys(descriptions);
+  const option = { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", options: ids.map((id) => ({ value: id, name: id, description: descriptions[id] })) };
+  const modes = { currentModeId: "default", availableModes: ids.map((id) => ({ id, name: id, description: descriptions[id] })) };
+  const rig = await openRig({ name: "antigravity-host-mode", driver: antigravityDriver, config: { ...ANTIGRAVITY_DEFAULT_CONFIG }, executable: "agy", protocol: 1, agentArgs: [...AGY_VERSION, "--config-options", JSON.stringify([option]), "--modes", JSON.stringify(modes)] });
+  try {
+    const { session, waitFor } = await rig.open();
+    const sent = (method: string): Array<{ [key: string]: unknown }> =>
+      rig.harness.frames.filter((frame) => frame.from === "client" && (frame.message as { method?: string }).method === method).map((frame) => (frame.message as { params: { [key: string]: unknown } }).params);
+    // approval_required is agy's default, which it is in already: nothing is sent, as in the recorded scenarios.
+    const supervised = await session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") });
+    assert.deepEqual(sent("session/set_config_option"), []);
+    assert.deepEqual(supervised.effectiveMode, { mode: "approval_required", interaction: "default", source: "host" });
+    const automatic = await session.createThread({ cwd: rig.cwd, policy: rig.policy("auto") });
+    assert.deepEqual(sent("session/set_config_option"), [{ sessionId: automatic.native.id, configId: "mode", value: "auto" }]);
+    assert.deepEqual(automatic.effectiveMode, { mode: "auto", interaction: "default", source: "host" });
+    await session.startTurn({ threadId: automatic.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Go" }] });
+    let native = (await rig.nextTurn()) as FakeNativeTurn;
+    assert.equal(native.mode, "auto", "agy was in auto when the prompt arrived");
+    await native.complete();
+    await waitFor((event) => event.body.type === "turn.terminal", "the first turn");
+    // A turn that asks for the plan interaction puts agy in plan; the host's runtime mode stays the one it chose.
+    await session.startTurn({ threadId: automatic.id, clientTurnKey: "k2", intent: "start", content: [{ type: "text", text: "Plan it" }], policy: { ...rig.policy("auto"), interaction: "plan" } });
+    native = (await rig.nextTurn()) as FakeNativeTurn;
+    assert.equal(native.mode, "plan");
+    await native.complete();
+    assert.deepEqual(sent("session/set_mode"), [], "the mode option, not session/set_mode");
+    assert.deepEqual(session.capabilities().runtimePolicy.interactionModes, ["default", "plan"]);
+    await assert.rejects(
+      session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") }),
+      (error) => isAriError(error, "unsupported") && error.callError.code === "unsupported" && error.callError.capability === "runtimePolicy.modes.full_access" && /default, accept-edits, auto, plan/.test(error.message),
+    );
+    assert.deepEqual(session.capabilities().runtimePolicy.modes.full_access, { supported: false, enforcement: "native" });
   } finally {
     await rig.cleanup();
   }

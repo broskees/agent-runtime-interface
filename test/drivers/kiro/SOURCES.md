@@ -21,7 +21,14 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
   2026-11-23): `./kirocli/bin/kiro-cli acp --agent-engine=v3`.
 - `--auth-method=cli` and the `autopilot` and `model` session options come
   from a public open-source ACP client of Kiro, cited in `docs/drivers/kiro.md`
-  (the repository rule on host names keeps its name out of `test/`).
+  (the repository rule on host names keeps its name out of `test/`). The
+  options' shape comes from that client's live Kiro 2.32.0 transcripts:
+  `autopilot` is a select of `on` and `off` with no category, which the
+  client sets to `"off"` or `"on"`, and `mode` is the `mode`-category select
+  of Kiro's agents (`vibe`, `spec`, `plan` and others).
+- Kiro's V3 ACP migration guide (https://kiro.dev/docs/cli/v3/acp-migration/,
+  read 2026-11-28): `session/set_mode` and the `mode` option choose Kiro's
+  agent, so the fake also offers its agents as v1 session modes.
 - The fake runs with `--load` (it advertises `loadSession` and replays
-  history on `session/load`, as Kiro does) and offers `autopilot` and
-  `model` (`fixtures.ts`).
+  history on `session/load`, as Kiro does) and offers `mode`, `autopilot`
+  and `model` (`fixtures.ts`).

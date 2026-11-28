@@ -20,15 +20,19 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   // for a release range a CLI below the minimum and the real --version output (1 each), the protocol advisory, resume
   // instructions (2), no driver text, host instructions (2). Four release-range drivers and one protocol-range one: 4 × 12 + 1 × 9.
   "test/drivers/acp/driver-rules.ts": 57,
-  // Includes the three runtime-mode tests: the agent's v1 mode, its v2 mode option, and a resume without a mode.
-  "test/drivers/acp/protocol.suite.ts": 32,
+  // Includes the three runtime-mode tests (the agent's v1 mode, its v2 mode option, a resume without a mode) and the
+  // tests that set the agent's mode: on create and on a turn, and a mode the agent lacks (2 each, v1 and v2), the agent's
+  // confirmation (2), the declared capabilities (1), an agent without modes (1) and a restart (1).
+  "test/drivers/acp/protocol.suite.ts": 43,
   "test/drivers/acp/standalone.suite.ts": 4,
   // The user's own profile (3), profile instance (2), the host policies (2), rollback (1), the command in both profiles (3), no maintenance (1),
-  // agy's own mode (5: its four mode option values and a v1 mode id).
-  "test/drivers/antigravity/antigravity.suite.ts": 17,
-  "test/drivers/fx/fx.suite.ts": 1,
-  // The launch with and without stripping (2), and a thread without a mode (1).
-  "test/drivers/grok/grok.suite.ts": 3,
+  // agy's own mode (5: its four mode option values and a v1 mode id), and a host's mode set through agy's mode option (1).
+  "test/drivers/antigravity/antigravity.suite.ts": 18,
+  // The dependent model option (1), and a host's mode with fx 0.0.13's modes and fx 0.0.14's (2).
+  "test/drivers/fx/fx.suite.ts": 3,
+  // The launch with and without stripping (2), Grok's own mode (7: its six modes and none), a host's mode (1), and
+  // reasoning efforts offered as modes (1).
+  "test/drivers/grok/grok.suite.ts": 11,
   // The autopilot launch (1), and a thread without a mode (1).
   "test/drivers/kiro/kiro.suite.ts": 2,
 };
@@ -55,7 +59,8 @@ test("every frame of every recording the ACP suites made matches ACP's schema, a
     EXPECTED_RECORDINGS,
     `recordings by test file (${checkedRecordings} recordings, ${checkedFrames} frames checked)`,
   );
-  // The protocol suite's own exchanges are among the checked frames: v1 chosen when v2 was asked for, both fork exchanges, v2 upserts.
+  // The protocol suite's own exchanges are among the checked frames: v1 chosen when v2 was asked for, both fork exchanges, v2 upserts,
+  // and the requests that set the agent's mode in each version.
   const protocol = seenBySource.get("test/drivers/acp/protocol.suite.ts") ?? new Set<string>();
   for (const expected of [
     "v2 client initialize Request",
@@ -67,6 +72,10 @@ test("every frame of every recording the ACP suites made matches ACP's schema, a
     "v2 agent session/update Notification",
     "v2 client session/resume Request",
     "v2 agent session/resume Response",
+    "v1 client session/set_mode Request",
+    "v1 agent session/set_mode Response",
+    "v2 client session/set_config_option Request",
+    "v2 agent session/set_config_option Response",
   ]) {
     assert.ok(protocol.has(expected), `protocol.suite.ts: no ${expected} frame was checked`);
   }

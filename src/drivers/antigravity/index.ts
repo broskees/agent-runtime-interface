@@ -43,8 +43,7 @@ import {
 import type { AntigravityConfig } from "../../meta/antigravity.ts";
 import type { Driver } from "../../runtime.ts";
 import { createAcpDriver } from "../acp/driver.ts";
-import { agentModeId } from "../acp/session.ts";
-import type { AcpAgentMode, AcpHarnessMode } from "../acp/session.ts";
+import type { AcpAgentModes } from "../acp/session.ts";
 
 export type { AntigravityConfig } from "../../meta/antigravity.ts";
 export { ANTIGRAVITY_CLI_MANIFEST, ANTIGRAVITY_CONFIG_SCHEMA, ANTIGRAVITY_DEFAULT_CONFIG, ANTIGRAVITY_INSTALL_STEP, ANTIGRAVITY_PROFILES, ANTIGRAVITY_UPDATE_STEP } from "../../meta/antigravity.ts";
@@ -98,21 +97,18 @@ function refuseUnknownProfile(config: AntigravityConfig): void {
  * `default` "Ask before edits and commands, per your permission settings",
  * `accept-edits` "Approve file edits in the workspace without asking", `auto`
  * "Approve edits and safe commands; ask before irreversible actions" and
- * `plan` "Plan carefully before executing a task". Any other id keeps its name.
+ * `plan` "Plan carefully before executing a task". `agy` has no mode that
+ * acts without asking, so a host's `full_access` is refused. Any other id
+ * keeps its name.
  */
-export const ANTIGRAVITY_MODES: { readonly [modeId: string]: AcpHarnessMode } = {
-  default: { mode: "approval_required", interaction: "default" },
-  "accept-edits": { mode: "auto_accept_edits", interaction: "default" },
-  auto: { mode: "auto", interaction: "default" },
-  plan: { interaction: "plan" },
+export const ANTIGRAVITY_MODES: AcpAgentModes = {
+  ids: {
+    default: { mode: "approval_required", interaction: "default" },
+    "accept-edits": { mode: "auto_accept_edits", interaction: "default" },
+    auto: { mode: "auto", interaction: "default" },
+    plan: { interaction: "plan" },
+  },
 };
-
-/** The mode an Antigravity thread runs when its policy names none: `agy`'s own, as it reports it. */
-export function antigravityHarnessMode(agent: AcpAgentMode): AcpHarnessMode {
-  const id = agentModeId(agent);
-  if (id === undefined) return {};
-  return Object.hasOwn(ANTIGRAVITY_MODES, id) ? ANTIGRAVITY_MODES[id]! : { mode: id };
-}
 
 /** An Antigravity driver. */
 export function createAntigravityDriver(): Driver<AntigravityConfig> {
@@ -136,7 +132,7 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
       return { command: context.config.command, args, env: { ...ANTIGRAVITY_INSTANCE_PROFILE_ENVIRONMENT } };
     },
 
-    harnessMode: (agent) => antigravityHarnessMode(agent),
+    agentModes: () => ANTIGRAVITY_MODES,
 
     adjustCapabilities: (capabilities) => ({
       ...capabilities,

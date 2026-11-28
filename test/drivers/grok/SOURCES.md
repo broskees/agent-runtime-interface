@@ -12,10 +12,17 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
 
 ## Grok
 
-- Launch: `grok agent stdio` and the top-level `--permission-mode` option,
-  from `grok --help` and `grok agent --help` of Grok Build **1.0.70**
-  (`grok 1.0.70 (f50904eaee6c)`, the CLI installed on the build machine; only
-  `--help` and `--version` were run).
+- Launch: `grok agent stdio`, and the six values of the top-level
+  `--permission-mode` option (`default, acceptEdits, auto, dontAsk,
+  bypassPermissions, plan`), from `grok --help` and `grok agent --help` of
+  Grok Build **1.0.70** (`grok 1.0.70 (f50904eaee6c)`, the CLI installed on
+  the build machine; only `--help` and `--version` were run). The driver
+  passes no `--permission-mode`.
+- Whether Grok offers those six as ACP session modes is not confirmed. The
+  fake offers them as v1 session modes in `grok.suite.ts`, and offers
+  reasoning efforts as modes in one test, because a public client of Grok
+  sends `session/set_mode` to change Grok's reasoning effort (cited in
+  `docs/drivers/grok.md`).
 - ACP registry entry `grok-build` **1.0.93**
   (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json, read
   2026-11-23): npx package `@xai-official/grok@1.0.93`, arguments

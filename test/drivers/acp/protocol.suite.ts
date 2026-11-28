@@ -371,7 +371,7 @@ function modeReports(events: readonly AriEvent[], threadId: string): unknown[] {
   return events.flatMap((event) => (event.body.type === "thread.upsert" && event.body.thread.id === threadId && event.body.thread.effectiveMode !== undefined ? [event.body.thread.effectiveMode] : []));
 }
 
-test("v1: a policy without a mode leaves the agent's own: the driver answers no request itself, and the thread reports the agent's mode id and each current_mode_update", async () => {
+test("v1: a policy without a mode leaves the agent's own: the driver answers no request itself, the thread reports the agent's mode id and each current_mode_update, and a host mode the agent has none for is refused", async () => {
   const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "architect", name: "Architect" }] };
   const rig = await openRig({ name: "agent mode", driver: acpDriver, config: config(1), executable: "fake-acp-agent", protocol: 1, agentArgs: ["--modes", JSON.stringify(modes)] });
   try {
@@ -392,9 +392,11 @@ test("v1: a policy without a mode leaves the agent's own: the driver answers no 
     await native.complete();
     await waitFor((event) => event.body.type === "turn.terminal", "turn.terminal");
 
-    // A host's mode is the one the driver enforces, and the thread says the host chose it.
-    const hosted = await session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") });
-    assert.deepEqual(hosted.effectiveMode, { mode: "full_access", interaction: "default", source: "host" });
+    // The agent offers modes, none of them full_access: the driver refuses the host's mode rather than claim it.
+    await assert.rejects(
+      session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") }),
+      (error) => isAriError(error, "unsupported") && error.callError.code === "unsupported" && error.callError.capability === "runtimePolicy.modes.full_access" && /ask, architect/.test(error.message),
+    );
   } finally {
     await rig.cleanup();
   }
@@ -417,7 +419,8 @@ test("v2: a policy without a mode reports the value of the agent's mode-category
 });
 
 test("v1: a resume in another session with a policy that names no mode enforces none: the thread reports the agent's own mode", async () => {
-  const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] };
+  // The first session puts the agent in full_access; the agent opens the session in its own mode again.
+  const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "full_access", name: "Full access" }] };
   const rig = await openRig({ name: "resume no policy", driver: acpDriver, config: config(1), executable: "fake-acp-agent", protocol: 1, agentArgs: ["--modes", JSON.stringify(modes)] });
   try {
     const first = await rig.open();
@@ -446,6 +449,202 @@ test("policy enforcement is declared client_boundary for every runtime mode", as
     } finally {
       await rig.cleanup();
     }
+  }
+});
+
+// The agent's own modes. The fake offers `ask` and `code`, and the generic driver's `modeIds` names them for two ARI
+// modes; a v1 agent offers them as session modes, a v2 agent as a `mode`-category option.
+const AGENT_MODES_V1 = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "code", name: "Code" }] };
+const AGENT_MODE_OPTION = { configId: "mode", name: "Mode", category: "mode", type: "select", currentValue: "ask", options: [{ value: "ask", name: "Ask" }, { value: "code", name: "Code" }] };
+const MODE_IDS = { approval_required: "ask", full_access: "code" };
+
+/** The fake agent arguments that offer `ask` and `code` in a protocol version's way. */
+function modeArgs(protocol: 1 | 2): string[] {
+  return protocol === 1 ? ["--modes", JSON.stringify(AGENT_MODES_V1)] : ["--config-options", JSON.stringify([AGENT_MODE_OPTION])];
+}
+
+/** The requests the driver sent that change the agent's mode: v1 session/set_mode, or session/set_config_option on the mode option. */
+function modeSets(frames: ReadonlyArray<{ from: string; message: unknown }>): Array<{ [key: string]: unknown }> {
+  return frameMessages(frames, "client")
+    .filter((message) => message["method"] === "session/set_mode" || (message["method"] === "session/set_config_option" && (message["params"] as { configId?: string }).configId === "mode"))
+    .map((message) => message["params"] as { [key: string]: unknown });
+}
+
+/** The params a mode change of `modeId` has in a protocol version. */
+function modeSet(protocol: 1 | 2, sessionId: string, modeId: string): { [key: string]: unknown } {
+  return protocol === 1 ? { sessionId, modeId } : { sessionId, configId: "mode", type: "id", value: modeId };
+}
+
+for (const protocol of [1, 2] as const) {
+  test(`v${protocol}: a host's mode on createThread puts the agent in its matching mode before the first prompt, and the thread reports the agent's confirmation`, async () => {
+    const rig = await openRig({ name: `v${protocol} host mode`, driver: acpDriver, config: config(protocol, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol, agentArgs: modeArgs(protocol) });
+    try {
+      const { session, waitFor } = await rig.open();
+      const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") });
+      assert.deepEqual(modeSets(rig.harness.frames), [modeSet(protocol, thread.native.id!, "code")], protocol === 1 ? "session/set_mode with the agent's id" : "session/set_config_option on the mode option");
+      assert.deepEqual(thread.effectiveMode, { mode: "full_access", interaction: "default", source: "host" });
+      await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Go" }] });
+      const native = (await rig.nextTurn()) as FakeNativeTurn;
+      assert.equal(native.mode, "code", "the agent was in the host's mode when the prompt arrived");
+      await native.complete();
+      await waitFor((event) => event.body.type === "turn.terminal", "turn.terminal");
+      // A host mode the agent is in already sends nothing.
+      const supervised = await session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") });
+      assert.equal(modeSets(rig.harness.frames).length, 1, "the agent was in ask already");
+      assert.deepEqual(supervised.effectiveMode, { mode: "approval_required", interaction: "default", source: "host" });
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  test(`v${protocol}: a turn's new mode puts the agent in it mid-thread before that turn's prompt, and the thread runs it from then on`, async () => {
+    const rig = await openRig({ name: `v${protocol} turn mode`, driver: acpDriver, config: config(protocol, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol, agentArgs: modeArgs(protocol) });
+    try {
+      const { session, events, waitFor } = await rig.open();
+      const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") });
+      assert.equal(modeSets(rig.harness.frames).length, 0);
+      const turn = async (key: string, policy?: ReturnType<typeof rig.policy>): Promise<FakeNativeTurn> => {
+        const started = await session.startTurn({ threadId: thread.id, clientTurnKey: key, intent: "start", content: [{ type: "text", text: key }], ...(policy === undefined ? {} : { policy }) });
+        assert.equal(started.status, "accepted");
+        const native = (await rig.nextTurn()) as FakeNativeTurn;
+        await native.complete();
+        await waitFor((event) => event.body.type === "turn.terminal" && event.turnId === (started.status === "accepted" ? started.turnId : ""), `turn ${key} to end`);
+        return native;
+      };
+      assert.equal((await turn("first")).mode, "ask");
+      assert.equal((await turn("second", rig.policy("full_access"))).mode, "code", "the turn's mode reached the agent before its prompt");
+      assert.deepEqual(modeSets(rig.harness.frames), [modeSet(protocol, thread.native.id!, "code")]);
+      assert.deepEqual(modeReports(events, thread.id).at(-1), { mode: "full_access", interaction: "default", source: "host" });
+      // A later turn without a policy sends nothing: the agent keeps the mode.
+      assert.equal((await turn("third")).mode, "code");
+      assert.equal(modeSets(rig.harness.frames).length, 1);
+      // A held thread's resume that names a mode sets it too.
+      const resumed = await session.resumeThread({ native: { handle: thread.handle! }, policy: rig.policy("approval_required") });
+      assert.deepEqual(modeSets(rig.harness.frames).at(-1), modeSet(protocol, thread.native.id!, "ask"));
+      assert.deepEqual(resumed.effectiveMode, { mode: "approval_required", interaction: "default", source: "host" });
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  test(`v${protocol}: a host's mode the agent has no mode for is refused with unsupported, naming the agent's modes, before a thread exists or a prompt is sent`, async () => {
+    // No modeIds: the agent's ask and code are no ARI mode the driver knows.
+    const rig = await openRig({ name: `v${protocol} no matching mode`, driver: acpDriver, config: config(protocol), executable: "fake-acp-agent", protocol, agentArgs: modeArgs(protocol) });
+    try {
+      const { session, events } = await rig.open();
+      await assert.rejects(
+        session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") }),
+        (error) => isAriError(error, "unsupported") && error.callError.code === "unsupported" && error.callError.capability === "runtimePolicy.modes.approval_required" && /ask, code/.test(error.message),
+      );
+      assert.ok(!events.some((event) => event.body.type === "thread.upsert"), "no thread was reported");
+      assert.equal(modeSets(rig.harness.frames).length, 0);
+      // A thread that leaves the mode to the agent works; a turn that names a mode the agent lacks is refused before its prompt.
+      const thread = await session.createThread({ cwd: rig.cwd, policy: { interaction: "default", cwd: rig.cwd } });
+      assert.deepEqual(thread.effectiveMode, { mode: "ask", source: "harness" });
+      const prompts = (): number => frameMessages(rig.harness.frames, "client").filter((message) => message["method"] === "session/prompt").length;
+      const refused = await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Go" }], policy: rig.policy("full_access") });
+      assert.deepEqual(refused, { status: "unsupported", capability: "runtimePolicy.modes.full_access" });
+      assert.equal(prompts(), 0);
+      await assert.rejects(session.resumeThread({ native: { handle: thread.handle! }, policy: rig.policy("full_access") }), (error) => isAriError(error, "unsupported") && /ask, code/.test(error.message));
+      assert.deepEqual(session.capabilities().runtimePolicy.modes.full_access, { supported: false, enforcement: "native" });
+    } finally {
+      await rig.cleanup();
+    }
+  });
+}
+
+test("the thread's effectiveMode follows the agent's confirmation: an agent that keeps its option, or switches itself, is reported in its own mode", async () => {
+  // v2: the agent answers the mode change without making it.
+  const keeps = await openRig({ name: "agent keeps its mode", driver: acpDriver, config: config(2, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol: 2, agentArgs: [...modeArgs(2), "--ignore-set", "mode"] });
+  try {
+    const { session } = await keeps.open();
+    const thread = await session.createThread({ cwd: keeps.cwd, policy: keeps.policy("full_access") });
+    assert.equal(modeSets(keeps.harness.frames).length, 1, "the driver asked the agent");
+    assert.deepEqual(thread.effectiveMode, { mode: "approval_required", source: "host" }, "the agent stayed in ask, and the thread says so");
+  } finally {
+    await keeps.cleanup();
+  }
+  // v1: the agent leaves the host's mode on its own, mid-turn.
+  const switches = await openRig({ name: "agent switches itself", driver: acpDriver, config: config(1, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol: 1, agentArgs: modeArgs(1) });
+  try {
+    const { session, events, waitFor } = await switches.open();
+    const thread = await session.createThread({ cwd: switches.cwd, policy: switches.policy("full_access") });
+    assert.deepEqual(thread.effectiveMode, { mode: "full_access", interaction: "default", source: "host" });
+    await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Go" }] });
+    const native = (await switches.nextTurn()) as FakeNativeTurn;
+    await native.raw({ sessionUpdate: "current_mode_update", currentModeId: "ask" });
+    await until(() => ((modeReports(events, thread.id).at(-1) as { mode?: string } | undefined)?.mode === "approval_required" ? true : undefined), "the agent's own switch reported");
+    assert.deepEqual(modeReports(events, thread.id).at(-1), { mode: "approval_required", source: "host" });
+    await native.complete();
+    await waitFor((event) => event.body.type === "turn.terminal", "turn.terminal");
+  } finally {
+    await switches.cleanup();
+  }
+});
+
+test("runtimePolicy follows the modes the agent offers: client_boundary until a thread shows them, then native for the ones it has, with switchInSession and capabilities.updated", async () => {
+  const rig = await openRig({ name: "mode capabilities", driver: acpDriver, config: config(1, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol: 1, agentArgs: modeArgs(1) });
+  try {
+    const { session, waitFor } = await rig.open();
+    assert.equal(session.capabilities().runtimePolicy.modes.full_access.enforcement, "client_boundary", "no thread has shown the agent's modes yet");
+    assert.equal(session.capabilities().runtimePolicy.switchInSession, false);
+    await session.createThread({ cwd: rig.cwd, policy: rig.policy("approval_required") });
+    const updated = await waitFor((event) => event.body.type === "capabilities.updated" && event.body.capabilities.runtimePolicy.switchInSession, "capabilities.updated with the agent's modes");
+    const declared = updated.body.type === "capabilities.updated" ? updated.body.capabilities : session.capabilities();
+    assert.deepEqual(declared.runtimePolicy, {
+      modes: {
+        read_only: { supported: false, enforcement: "native" },
+        approval_required: { supported: true, enforcement: "native" },
+        auto_accept_edits: { supported: false, enforcement: "native" },
+        auto: { supported: false, enforcement: "native" },
+        full_access: { supported: true, enforcement: "native" },
+      },
+      interactionModes: ["default"],
+      switchInSession: true,
+    });
+    assert.equal(declared.sessions.switchRuntimeMode, true);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("an agent that offers no modes keeps client-boundary enforcement: nothing sets its mode, full_access is answered by the driver, and the thread reports the host's mode", async () => {
+  const rig = await openRig({ name: "no agent modes", driver: acpDriver, config: config(1, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol: 1 });
+  try {
+    const { session, events, waitFor } = await rig.open();
+    const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") });
+    assert.deepEqual(thread.effectiveMode, { mode: "full_access", interaction: "default", source: "host" });
+    await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Run it" }], policy: rig.policy("full_access") });
+    const native = (await rig.nextTurn()) as FakeNativeTurn;
+    const handle = await native.requestApproval({ kind: "command", command: ["make"], options: [{ optionId: "allow", label: "Allow", decision: "accept" }, { optionId: "deny", label: "Deny", decision: "decline" }] });
+    assert.equal(await handle.nextReply(), "allow", "the driver answered at the client boundary");
+    await native.complete();
+    await waitFor((event) => event.body.type === "turn.terminal", "turn.terminal");
+    assert.ok(!events.some((event) => event.body.type === "request.upsert" && event.body.request.status === "pending"), "no request reached the host");
+    assert.equal(modeSets(rig.harness.frames).length, 0);
+    assert.deepEqual(session.capabilities().runtimePolicy.modes.full_access, { supported: true, enforcement: "client_boundary" });
+    assert.equal(session.capabilities().runtimePolicy.switchInSession, false);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("v1: after the agent process restarts, the driver loads the thread's session again and puts the agent back in the thread's mode before the next prompt", async () => {
+  const rig = await openRig({ name: "mode after restart", driver: acpDriver, config: config(1, { modeIds: MODE_IDS }), executable: "fake-acp-agent", protocol: 1, agentArgs: modeArgs(1) });
+  try {
+    const { session, waitFor } = await rig.open();
+    const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy("full_access") });
+    const started = await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "First" }] });
+    assert.equal(((await rig.nextTurn()) as FakeNativeTurn).mode, "code");
+    await session.interruptTurn({ turnId: started.status === "accepted" ? started.turnId : "", restartRuntime: true });
+    await waitFor((event) => event.body.type === "turn.terminal", "the interrupted turn");
+    await session.startTurn({ threadId: thread.id, clientTurnKey: "k2", intent: "start", content: [{ type: "text", text: "Second" }] });
+    const native = (await rig.nextTurn()) as FakeNativeTurn;
+    assert.equal(native.mode, "code", "the reloaded session opened in ask, and the driver set code again");
+    assert.equal(modeSets(rig.harness.frames).length, 2);
+    await native.complete();
+  } finally {
+    await rig.cleanup();
   }
 });
 

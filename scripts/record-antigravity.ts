@@ -1,11 +1,12 @@
 // The Antigravity recorder (`pnpm run record:antigravity`): runs the recording
 // scenarios through the ARI Antigravity driver against the real Antigravity
-// CLI (`agy acp`), which it starts with a temp profile, HOME and XDG
-// directories of its own behind a process tap, and writes one sanitised
-// native recording per scenario. It spends the user's Antigravity quota, so
-// it runs only with ARI_LIVE_RECORD=1, and it checks that before it loads
-// anything or starts any process. No gate step and no CI workflow sets
-// ARI_LIVE_RECORD.
+// CLI (`agy acp`), which it starts with the recorder's own Antigravity
+// profile and a temp HOME and XDG directories behind a process tap, and
+// writes one sanitised native recording per scenario. The user signs that
+// profile in once with `agy`'s own login; the recorder never reads, copies or
+// changes a sign-in. It spends the user's Antigravity quota, so it runs only
+// with ARI_LIVE_RECORD=1, and it checks that before it loads anything or
+// starts any process. No gate step and no CI workflow sets ARI_LIVE_RECORD.
 //
 // Usage: ARI_LIVE_RECORD=1 node scripts/record-antigravity.ts [--out <dir>] [scenario ...]
 //   scenario  any of simple, multi_turn, approval_allowed, approval_denied,
@@ -19,10 +20,15 @@
 //                                 before the first prompt
 //   ARI_RECORD_ANTIGRAVITY_EFFORT  pin the ACP thought_level for an explicit model
 //   ARI_RECORD_ANTIGRAVITY_VERSION  require this exact installed agy version
+//   ARI_RECORD_ANTIGRAVITY_STATE_DIR  the recorder's own state directory, kept
+//                                 across runs, whose profile/ is the profile
+//                                 agy runs against; by default
+//                                 $XDG_STATE_HOME/ari/antigravity-recorder
+//                                 (~/.local/state/ari/antigravity-recorder)
 //
 // docs/recordings.md says how `agy` is kept apart from the user's own
-// Antigravity setup, how the sign-in reaches it, and how to refresh the
-// recordings.
+// Antigravity setup, how to sign the recorder's profile in, and how to
+// refresh the recordings.
 
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +49,7 @@ async function main(argv: readonly string[]): Promise<number> {
   // Only now: these load the driver and start processes.
   const { SCENARIO_NAMES } = await import("../test/recordings/scenarios.ts");
   const { AntigravityModelChoiceError } = await import("../test/recordings/antigravity/run.ts");
-  const { AntigravitySignInMissingError, AntigravityWorkspaceCustomizedError, AntigravityWorkspaceInHomeError, describeAntigravityRun, failuresOf, recordAntigravity } = await import("../test/recordings/antigravity/record.ts");
+  const { AntigravitySignInRequiredError, AntigravityWorkspaceCustomizedError, AntigravityWorkspaceInHomeError, describeAntigravityRun, failuresOf, recordAntigravity } = await import("../test/recordings/antigravity/record.ts");
   const { safeAntigravityFailure } = await import("../test/recordings/antigravity/record.ts");
   const listModels = argv.length === 1 && argv[0] === "--list-models";
   let parsed: RecordArguments;
@@ -62,9 +68,8 @@ async function main(argv: readonly string[]): Promise<number> {
     env: process.env,
     log: (line) => process.stdout.write(`record-antigravity: ${line}\n`),
   });
-  const stop = outcomes.flatMap(failuresOf).find((failure) => failure instanceof AntigravityModelChoiceError || failure instanceof AntigravitySignInMissingError || failure instanceof AntigravityWorkspaceInHomeError || failure instanceof AntigravityWorkspaceCustomizedError);
+  const stop = outcomes.flatMap(failuresOf).find((failure) => failure instanceof AntigravityModelChoiceError || failure instanceof AntigravitySignInRequiredError || failure instanceof AntigravityWorkspaceInHomeError || failure instanceof AntigravityWorkspaceCustomizedError);
   if (stop !== undefined) process.stderr.write(`record-antigravity: stopped before the first prompt. ${safeAntigravityFailure(stop)}\n`);
-  // Every recovery file and every kept workspace, whatever else failed.
   const failed = outcomes.filter((outcome) => outcome.error !== undefined);
   if (listModels && failed.length === 0) {
     for (const model of outcomes[0]?.offeredModels ?? []) if (/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(model)) process.stdout.write(`model: ${model}\n`);

@@ -1,43 +1,45 @@
 // The Antigravity recording function: scripts/record-antigravity.ts calls it
 // with the recorder's own environment, and the tests call it with a fake `agy`
-// on PATH. For each scenario it makes a fresh temp workspace (./run.ts),
-// copies the user's Antigravity sign-in file into the instance's profile
-// (./credentials.ts), runs the scenario through a fresh Antigravity driver
-// whose process service starts the `agy` on PATH behind the process tap
-// (../stdio/tap.ts), sanitises every frame, writes
-// `<outDir>/<scenario>.ndjson`, and checks the scenario's assertions.
+// on PATH. For each scenario it makes a fresh temp workspace (./run.ts), runs
+// the scenario through a fresh Antigravity driver whose process service
+// starts the `agy` on PATH behind the process tap (../stdio/tap.ts),
+// sanitises every frame, writes `<outDir>/<scenario>.ndjson`, and checks the
+// scenario's assertions.
 //
-// The user's Antigravity setup stays out and unchanged: the driver runs with
-// `profile: "instance"`, and `agy` gets its own HOME, XDG directories, TMPDIR
-// and profile inside the workspace, none of the user's GEMINI_*, GOOGLE_*,
-// GCLOUD_*, CLOUDSDK_* or AGY_* variables, the driver's
+// The recorder never reads, copies, writes or locks a sign-in, the user's or
+// any other: Google's Antigravity terms rule out tools that extract or reuse
+// Antigravity's OAuth credentials (docs/recordings.md, "How Antigravity finds
+// the sign-in"). The driver runs with `profile: "instance"`, and the
+// recorder gives the instance its own state directory, kept across runs
+// (`antigravityRecorderStateDir`), so `agy` runs against the recorder's own
+// profile, `<state dir>/profile`, never the user's `~/.gemini`. The user
+// signs that profile in once with `agy`'s own login; when `agy` reports no
+// sign-in, the recorder stops before any prompt and names that command
+// (`AntigravitySignInRequiredError`).
+//
+// The user's Antigravity setup stays out and unchanged: `agy` gets its own
+// HOME, XDG directories and TMPDIR inside the workspace, none of the user's
+// GEMINI_*, GOOGLE_*, GCLOUD_*, CLOUDSDK_* or AGY_* variables, the driver's
 // AGY_CLI_FORCE_FILE_TOKEN_STORAGE, the recorder host's
 // AGY_CLI_DISABLE_AUTO_UPDATE (./run.ts), and an unreachable session bus,
-// so it cannot reach the user's keyring and keeps its sign-in in the copied
-// file. After each scenario the recorder logs what `agy`'s own log says about
-// where it kept the sign-in (`tokenStorageLog`). It works in the workspace's
-// `cwd/`, the root of its own Git repository, so it reads no AGENTS.md,
-// GEMINI.md or .agents/ of the folders above; and the recorder stops before
-// it starts `agy` when the workspace lies in the user's home or below a folder
-// holding one of those. A sign-in `agy` refreshed during the run goes
-// back to the user's file while the recorder holds its lock on that file's
-// folder (`returnAntigravitySignIn`), or, when it cannot, into this run's
-// recovery file beside it (../credential-file.ts). The workspace is removed after every
-// scenario, also after one that fails, unless it holds the only copy of a
-// refreshed sign-in: then the recorder keeps it and stops.
+// so it cannot reach the user's keyring and keeps the profile's sign-in in
+// the profile's own file. After each scenario the recorder logs what `agy`'s
+// own log says about where it kept the sign-in (`tokenStorageLog`). It works
+// in the workspace's `cwd/`, the root of its own Git repository, so it reads
+// no AGENTS.md, GEMINI.md or .agents/ of the folders above; and the recorder
+// stops before it starts `agy` when the workspace lies in the user's home or
+// below a folder holding one of those. The workspace is removed after every
+// scenario, also after one that fails.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { toCallError } from "../../../src/errors.ts";
 import { createProcessService } from "../../../src/node/process.ts";
 import type { ProcessService } from "../../../src/node/process.ts";
 import { ACP_TESTED_SCHEMA_RELEASE } from "../../../src/meta/acp.ts";
 import type { Frame, RecordingSource } from "../format.ts";
 import { writeRecording } from "../format.ts";
-import { copyCredentialFile, keepRefreshedCopy, returnCredentialFile } from "../credential-file.ts";
-import type { CopiedCredentialFile } from "../credential-file.ts";
-import { FlockLostError, holdFlock } from "../flock.ts";
-import type { HeldFlock } from "../flock.ts";
-import { CredentialsKeptError, RecordingNotWrittenError } from "../recovery.ts";
+import { RecordingNotWrittenError } from "../recovery.ts";
 import { createSanitiser } from "../sanitiser.ts";
 import { SCENARIOS, checkScenario } from "../scenarios.ts";
 import type { Scenario, ScenarioName } from "../scenarios.ts";
@@ -45,7 +47,6 @@ import type { Request } from "../../../src/generated/request.ts";
 import { tapProcess } from "../stdio/tap.ts";
 import { acpNativeAnswers } from "../acp/frames.ts";
 import { ACP_PROTOCOL_WORDS } from "../acp/protocol-words.ts";
-import { ANTIGRAVITY_SIGN_IN_FILE, profileSignInFile, userSignInFile } from "./credentials.ts";
 import { ANTIGRAVITY_EFFORT_VARIABLE, ANTIGRAVITY_MODEL_VARIABLE, ANTIGRAVITY_RECORDER_ENV_POLICY, AntigravityModelChoiceError, antigravityRecorderConfig, createAntigravityLayout, listAntigravityModels, recordingModelChooser, runAntigravityScenario } from "./run.ts";
 import type { AntigravityLayout } from "./run.ts";
 
@@ -111,24 +112,44 @@ export function antigravityProcessService(layout: AntigravityLayout, env: { read
 const EXPLICIT_FILE_MODE = "Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set";
 const TOKEN_STORAGE_LINE = /Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set|Using file-based token storage because no D-Bus session bus detected|Failed to load stored token from keyring, falling back to file/g;
 
+/** Calls `each` with every `*.log` file under `directory`, when it exists. It opens no other file. */
+function visitLogs(directory: string, each: (file: string) => void): void {
+  if (!fs.existsSync(directory)) return;
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) visitLogs(file, each);
+    else if (entry.isFile() && entry.name.endsWith(".log")) each(file);
+  }
+}
+
+/** The size of every `*.log` file under `directory`: what `tokenStorageLog` skips of each, since an earlier run wrote it. */
+export function logSizes(directory: string): Map<string, number> {
+  const sizes = new Map<string, number>();
+  visitLogs(directory, (file) => sizes.set(file, fs.statSync(file).size));
+  return sizes;
+}
+
 /**
- * What `agy` logged, in any `*.log` file under `directory`, about where it
+ * What `agy` logged, in any `*.log` file under `directories`, about where it
  * keeps the sign-in: each distinct line TOKEN_STORAGE_LINE matches, from its
- * first word on. `agy` 1.5.16 logs "Using file-based token storage because
- * AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set" when the driver's variable took
- * effect, so a live run shows that the driver, not only the unreachable
- * session bus, kept the keyring out.
+ * first word on, in what each file holds past its size in `before`. The
+ * recorder's profile outlives a run, and so do the logs `agy` keeps there:
+ * only what this run added counts. `agy` 1.5.16 logs "Using file-based token
+ * storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set" when the driver's
+ * variable took effect, so a live run shows that the driver, not only the
+ * unreachable session bus, kept the keyring out.
  */
-export function tokenStorageLog(directory: string): string[] {
+export function tokenStorageLog(directories: readonly string[], before: ReadonlyMap<string, number> = new Map()): string[] {
   const found = new Set<string>();
-  const visit = (folder: string): void => {
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      const file = path.join(folder, entry.name);
-      if (entry.isDirectory()) visit(file);
-      else if (entry.isFile() && entry.name.endsWith(".log")) for (const match of fs.readFileSync(file, "utf8").matchAll(TOKEN_STORAGE_LINE)) found.add(match[0].trim());
-    }
-  };
-  visit(directory);
+  for (const directory of directories) {
+    visitLogs(directory, (file) => {
+      const bytes = fs.readFileSync(file);
+      const known = before.get(file) ?? 0;
+      // A file shorter than before was started again: all of it is new.
+      const from = bytes.length < known ? 0 : known;
+      for (const match of bytes.subarray(from).toString("utf8").matchAll(TOKEN_STORAGE_LINE)) found.add(match[0].trim());
+    });
+  }
   return [...found];
 }
 
@@ -158,9 +179,10 @@ export interface RecordAntigravityOptions {
   readonly outDir: string;
   readonly source: RecordingSource;
   /**
-   * The recorder's environment: HOME (where the user's sign-in file is), PATH
-   * (where `agy` is), ARI_RECORD_ANTIGRAVITY_MODEL, what `agy` inherits, and
-   * the values the sanitiser replaces.
+   * The recorder's environment: ARI_RECORD_ANTIGRAVITY_STATE_DIR, or
+   * XDG_STATE_HOME and HOME (where the recorder's own state directory is),
+   * PATH (where `agy` is), ARI_RECORD_ANTIGRAVITY_MODEL, what `agy` inherits,
+   * and the values the sanitiser replaces.
    */
   readonly env: { readonly [name: string]: string | undefined };
   /** How long a scenario waits for any one thing. */
@@ -170,8 +192,6 @@ export interface RecordAntigravityOptions {
   readonly date?: string;
   /** The OS user name the sanitiser replaces; os.userInfo().username when left out. */
   readonly user?: string;
-  /** How long the copy-back waits for another recorder run to let go of the lock on the folder of the user's sign-in file; ANTIGRAVITY_SIGN_IN_LOCK_WAIT_MS when left out. */
-  readonly signInLockWaitMs?: number;
 }
 
 export interface AntigravityRecordOutcome {
@@ -184,26 +204,56 @@ export interface AntigravityRecordOutcome {
   readonly model?: string;
   /**
    * Why the scenario failed: its run, its assertions, the model choice, the
-   * sign-in copy-back, the recording's write. With more than one failure, an
-   * AggregateError whose message names each, in the order they happened.
+   * recording's write. With more than one failure, an AggregateError whose
+   * message names each, in the order they happened.
    */
   readonly error?: Error;
-  /** The temp workspace the scenario ran in; removed unless `workspaceKept`. */
+  /** The temp workspace the scenario ran in, removed when it ended. */
   readonly workspace: string;
-  /** The workspace still exists: its profile holds the only copy of a refreshed sign-in. The run stopped after this scenario. */
-  readonly workspaceKept: boolean;
-  /** The recovery file this scenario added a refreshed sign-in to, when it could not go back to the user's sign-in file. */
-  readonly recoveryFile?: string;
 }
 
-/** No sign-in file to copy on a live run: `agy` keeps the sign-in where the recorder cannot copy it from. */
-export class AntigravitySignInMissingError extends Error {
-  constructor(file: string | undefined) {
-    const geminiDirectory = file === undefined ? "~/.gemini" : path.dirname(path.dirname(file));
+/** The variable that names the recorder's own state directory, whose `profile/` the driver gives `agy acp` as `--gemini-dir`. */
+export const ANTIGRAVITY_STATE_DIR_VARIABLE = "ARI_RECORD_ANTIGRAVITY_STATE_DIR";
+
+/**
+ * The recorder's own state directory, which it keeps across runs: the one
+ * ARI_RECORD_ANTIGRAVITY_STATE_DIR names, else `ari/antigravity-recorder` in
+ * the user's state directory, `$XDG_STATE_HOME` or, when that is unset, empty
+ * or not an absolute path, `~/.local/state` (XDG Base Directory
+ * Specification). Undefined without the variable, XDG_STATE_HOME or HOME. The
+ * driver keeps the recorder's Antigravity profile in its `profile/`, so the
+ * profile is never the user's `~/.gemini`.
+ */
+export function antigravityRecorderStateDir(env: { readonly [name: string]: string | undefined }): string | undefined {
+  const named = env[ANTIGRAVITY_STATE_DIR_VARIABLE]?.trim();
+  if (named !== undefined && named !== "") return path.resolve(named);
+  const stateHome = env["XDG_STATE_HOME"]?.trim();
+  if (stateHome !== undefined && path.isAbsolute(stateHome)) return path.join(stateHome, "ari", "antigravity-recorder");
+  const home = env["HOME"]?.trim();
+  return home === undefined || home === "" ? undefined : path.join(home, ".local", "state", "ari", "antigravity-recorder");
+}
+
+/**
+ * The command that signs the recorder's profile in, once, through `agy`'s own
+ * login: the driver's `profile: "instance"` launch with `--login`
+ * (docs/drivers/antigravity.md, "Signing in"; `agy acp --help` of 1.5.17
+ * names `--gemini-dir`, `--app-data-dir` and `--login`). A profile path
+ * holding anything a shell reads specially is quoted.
+ */
+export function antigravityLoginCommand(profile: string): string {
+  const quoted = /^[A-Za-z0-9_@%+=:,./-]+$/.test(profile) ? profile : `'${profile.replaceAll("'", "'\\''")}'`;
+  return `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir ${quoted} --app-data-dir antigravity-acp`;
+}
+
+/** `agy` reports no sign-in in the recorder's profile (ACP's auth_required, -32000): the recorder stops before any prompt. */
+export class AntigravitySignInRequiredError extends Error {
+  readonly profile: string;
+  constructor(profile: string) {
     super(
-      `no Antigravity sign-in file at ${file ?? "~/.gemini/antigravity-cli/antigravity-oauth-token"}. agy keeps a Google sign-in in your OS keyring, and in that file only when it uses its file storage; the recorder copies only the file, and never reads your keyring. To sign in once into that file, leaving your keyring's sign-in as it is, run \`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir ${geminiDirectory} --app-data-dir antigravity-cli\` and finish the Google sign-in it opens. See "How Antigravity finds the sign-in" in docs/recordings.md.`,
+      `agy reports no sign-in in the recorder's own Antigravity profile ${profile}. Sign it in once with agy's own login: run \`${antigravityLoginCommand(profile)}\`, finish the Google sign-in it opens, and record again. The recorder never reads, copies or changes a sign-in, yours or the profile's. See "How Antigravity finds the sign-in" in docs/recordings.md.`,
     );
-    this.name = "AntigravitySignInMissingError";
+    this.name = "AntigravitySignInRequiredError";
+    this.profile = profile;
   }
 }
 
@@ -260,17 +310,10 @@ export function failuresOf(outcome: AntigravityRecordOutcome): readonly Error[] 
   return outcome.error instanceof AggregateError ? (outcome.error.errors as Error[]) : [outcome.error];
 }
 
-/** The lines that end a run: how many scenarios passed, then every recovery file and every kept workspace, so none goes unseen. */
+/** The lines that end a run: how many scenarios passed, and where the recordings are. */
 export function describeAntigravityRun(outcomes: readonly AntigravityRecordOutcome[], outDir: string): string[] {
   const failed = outcomes.filter((outcome) => outcome.error !== undefined);
-  const lines = [`${outcomes.length - failed.length} of ${outcomes.length} scenario(s) passed; recordings in ${outDir}`];
-  for (const file of new Set(outcomes.flatMap((outcome) => (outcome.recoveryFile === undefined ? [] : [outcome.recoveryFile])))) {
-    lines.push(`a refreshed Antigravity sign-in that could not go back to your sign-in file is in ${file}, readable only by you: write the newest value over ~/.gemini/antigravity-cli/${ANTIGRAVITY_SIGN_IN_FILE}, or sign in again`);
-  }
-  for (const outcome of outcomes.filter((each) => each.workspaceKept)) {
-    lines.push(`the run stopped after ${outcome.scenario} and kept its workspace ${outcome.workspace}: its profile's antigravity-acp/${ANTIGRAVITY_SIGN_IN_FILE} holds the only copy of a refreshed sign-in`);
-  }
-  return lines;
+  return [`${outcomes.length - failed.length} of ${outcomes.length} scenario(s) passed; recordings in ${outDir}`];
 }
 
 function today(): string {
@@ -279,64 +322,13 @@ function today(): string {
 
 /** Never print a native error: an ACP error can carry account details in its text. */
 export function safeAntigravityFailure(error: Error): string {
-  if (error instanceof AntigravitySignInMissingError || error instanceof AntigravityWorkspaceInHomeError || error instanceof AntigravityWorkspaceCustomizedError) return error.message;
+  if (error instanceof AntigravitySignInRequiredError || error instanceof AntigravityWorkspaceInHomeError || error instanceof AntigravityWorkspaceCustomizedError) return error.message;
   if (error instanceof AntigravityModelChoiceError) return "the ACP thread did not confirm the requested model or effort";
   if (error instanceof AggregateError) return (error.errors as Error[]).map(safeAntigravityFailure).join("; ");
   const code = (error as { callError?: { code?: unknown } }).callError?.code;
   if (typeof code === "string" && /^[a-z_]{1,40}$/.test(code)) return `ACP call failed (${code})`;
   if (["the installed agy does not report the required version", "the isolated ACP thread advertised no models", "agy did not confirm explicitly forced profile-file token storage"].includes(error.message)) return error.message;
   return "recording or scenario check failed";
-}
-
-/** How long the copy-back waits for another recorder run to let go of the lock on the folder of the user's sign-in file. A run holds it only while it compares and replaces that file. */
-export const ANTIGRAVITY_SIGN_IN_LOCK_WAIT_MS = 30_000;
-
-/**
- * Puts a sign-in `agy` refreshed back over the user's file, as
- * ../credential-file.ts does, while holding flock(2) on that file's folder
- * from before it compares the file until after it replaced it. `agy`
- * documents no lock of its own on the file, so the lock is the recorder's:
- * every Antigravity recorder run takes it, and another run sharing the
- * sign-in cannot put its own refresh back between this run's comparison and
- * its replace. The run that comes second finds the file changed and keeps its
- * refresh in its recovery file. An unchanged copy takes no lock. When the
- * lock cannot be taken (`flock` does not run, or another run held it for
- * `waitMs`), the refresh goes to the recovery file too. When the lock may
- * have been lost before the recorder let go (its holder did not answer the
- * release, ../flock.ts), the refresh was written back but goes to the
- * recovery file as well, since another run may have written the file in
- * between. It throws as returnCredentialFile throws.
- */
-export async function returnAntigravitySignIn(credential: CopiedCredentialFile, env: { readonly [name: string]: string | undefined }, waitMs = ANTIGRAVITY_SIGN_IN_LOCK_WAIT_MS): Promise<void> {
-  if (!fs.existsSync(credential.copy)) return;
-  const refreshed = fs.readFileSync(credential.copy);
-  if (refreshed.equals(credential.original)) return;
-  const folder = path.dirname(credential.real);
-  let lock: HeldFlock | undefined;
-  try {
-    // flock would create a file where the folder was.
-    if (!fs.statSync(folder).isDirectory()) throw new Error(`${folder} is not a folder`);
-    lock = await holdFlock(folder, waitMs, env);
-  } catch (error) {
-    return keepRefreshedCopy(credential, refreshed, `the recorder could not lock ${folder} to write the sign-in agy refreshed back to ${credential.real} (${error instanceof Error ? error.message : String(error)})`);
-  }
-  if (lock === undefined) return keepRefreshedCopy(credential, refreshed, `another recorder run held its lock on ${folder} for ${waitMs / 1000} s, so the recorder did not write the sign-in agy refreshed back to ${credential.real}`);
-  let failure: { readonly error: unknown } | undefined;
-  try {
-    returnCredentialFile(credential, "agy");
-  } catch (error) {
-    failure = { error };
-  }
-  let lost: string | undefined;
-  try {
-    await lock.release();
-  } catch (error) {
-    lost = error instanceof FlockLostError ? error.why : error instanceof Error ? error.message : String(error);
-  }
-  // The copy-back kept the refresh elsewhere, or failed: that outcome stands, lock or not.
-  if (failure !== undefined) throw failure.error;
-  // It wrote the refresh back, but maybe without the lock: another run may have put its own refresh back meanwhile, and this one went over it.
-  if (lost !== undefined) keepRefreshedCopy(credential, refreshed, `the recorder wrote the sign-in agy refreshed back to ${credential.real}, but the lock on ${folder} may have been lost before it let go (${lost}), so another recorder run may have written the file meanwhile`);
 }
 
 /** Accept only the literal marker command; omission of Cwd needs a guard at execution. */
@@ -361,22 +353,37 @@ export function installMarkerCwdGuard(layout: AntigravityLayout): string {
   return bin;
 }
 
-async function recordOne(scenario: Scenario, options: RecordAntigravityOptions): Promise<AntigravityRecordOutcome> {
+/**
+ * `value` with every `from` in its strings and keys made `to`. The recorder
+ * gives it its own state directory as `from` and the workspace's
+ * `instances/antigravity-recorder/state` as `to`: a replay's driver keeps the
+ * instance's profile in its fresh workspace (./replay.ts), so a recording
+ * names the profile there, and the sanitiser then writes <WORKSPACE> for the
+ * workspace.
+ */
+function asReplayStateDir(value: unknown, from: string, to: string): unknown {
+  if (typeof value === "string") return value.split(from).join(to);
+  if (Array.isArray(value)) return value.map((each) => asReplayStateDir(each, from, to));
+  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, each]) => [key.split(from).join(to), asReplayStateDir(each, from, to)]));
+  return value;
+}
+
+async function recordOne(scenario: Scenario, stateDir: string, options: RecordAntigravityOptions): Promise<AntigravityRecordOutcome> {
   const log = options.log ?? (() => undefined);
   const label = options.listModels ? "model preflight" : scenario.name;
-  const layout = createAntigravityLayout(`ari-antigravity-record-${options.listModels ? "models" : scenario.name}-`);
+  const workspace = createAntigravityLayout(`ari-antigravity-record-${options.listModels ? "models" : scenario.name}-`);
+  // The workspace, with the recorder's own state directory and profile once the checks before agy starts passed.
+  let layout: AntigravityLayout = workspace;
   const frames: Frame[] = [];
   const models = recordingModelChooser(options.env);
-  let credential: CopiedCredentialFile | undefined;
   let service: ProcessService | undefined;
   let vendorVersion = "unknown";
   let offeredModels: readonly string[] | undefined;
+  let logsBefore = new Map<string, number>();
   const errors: Error[] = [];
   const failed = (reason: unknown): void => {
     errors.push(reason instanceof Error ? reason : new Error(String(reason)));
   };
-  let recoveryFile: string | undefined;
-  let workspaceKept = false;
   try {
     const thought_level = options.env[ANTIGRAVITY_EFFORT_VARIABLE]?.trim();
     const named = options.env[ANTIGRAVITY_MODEL_VARIABLE]?.trim();
@@ -385,13 +392,14 @@ async function recordOne(scenario: Scenario, options: RecordAntigravityOptions):
     const home = options.env["HOME"]?.trim();
     if (home !== undefined && home !== "") {
       const homes = new Set([home, fs.existsSync(home) ? fs.realpathSync(home) : home]);
-      for (const each of homes) if (isInsideFolder(layout.root, each)) throw new AntigravityWorkspaceInHomeError(layout.root, home);
+      for (const each of homes) if (isInsideFolder(workspace.root, each)) throw new AntigravityWorkspaceInHomeError(workspace.root, home);
     }
-    const above = customizationsAbove(layout.root);
-    if (above.length > 0) throw new AntigravityWorkspaceCustomizedError(layout.root, above);
-    const real = userSignInFile(options.env);
-    credential = real === undefined ? undefined : copyCredentialFile(real, profileSignInFile(layout.profile), ANTIGRAVITY_SIGN_IN_FILE);
-    if (options.source === "live" && credential === undefined) throw new AntigravitySignInMissingError(real);
+    const above = customizationsAbove(workspace.root);
+    if (above.length > 0) throw new AntigravityWorkspaceCustomizedError(workspace.root, above);
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const recorderState = fs.realpathSync(stateDir);
+    layout = { ...workspace, stateDir: recorderState, profile: path.join(recorderState, "profile") };
+    logsBefore = logSizes(layout.profile);
     service = antigravityProcessService(layout, options.env);
     vendorVersion = await agentVersion(service, antigravityRecorderConfig().command);
     if (options.requireVersion !== undefined && vendorVersion !== options.requireVersion) throw new Error("the installed agy does not report the required version");
@@ -426,26 +434,14 @@ async function recordOne(scenario: Scenario, options: RecordAntigravityOptions):
       if (guarded && (!fs.existsSync(path.join(layout.root, "marker-bin", "marker-written")) || fs.readFileSync(path.join(layout.cwd, "ari-marker.txt"), "utf8") !== `${scenario.marker}\n`)) throw new Error("the guarded marker was not written in the isolated cwd");
     }
   } catch (reason) {
-    failed(reason);
+    // agy's own word that the profile holds no sign-in: the recorder names the login, and stops.
+    failed(toCallError(reason)?.code === "auth_required" ? new AntigravitySignInRequiredError(layout.profile) : reason);
   } finally {
     await service?.dispose().catch(failed);
-    if (credential !== undefined) {
-      try {
-        await returnAntigravitySignIn(credential, options.env, options.signInLockWaitMs);
-      } catch (reason) {
-        failed(reason);
-        // Kept in the recovery file: the copy can go. Anything else: the copy may hold the only refreshed sign-in.
-        if (reason instanceof CredentialsKeptError) recoveryFile = reason.recoveryFile;
-        else {
-          workspaceKept = true;
-          failed(new Error(`the recorder kept the workspace ${layout.root}, with its copy of your Antigravity sign-in, ${credential.copy}, and stopped. Write that copy over ${credential.real}, then delete the workspace.`));
-        }
-      }
-    }
     // Only once an agy acp ran: the recorder can stop before it starts one.
     if (frames.some((frame) => frame.kind === "spawn" && frame["purpose"] === "runtime")) {
       try {
-        const storage = tokenStorageLog(layout.root);
+        const storage = tokenStorageLog([workspace.root, layout.profile], logsBefore);
         log(`${label}: agy's log ${storage.length === 0 ? "says nothing about where it keeps the sign-in" : `on where it keeps the sign-in: ${storage.join("; ")}`}`);
         if (options.listModels && !storage.includes(EXPLICIT_FILE_MODE)) failed(new Error("agy did not confirm explicitly forced profile-file token storage"));
       } catch (reason) {
@@ -453,15 +449,15 @@ async function recordOne(scenario: Scenario, options: RecordAntigravityOptions):
         if (options.listModels) failed(reason);
       }
     }
-    if (!workspaceKept) fs.rmSync(layout.root, { recursive: true, force: true });
+    fs.rmSync(workspace.root, { recursive: true, force: true });
   }
   const model = models.chosen;
   let file: string | undefined;
   if (frames.length > 0 && model !== undefined) {
     const target = path.join(options.outDir, `${scenario.name}.ndjson`);
-    // A failed write joins the scenario's other failures, so none of them, nor where a refreshed sign-in went, is lost with it.
+    // A failed write joins the scenario's other failures, so none of them is lost with it.
     try {
-      const sanitise = createSanitiser({ workspace: layout.root, env: options.env, protocolWords: ACP_PROTOCOL_WORDS, antigravity: true, recordedModel: model, ...(options.user === undefined ? {} : { user: options.user }) });
+      const sanitise = createSanitiser({ workspace: workspace.root, env: options.env, protocolWords: ACP_PROTOCOL_WORDS, antigravity: true, recordedModel: model, ...(options.user === undefined ? {} : { user: options.user }) });
       await writeRecording(
         target,
         {
@@ -475,7 +471,7 @@ async function recordOne(scenario: Scenario, options: RecordAntigravityOptions):
           recorded: options.date ?? today(),
           source: options.source,
         },
-        frames.map((frame) => sanitise(frame)),
+        frames.map((frame) => sanitise(asReplayStateDir(frame, layout.stateDir, workspace.stateDir) as Frame)),
       );
       file = target;
     } catch (reason) {
@@ -487,39 +483,39 @@ async function recordOne(scenario: Scenario, options: RecordAntigravityOptions):
   return {
     scenario: scenario.name,
     frames: frames.length,
-    workspace: layout.root,
-    workspaceKept,
+    workspace: workspace.root,
     ...(model === undefined ? {} : { model }),
     ...(offeredModels === undefined ? {} : { offeredModels }),
     ...(file === undefined ? {} : { file }),
     ...(error === undefined ? {} : { error }),
-    ...(recoveryFile === undefined ? {} : { recoveryFile }),
   };
 }
 
 /**
- * Records each scenario in turn. A failed scenario does not stop the others,
- * but six failures stop them all: a temp workspace inside the user's home, a
- * temp workspace below a folder holding AGENTS.md, GEMINI.md or .agents/, no
- * sign-in file to copy, a model the agent does not offer, a refreshed sign-in
- * the recorder could keep nowhere but in the workspace, and a recording it
- * could not write.
+ * Records each scenario in turn, every one against the recorder's own
+ * profile (`antigravityRecorderStateDir`). A failed scenario does not stop
+ * the others, but five failures stop them all: a temp workspace inside the
+ * user's home, a temp workspace below a folder holding AGENTS.md, GEMINI.md
+ * or .agents/, no sign-in in the recorder's profile, a model the agent does
+ * not offer, and a recording it could not write.
  */
 export async function recordAntigravity(options: RecordAntigravityOptions): Promise<AntigravityRecordOutcome[]> {
   const names = options.listModels ? ["simple"] as const : options.scenarios ?? SCENARIOS.map((scenario) => scenario.name);
+  const stateDir = antigravityRecorderStateDir(options.env);
+  if (stateDir === undefined) throw new Error(`the recorder finds no directory for its own Antigravity profile: set ${ANTIGRAVITY_STATE_DIR_VARIABLE}, XDG_STATE_HOME or HOME`);
   const outcomes: AntigravityRecordOutcome[] = [];
   for (const name of names) {
     const scenario = SCENARIOS.find((candidate) => candidate.name === name);
     if (scenario === undefined) throw new Error(`no scenario is named ${JSON.stringify(name)}`);
-    const outcome = await recordOne(scenario, options);
+    const outcome = await recordOne(scenario, stateDir, options);
     outcomes.push(outcome);
     const stops = (failure: Error): boolean =>
       failure instanceof AntigravityWorkspaceInHomeError ||
       failure instanceof AntigravityWorkspaceCustomizedError ||
-      failure instanceof AntigravitySignInMissingError ||
+      failure instanceof AntigravitySignInRequiredError ||
       failure instanceof AntigravityModelChoiceError ||
       failure instanceof RecordingNotWrittenError;
-    if (outcome.workspaceKept || failuresOf(outcome).some(stops)) break;
+    if (failuresOf(outcome).some(stops)) break;
   }
   return outcomes;
 }

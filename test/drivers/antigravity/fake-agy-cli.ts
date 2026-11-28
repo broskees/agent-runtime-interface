@@ -26,14 +26,14 @@
 //   ARI_FAKE_AGY_KEYRING       a file standing in for the OS keyring's entry
 //                              (service `gemini`, account `antigravity`);
 //                              without it the machine has no keyring
+//   ARI_FAKE_AGY_REQUIRE_SIGN_IN  with `1` and no sign-in where it keeps it,
+//                              it answers every request but `initialize`
+//                              with ACP's auth_required error (-32000,
+//                              "Authentication required"), as `agy` does
+//                              until `agy acp --login` signed it in
 //   ARI_FAKE_AGY_REFRESH       at its first turn, the sign-in it uses (the
 //                              keyring entry or the file) gets this content,
 //                              as when agy refreshes a token
-//   ARI_FAKE_AGY_TOUCH         at its first turn, the file this names gets the
-//                              content of ARI_FAKE_AGY_TOUCH_VALUE, as when
-//                              another agy changes the user's sign-in meanwhile
-//   ARI_FAKE_AGY_BREAK         at its first turn, the file this names becomes
-//                              a directory, so nothing can read or replace it
 //   ARI_FAKE_AGY_CRASH         the agent dies at its first turn
 //   ARI_FAKE_AGY_MODELS        the model option's values, as JSON
 //                              [{ "value", "name" }]; its current value is the first
@@ -97,7 +97,19 @@ function acp(args: readonly string[]): void {
   fs.appendFileSync(path.join(log, "acp-fake.log"), `I1125 00:00:00.000000 1 server.go:2782] Language server version: ${FAKE_AGY_VERSION}\n${logLine === undefined ? "" : `I1125 00:00:00.000001 1 ${logLine}\n`}`);
   const loaded = loadedAntigravitySetup(env, process.cwd(), geminiDir, appDataDir);
   report({ loaded, signIn: fs.existsSync(signIn) ? fs.readFileSync(signIn, "utf8") : null, signInFile: signIn, signInStore: signInKind });
-  if (env["ARI_FAKE_AGY_REFRESH_ON_START"] !== undefined) fs.writeFileSync(signIn, env["ARI_FAKE_AGY_REFRESH_ON_START"]);
+  // Without a sign-in, the answer to a request the agent must not get; undefined for one it gets.
+  const signedOut = env["ARI_FAKE_AGY_REQUIRE_SIGN_IN"] === "1" && !fs.existsSync(signIn);
+  const refusal = (line: string): string | undefined => {
+    if (!signedOut) return undefined;
+    let message: { id?: unknown; method?: unknown };
+    try {
+      message = JSON.parse(line) as { id?: unknown; method?: unknown };
+    } catch {
+      return undefined;
+    }
+    if (message.id === undefined || typeof message.method !== "string" || message.method === "initialize") return undefined;
+    return JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "Authentication required" } });
+  };
 
   const models = env["ARI_FAKE_AGY_MODELS"] === undefined ? FAKE_AGY_MODELS : (JSON.parse(env["ARI_FAKE_AGY_MODELS"]) as Array<{ value: string; name: string }>);
   const configOptions = [{ id: "model", name: "Model", category: "model", type: "select", currentValue: models[0]?.value ?? "", options: models }];
@@ -114,7 +126,13 @@ function acp(args: readonly string[]): void {
       partial = lines.pop()!;
       for (const line of lines) {
         if (wire !== undefined && wire !== "") fs.appendFileSync(wire, `${JSON.stringify({ direction, line })}\n`);
-        to.write(`${line}\n`);
+        const answer = direction === "in" ? refusal(line) : undefined;
+        if (answer === undefined) {
+          to.write(`${line}\n`);
+          continue;
+        }
+        if (wire !== undefined && wire !== "") fs.appendFileSync(wire, `${JSON.stringify({ direction: "out", line: answer })}\n`);
+        process.stdout.write(`${answer}\n`);
       }
     });
   };
@@ -139,11 +157,6 @@ function acp(args: readonly string[]): void {
     void (async () => {
       if (first) {
         if (env["ARI_FAKE_AGY_REFRESH"] !== undefined) fs.writeFileSync(signIn, env["ARI_FAKE_AGY_REFRESH"]);
-        if (env["ARI_FAKE_AGY_TOUCH"] !== undefined) fs.writeFileSync(env["ARI_FAKE_AGY_TOUCH"], env["ARI_FAKE_AGY_TOUCH_VALUE"] ?? "changed by another agy");
-        if (env["ARI_FAKE_AGY_BREAK"] !== undefined) {
-          fs.rmSync(env["ARI_FAKE_AGY_BREAK"], { force: true });
-          fs.mkdirSync(env["ARI_FAKE_AGY_BREAK"]);
-        }
         if (env["ARI_FAKE_AGY_CRASH"] === "1") {
           channel.fire("exitProcess");
           return;

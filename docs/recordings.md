@@ -25,7 +25,7 @@ The kit lives in `test/recordings/`:
 | `opencode/` | the OpenCode recording proxy, the replay server, the sign-in copy, `opencode serve`, and the recording and replay functions |
 | `stdio/` | the process tap and the replay process service, for every driver that starts its agent through `HostServices.process` and talks to it on stdin and stdout |
 | `acp/` | the ACP protocol words and the approval answers read off ACP traffic |
-| `antigravity/` | the Antigravity layout and model choice, the sign-in file, and the recording and replay functions |
+| `antigravity/` | the Antigravity layout and model choice, the recorder's own profile, where `agy` keeps a profile's sign-in (for the tests), and the recording and replay functions |
 | `codex/` | the Codex protocol words, the approval answers and turns read off app-server traffic, the Codex layout, the sign-in file, the model choice, and the recording and replay functions |
 | `protocol-places.ts` | protocol words by place: where the pinned types put a string literal in an inbound frame |
 
@@ -1007,11 +1007,14 @@ user's keyring, and must not change any of them. The recorder runs each
 scenario in its own temp workspace: `cwd/` (the thread's directory, and the
 directory `agy` runs in), `agy-home/`, `xdg-config/`, `xdg-data/`,
 `xdg-state/`, `xdg-cache/`, `xdg-runtime/`, `tmp/` and `instances/` (the
-host's directories; the driver keeps the instance's Antigravity profile in
-`instances/antigravity-recorder/state/profile`). The recorder names the
-driver's `profile: "instance"` itself (`antigravityRecorderConfig`), not the
-driver's default, the user's own profile. So the driver starts
-`agy acp --gemini-dir <profile> --app-data-dir antigravity-acp` with
+host's cache and temp directories for the instance). The host's state
+directory for the instance is the recorder's own, which it keeps across
+runs, so the driver keeps the instance's Antigravity profile in
+`<state dir>/profile`, the recorder's own profile (see "How Antigravity
+finds the sign-in"). The recorder names the driver's `profile: "instance"`
+itself (`antigravityRecorderConfig`), not the driver's default, the user's
+own profile. So the driver starts
+`agy acp --gemini-dir <state dir>/profile --app-data-dir antigravity-acp` with
 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (docs/drivers/antigravity.md). The
 recorder's host adds `AGY_CLI_DISABLE_AUTO_UPDATE=true` to every request the
 driver makes to start a process (`ANTIGRAVITY_RECORDER_ADDED_ENVIRONMENT`),
@@ -1060,13 +1063,17 @@ the recorder stops before it starts `agy`; with a personal folder the
 project's `.gemini/config.json` names, `agy` loads nothing of it.
 
 After each scenario, before it removes the workspace, the recorder prints
-what `agy` logged anywhere in the workspace about where it keeps the sign-in:
-each distinct "Using file-based token storage because ..." or "Failed to load
-stored token from keyring, falling back to file ..." line of its `*.log`
-files, for example `simple: agy's log on where it keeps the sign-in: Using
-file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set`,
-or that it logged none. That line shows a live run kept the keyring out by
-the driver's variable, not only by the unreachable bus.
+what `agy` logged in the workspace and in the recorder's profile about where
+it keeps the sign-in: each distinct "Using file-based token storage because
+..." or "Failed to load stored token from keyring, falling back to file ..."
+line of its `*.log` files, for example `simple: agy's log on where it keeps
+the sign-in: Using file-based token storage because
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set`, or that it logged none. The
+profile's logs outlive a run, so only what this scenario added to them
+counts. That line shows a live run kept the keyring out by the driver's
+variable, not only by the unreachable bus. The `--list-models` preflight
+fails without it. The `*.log` files are the only files the recorder opens in
+the profile.
 
 The sources are Antigravity's docs, read 2026-11-25: "Customization
 discovery" (https://antigravity.google/docs/customization-discovery),
@@ -1123,78 +1130,66 @@ under them.
   `AGY_ACP_FORCE_FILE_STORAGE` missing from 1.5.7 to 1.5.12. The binaries
   hold `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, which the driver now sets with
   `profile: "instance"`, the profile the recorder runs.
-- So the recorder copies only that one file: the user's
-  `~/.gemini/antigravity-cli/antigravity-oauth-token` (`HOME` from the
-  recorder's environment) into `<profile>/antigravity-acp/`, mode 0600 in a
-  directory only the user can enter, and the driver's variable and the
-  unreachable session bus keep `agy` off the keyring (the table above). It
-  reads nothing else of the user's, and never the keyring.
-- `agy` may refresh the token during a run and rewrite the copy. After each
-  scenario, also one that fails, the recorder writes a changed copy back over
-  the user's file, so a rotated token is never lost. When the user's file
-  also changed meanwhile, or the recorder cannot write it, the recorder leaves
-  it as it is, adds the refreshed content to the run's recovery file beside
-  it, `antigravity-oauth-token.ari-recorder-refreshed-<pid>.json` (mode 0600;
-  one record `{ "id": "antigravity-oauth-token", "value" }`, with
-  `olderValues` when a later scenario kept a newer one), and reports the
-  scenario failed. The Claude and OpenCode recorders keep their recovery
-  files the same way (`test/recordings/recovery.ts`,
-  `test/recordings/credential-file.ts`).
-- Two recorder runs can share one sign-in: they run at once with the same
-  `HOME`, and each `agy` refreshes its own copy. So the copy-back holds a
-  lock of the recorder's own from before it compares the user's file until
-  after it replaced it: an exclusive `flock(2)` lock on the folder that holds
-  the file, `~/.gemini/antigravity-cli/`. Every Antigravity recorder run takes
-  it, so another run cannot put its refresh back between this run's
-  comparison and its replace. The run that comes second finds the file
-  changed and keeps its refresh in its own recovery file. The folder's
-  inode does not change when the file is replaced, the lock adds no file
-  to the user's setup, and the kernel drops it when its holder exits, so it
-  is never left stale. The recorder takes it through util-linux's `flock`
-  command, as the Codex recorder takes Codex's locks (see "How Codex finds
-  the sign-in", `test/recordings/flock.ts`). It waits up to 30 s for another
-  run to let go and never breaks the lock. When `flock` cannot take it, or
-  another run held it all that time, the refresh goes to the recovery file.
-  The holder fails closed: when it does not answer the recorder's release,
-  the lock may have been lost, so the refresh, already written back, goes to
-  the recovery file as well and the run reports it. An unchanged copy takes
-  no lock.
-- The window that remains: `agy` itself takes no such lock that anyone has
-  found, so another `agy` that saves a refresh between the copy-back's
-  comparison and its rename (a stat, a write of the staged copy and the
-  rename) is overwritten. So is a refresh another recorder run puts back in
-  the same moment, if something kills this run's holder between its
-  comparison and its rename; the release then shows the lock lost, and this
-  run keeps its own refresh in its recovery file too.
-  `test/drivers/antigravity/recorder.suite.ts` runs
-  a second recorder run at the first run's comparison, with the same `HOME`;
-  both refreshes survive. The Claude recorder's copy-back takes Claude
-  Code's own lock (see "How Claude Code finds the sign-in").
-- When the recovery file cannot take the value either, the workspace's copy
-  holds the only copy. The recorder then keeps that workspace, stops the run,
-  and names the workspace and the copy in the error and in the run's last
-  lines.
-- When the user keeps the sign-in only in the keyring, there is no file to
-  copy: a live run stops before it starts `agy`, naming the file and the step
-  below. The recorder never reads the keyring. To record, the user signs in
-  once into that file:
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli`,
+- The recorder never reads, copies, writes, hashes or locks a sign-in: not
+  the user's `~/.gemini/antigravity-cli/antigravity-oauth-token`, not their
+  keyring, and not the sign-in `agy` keeps in the recorder's own profile.
+  Google's Antigravity terms rule out third-party tools that extract or
+  reuse Antigravity's OAuth credentials (Terms of Service, section 6,
+  https://antigravity.google/terms), and Google's forum guidance says the
+  same of tools that copy them (reply of 2026-11-02,
+  https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131/3).
+  Earlier releases of the recorder copied the user's file into a temp
+  profile and wrote a refreshed token back. Since 2026-11-28 the recorder
+  runs `agy` against a profile of its own instead, signed in through
+  `agy`'s own login.
+- The recorder's own profile is `<state dir>/profile`. The state directory
+  is the one `ARI_RECORD_ANTIGRAVITY_STATE_DIR` names, else
+  `ari/antigravity-recorder` in `$XDG_STATE_HOME`, else
+  `~/.local/state/ari/antigravity-recorder` (an unset, empty or relative
+  `XDG_STATE_HOME` does not count, as the XDG Base Directory Specification
+  says). The recorder makes it, mode 0700, and keeps it across runs; the
+  driver makes `profile/` in it, mode 0700. The profile is never the user's
+  `~/.gemini`. Every scenario runs `agy acp --gemini-dir <state dir>/profile
+  --app-data-dir antigravity-acp` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`,
+  the driver's `profile: "instance"` launch, so `agy` keeps the profile's
+  sign-in in `<state dir>/profile/antigravity-acp/antigravity-oauth-token`
+  and leaves the user's file and the keyring alone. A sign-in `agy`
+  refreshes stays there; `agy` keeps it, not the recorder. The profile also
+  keeps `agy`'s settings, conversations and logs between runs. The recorder
+  opens only `agy`'s `*.log` files in it (see "How the Antigravity recorder
+  keeps the user's setup out").
+- The user signs the recorder's profile in once, with `agy`'s own login:
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir <state dir>/profile --app-data-dir antigravity-acp`,
+  for the default state directory
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir "${XDG_STATE_HOME:-$HOME/.local/state}/ari/antigravity-recorder/profile" --app-data-dir antigravity-acp`,
   then finishes the Google sign-in it opens. `--login` signs in, then exits
   ("Log in with Google interactively, then exit (ACP terminal auth)", `agy
-  acp --help`); with the variable set, `agy` keeps that sign-in in
+  acp --help` of 1.5.17); with the variable set, `agy` keeps that sign-in in
   `<gemini dir>/<app data dir>/antigravity-oauth-token` and leaves the
-  keyring's sign-in as it is (T3 Code checked `acp --login` with the variable
-  against 1.5.16; docs/drivers/antigravity.md, "Sources"). Google keeps up
-  to 100 refresh tokens per Google Account and OAuth client, and a new one
-  invalidates only the oldest beyond that ("Using OAuth 2.0 to Access Google
-  APIs", "Refresh token expiration",
-  https://developers.google.com/identity/protocols/oauth2#expiration), so a new OAuth grant can invalidate the oldest grant at the limit. The command
+  keyring's sign-in as it is (checked with `acp --login` against 1.5.16;
+  docs/drivers/antigravity.md, "Sources"). Google keeps up to 100 refresh
+  tokens per Google Account and OAuth client, and a new one invalidates only
+  the oldest beyond that ("Using OAuth 2.0 to Access Google APIs", "Refresh
+  token expiration",
+  https://developers.google.com/identity/protocols/oauth2#expiration), so a
+  new OAuth grant can invalidate the oldest grant at the limit. The command
   does not itself clear or replace the keyring entry.
+- When `agy` reports no sign-in (ACP's `-32000`, "Authentication required",
+  which the driver reports as `auth_required`), the recorder stops before
+  any prompt and records nothing, in the `--list-models` preflight and in a
+  scenario run alike. It names that command for its profile, with the
+  profile's path, in the error and on stderr.
+- A recording names the profile where a replay's driver keeps it,
+  `<WORKSPACE>/instances/antigravity-recorder/state/profile`: a replay runs
+  in a fresh workspace and gives the instance a state directory there. So
+  before it sanitises a frame, the recorder writes its own state directory
+  as the workspace's `instances/antigravity-recorder/state`, and the
+  sanitiser then writes `<WORKSPACE>` for the workspace. Recordings made with
+  the copied sign-in name the profile the same way, and replay the same.
 - On macOS and Windows the keyring is not on D-Bus, so the unreachable bus
   does not keep `agy` away from it there.
 
-The workspace, with the copied sign-in, is removed after each scenario, also
-after one that fails, unless it holds the only copy of a refreshed sign-in.
+The workspace is removed after each scenario, also after one that fails.
 
 ### The Antigravity model
 
@@ -1583,15 +1578,18 @@ the first prompt.
 ### Recording Antigravity
 
 You need the Antigravity CLI on `PATH` (`agy --version` prints `1.5.17` for
-the version these docs were written against) and a Google sign-in in
-`~/.gemini/antigravity-cli/antigravity-oauth-token` (see "How Antigravity
-finds the sign-in"). To put a sign-in `agy` refreshed back into that file,
-the recorder also needs util-linux's `flock` on `PATH`; without it, a
-refreshed sign-in goes to the recovery file. Recording spends your
-Antigravity quota: eight short turns.
+the version these docs were written against) and the recorder's own
+Antigravity profile signed in, once, through `agy`'s own login. The
+recorder never uses your own `agy` sign-in (see "How Antigravity finds the
+sign-in"). Recording spends your Antigravity quota: eight short turns.
 
-1. If that file does not exist, sign in once into it with
-   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir "$HOME/.gemini" --app-data-dir antigravity-cli`.
+1. Sign in the recorder's profile once with
+   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy acp --login --gemini-dir "${XDG_STATE_HOME:-$HOME/.local/state}/ari/antigravity-recorder/profile" --app-data-dir antigravity-acp`,
+   and finish the Google sign-in it opens. With
+   `ARI_RECORD_ANTIGRAVITY_STATE_DIR` set, use
+   `--gemini-dir "$ARI_RECORD_ANTIGRAVITY_STATE_DIR/profile"`. A recorder
+   run without that sign-in stops before the first prompt and prints the
+   command with the profile's path.
 2. Run `pnpm install --frozen-lockfile`.
 3. Run `ARI_LIVE_RECORD=1 pnpm run record:antigravity`.
 4. To record with another model, set `ARI_RECORD_ANTIGRAVITY_MODEL` to one the
@@ -1606,11 +1604,10 @@ Antigravity quota: eight short turns.
 The recorder writes `test/drivers/antigravity/recordings/<scenario>.ndjson`,
 one file per scenario, also for a scenario whose checks failed (it says
 which, and exits 1). When it cannot write a recording, it stops after that
-scenario. Its last lines name every recovery file and every kept workspace,
-whatever else failed. Without `ARI_LIVE_RECORD=1` it exits 2 before it loads
-anything or starts any process; with its temp workspace inside your home or
-below a folder holding `AGENTS.md`, `GEMINI.md` or `.agents/`, without a
-sign-in file, or without a model the agent offers, it exits 2 before the
+scenario. Without `ARI_LIVE_RECORD=1` it exits 2 before it loads anything or
+starts any process; with its temp workspace inside your home or below a
+folder holding `AGENTS.md`, `GEMINI.md` or `.agents/`, without a sign-in in
+its own profile, or without a model the agent offers, it exits 2 before the
 first prompt.
 
 ### Recording Codex

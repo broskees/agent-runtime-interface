@@ -19,9 +19,12 @@
 //                   the XDG base directories for `agy`
 //   tmp/            TMPDIR for `agy`, so a temp path it reports is inside the
 //                   workspace
-//   instances/      the host's directories for the driver instance; the
-//                   driver keeps the instance's Antigravity profile in
-//                   instances/antigravity-recorder/state/profile
+//   instances/      the host's directories for the driver instance; in a
+//                   replay the driver keeps the instance's Antigravity
+//                   profile in instances/antigravity-recorder/state/profile.
+//                   A recording gives the instance the recorder's own state
+//                   directory instead (./record.ts), and names its profile
+//                   by this place
 //
 // The model: an ACP agent offers its models as a session config option of
 // category `model`, and `agy acp` does ("Models and thinking level" in
@@ -56,7 +59,7 @@ export interface AntigravityLayout {
   readonly cacheHome: string;
   readonly runtimeDir: string;
   readonly tmp: string;
-  /** The host's state directory for the instance. */
+  /** The host's state directory for the instance: in the workspace, unless the recorder gives its own (./record.ts). */
   readonly stateDir: string;
   /** The instance's Antigravity profile, `--gemini-dir` of `agy acp`: the driver's `<stateDir>/profile`. */
   readonly profile: string;
@@ -98,7 +101,8 @@ export function createAntigravityLayout(prefix: string): AntigravityLayout {
  * The driver config every recording and replay uses: the user's `agy` on
  * PATH, with the driver's defaults, but a profile private to the recorder's
  * instance (`profile: "instance"`), so `agy` keeps its sign-in, settings and
- * conversations in the workspace and never reaches the user's.
+ * conversations in the instance's `<stateDir>/profile` and never reaches the
+ * user's.
  */
 export function antigravityRecorderConfig(): AntigravityConfig {
   return { ...ANTIGRAVITY_DEFAULT_CONFIG, profile: "instance" };
@@ -274,7 +278,8 @@ export interface AntigravityScenarioResult {
  * compares it.
  */
 function recorderHost(layout: AntigravityLayout, process: HostServices["process"]): HostServices<AntigravityConfig> & { readonly diagnosticEntries: readonly DiagnosticEntry[] } {
-  const base = path.dirname(layout.stateDir);
+  // The cache and temp directories stay in the workspace, also when the state directory is the recorder's own.
+  const base = path.join(layout.root, "instances", ANTIGRAVITY_RECORDER_INSTANCE_ID);
   const paths = { stateDir: layout.stateDir, cacheDir: path.join(base, "cache"), tmpDir: path.join(base, "tmp") };
   const host = createFakeHost<AntigravityConfig>({ paths, envPolicy: ANTIGRAVITY_RECORDER_ENV_POLICY });
   return {

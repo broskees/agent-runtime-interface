@@ -85,6 +85,7 @@ describe("host services over ari/wire", () => {
     const members = (await session.ext!("test.host", "members", {})) as { [key: string]: unknown };
     assert.deepEqual(members, {
       extractText: "function",
+      mcpServerFor: "function",
       callDynamicTool: "function",
       telemetry: "function",
       ids: "function",
@@ -181,16 +182,54 @@ describe("host services over ari/wire", () => {
     const host = {
       ...fake,
       attachments: { resolve: fake.attachments.resolve },
-      hostTools: { mcpServerFor: fake.hostTools.mcpServerFor },
+      hostTools: {},
       telemetry: undefined,
       ids: undefined,
     } as unknown as FakeHost;
     const session = await openExerciseSession(driver, host, "minimal-host");
     const members = (await session.ext!("test.host", "members", {})) as { [key: string]: unknown };
     assert.equal(members.extractText, "undefined");
+    assert.equal(members.mcpServerFor, "undefined");
     assert.equal(members.callDynamicTool, "undefined");
     assert.equal(members.telemetry, "undefined");
     assert.equal(members.ids, "undefined");
     assert.deepEqual(members.envPolicy, { stripAmbient: [] }, "a host that sends no envPolicy strips nothing");
+  });
+
+  test("a host with no tools of its own leaves hostTools.mcpServerFor out: the driver sees no method and still starts a thread", async () => {
+    const driver = await startBuiltAriDriver({ driver: FIXTURE });
+    running.push(driver);
+    const host = recordingHost({ hostToolServer: "absent" });
+    assert.equal(host.hostTools.mcpServerFor, undefined);
+    const session = await openExerciseSession(driver, host, "no-tools-host");
+    const members = (await session.ext!("test.host", "members", {})) as { [key: string]: unknown };
+    assert.equal(members.mcpServerFor, "undefined", "the client did not advertise the member, so the driver has none");
+    const thread = await session.createThread({ cwd: "/wire/work", policy: { interaction: "default", cwd: "/wire/work" } });
+    assert.equal(thread.id, "no-tools-host-thread-1");
+    assert.deepEqual(await session.ext!("test.host", "toolServers", {}), [null]);
+    assert.equal(host.calls.filter((call) => call.operation === "hostTools.mcpServerFor").length, 0);
+    assert.deepEqual(host.diagnosticEntries, [], "skipping a member the host lacks is silent");
+  });
+
+  test("a host whose hostTools.mcpServerFor answers unsupported gets the call, and the thread starts with an info diagnostic", async () => {
+    const driver = await startBuiltAriDriver({ driver: FIXTURE });
+    running.push(driver);
+    const host = recordingHost({ hostToolServer: "unsupported" });
+    const session = await openExerciseSession(driver, host, "unsupported-tools-host");
+    const thread = await session.createThread({ cwd: "/wire/work", policy: { interaction: "default", cwd: "/wire/work" } });
+    assert.deepEqual(await session.ext!("test.host", "toolServers", {}), [null]);
+    assert.deepEqual(host.calls.filter((call) => call.operation === "hostTools.mcpServerFor").map((call) => call.args), [[thread.id, { transport: "http" }]]);
+    assert.deepEqual(host.diagnosticEntries.map((entry) => entry.level), ["info"]);
+    assert.match(host.diagnosticEntries[0]!.msg, new RegExp(`no tool server for thread ${thread.id}`));
+  });
+
+  test("a host offering hostTools.mcpServerFor advertises it and gets the call when a thread starts", async () => {
+    const driver = await startBuiltAriDriver({ driver: FIXTURE });
+    running.push(driver);
+    const host = recordingHost();
+    const session = await openExerciseSession(driver, host, "tools-host");
+    const thread = await session.createThread({ cwd: "/wire/work", policy: { interaction: "default", cwd: "/wire/work" } });
+    assert.deepEqual(await session.ext!("test.host", "toolServers", {}), [`host-tools-${thread.id}`]);
+    assert.deepEqual(host.calls.filter((call) => call.operation === "hostTools.mcpServerFor").map((call) => call.args), [[thread.id, { transport: "http" }]]);
   });
 });

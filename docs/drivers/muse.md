@@ -105,7 +105,7 @@ to the minimum: an SDK outside the range gets only the advisory. `muse
 
 | ARI | MSP |
 |---|---|
-| `createThread` | `hostTools.mcpServerFor(threadId)`, then `session/start` with the driver's `sessionId`, `workspaceRoot`, `approvalMode`, `permissionProfile`, `modelId`, and `config.mcpServers` |
+| `createThread` | `hostTools.mcpServerFor(threadId)` when the host has it, then `session/start` with the driver's `sessionId`, `workspaceRoot`, `approvalMode`, `permissionProfile`, `modelId`, and `config.mcpServers` when there is a server to give |
 | `resumeThread` | `session/resume` (`excludeItems` when `quiet`, else the stored items are replayed as settled turns, the last one as Muse's `lastTurn` says), then `session/setApprovalMode`. The turn the answer names as running (`activeTurnId`) runs in ARI too, and the approvals and questions Muse re-issues right after the answer (`pendingRequests`) are its requests. A session that is missing (-32020 `sessionNotFound`) or leased by another host (-32021 `sessionInUse`) falls back to a fresh `session/start` with `session.replaced` and `contextLost: true`. On a thread this session holds loaded, a new `launch` replaces the thread's: its instructions go before the next turn's text, and new MCP servers reload the session on a new host, which is refused with `invalid_state` while a turn or request is open. A new `model` reaches Muse with `session/setModel`; a policy with another mode is refused with `unsupported` (`sessions.switchRuntimeMode`), as on a turn |
 | `startTurn` start | `session/setModel` when the model changes, then `turn/start` (`commandId` = turn id, `reasoningEffort` as the host gave it: the driver keeps no list of levels, and Muse takes or refuses the value) |
 | `startTurn` queue | `turn/start` with `ifBusy: "queue"`; the answer's `disposition: "queued"` names the queued turn, announced `pending` until Muse's `turn/started` |
@@ -295,6 +295,14 @@ supported member against the fake `muse serve`.
   refused, because Muse's per-session servers have neither. Per-session MCP
   servers need the host's `sessionMcp` grant; without it the driver refuses
   rather than drop the servers.
+- `hostTools.mcpServerFor` is optional. A host with no tools of its own
+  leaves it out, and only the launch servers go into `config.mcpServers`. A
+  host that answers `unsupported` is skipped the same way, with an `info`
+  diagnostic; any other error from the host is a `warn` diagnostic. With no
+  server to give at all, `session/start` and `session/resume` carry no
+  `config`, so a `muse serve` without the `sessionMcp` grant still starts
+  the thread. An earlier build failed the thread when the host gave no tool
+  server.
 - The driver writes no file, and never touches Muse's own config.
 
 ## Resuming conversations ARI did not create

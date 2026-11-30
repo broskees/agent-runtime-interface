@@ -99,7 +99,7 @@ export type DriverCreateParams = CreateInstanceInput & {
 };
 
 /** An optional `HostServices` member, by dotted path. */
-export type OptionalHostMember = "attachments.extractText" | "hostTools.callDynamicTool" | "telemetry.track" | "ids.derive" | (string & {});
+export type OptionalHostMember = "attachments.extractText" | "hostTools.mcpServerFor" | "hostTools.callDynamicTool" | "telemetry.track" | "ids.derive" | (string & {});
 
 /** The instance's non-method members. `members` lists the optional members (`?` in the TypeScript interface) this instance implements, as dotted paths such as `auth.start`. */
 export type InstanceDescriptor = {
@@ -562,6 +562,7 @@ export const rpcDocument: SchemaDocument = {
         {
           "enum": [
             "attachments.extractText",
+            "hostTools.mcpServerFor",
             "hostTools.callDynamicTool",
             "telemetry.track",
             "ids.derive"

@@ -2634,7 +2634,7 @@ pub struct McpServerForOptions {
     pub transport: McpTransport,
 }
 
-/// The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names.
+/// The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostToolServer {
     pub name: String,
@@ -3989,6 +3989,7 @@ crate::open_enum! {
     /// Open: a value this client does not know is kept as `Unrecognized`.
     OptionalHostMember {
         AttachmentsExtractText = "attachments.extractText",
+        HostToolsMcpServerFor = "hostTools.mcpServerFor",
         HostToolsCallDynamicTool = "hostTools.callDynamicTool",
         TelemetryTrack = "telemetry.track",
         IdsDerive = "ids.derive",

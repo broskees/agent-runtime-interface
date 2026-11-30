@@ -91,6 +91,19 @@ none. Each driver's changelog says what its harness reports:
   refuses another launch or directory, naming it, where an earlier build
   returned the thread unchanged.
 
+A host with no tools of its own can run every driver.
+`hostTools.mcpServerFor` is optional; a host with no tools leaves it out.
+Over the wire it is an optional host member like `hostTools.callDynamicTool`:
+a host lists it in `driver/create`'s `hostMembers` when it has it, and a host
+without it answers `unsupported`. Every driver that asks for the host's tool
+server (`claude`, `codex`, `muse`, `pi`, `cursor`, `opencode`) follows one
+rule: a host without the member, or one that answers `unsupported`, is
+skipped (`unsupported` adds an `info` diagnostic), any other error is a
+`warn` diagnostic, and the thread starts with the agent's own tools and the
+launch MCP servers. An earlier build failed the thread in `claude` on
+`unsupported`, and in `codex` and `muse` on any error; `muse` sends no
+session `config` when there is no server to give.
+
 ### Contract (`ari`, `ari/json-schema/*`)
 
 - The ARI wire contract, version 1, as JSON Schema draft 2020-12 under
@@ -125,8 +138,11 @@ none. Each driver's changelog says what its harness reports:
   `envPolicy` and honours `inheritEnv: false`. Scenario 10 checks that
   inherited credentials reach the agent while the host strips nothing, and
   that none does once the host's `envPolicy.stripAmbient` names them.
-  Scenario 2 runs on a thread whose policy names no mode, and every thread
-  the kit creates must report `effectiveMode` with the right `source`.
+  Scenario 2 runs on a thread whose policy names no mode, under a host
+  with no `hostTools.mcpServerFor`, and every thread the kit creates must
+  report `effectiveMode` with the right `source`. The fake host's
+  `hostToolServer` option (`offered`, `absent`, `unsupported`) sets what its
+  `hostTools.mcpServerFor` does.
 - The capability guard asks for no `runtimePolicy.modes.<mode>` when a
   policy names no mode, and counts a turn that names none as no switch.
 - `ari/node`: process spawning with environment rules and process-group

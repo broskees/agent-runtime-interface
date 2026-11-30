@@ -415,6 +415,10 @@ records every host-service call. The kit makes one per instance from your
   on `Date.now()` (so virtual time expires them).
 - `spawn` and `resolveExecutable` come from you; without them every spawn
   rejects with `not_found` and every lookup returns `null`.
+- `hostTools.mcpServerFor` is optional in `HostServices`: a host with no
+  tools of its own leaves it out. `hostToolServer` picks what the fake host
+  does: `offered` (the default) answers every call; `absent` leaves the
+  member out; `unsupported` keeps it and answers `unsupported`.
 
 ## Time
 
@@ -460,7 +464,7 @@ know it, none.
 | # | Key | The kit checks | The harness provides | Not applicable when |
 |---|---|---|---|---|
 | 1 | `grammar` | Every session stream of the run, read from `seq` 1, keeps the `ari/host` EventGrammar in strict mode. Its own stream adds a rich turn (text, a tool, an approval if available) and a stopped turn. | - | never |
-| 2 | `turn-completed` | On a thread whose policy names no mode (the harness keeps its own): the thread reports `effectiveMode` with `source: "harness"`, and so does every `thread.upsert` that reports it; the turn stays open after its assistant message ends; after the provider completes it, `turn.terminal` is `completed` and `reusable`, the turn's assistant text is what the agent said, no item is left open, and the thread takes the next turn. | `say`, `complete` | never |
+| 2 | `turn-completed` | On a thread whose policy names no mode (the harness keeps its own), under a host with no tools of its own (no `hostTools.mcpServerFor`): the thread starts and reports `effectiveMode` with `source: "harness"`, and so does every `thread.upsert` that reports it; the turn stays open after its assistant message ends; after the provider completes it, `turn.terminal` is `completed` and `reusable`, the turn's assistant text is what the agent said, no item is left open, and the thread takes the next turn. | `say`, `complete` | never |
 | 3 | `turn-interrupted` | `interruptTurn` reaches the agent; `turn.terminal` is `interrupted`; nothing is left open; a thread the driver calls `reusable` takes the next turn. | `stopRequested`, `finishCancelled` | never |
 | 4 | `turn-failed` | A provider error ends `failed` with failure class `provider_error`, and a thread the driver calls `reusable` takes the next turn; a usage limit ends `failed` with class `usage_limit` and the provider's `resetAt`. | `fail` | check `turn-failed.usage_limit` |
 | 5 | `process-exit` | The agent's process dying mid-turn ends the turn `failed` with a valid failure; a thread the driver calls `reusable` takes the next turn. | `exitProcess` | never |

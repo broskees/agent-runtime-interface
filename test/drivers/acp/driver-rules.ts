@@ -429,7 +429,7 @@ export function driverRuleTests<Config>(profile: DriverProfile<Config>): void {
       const markers = ["ARI_MARKER_APPEND_SYSTEM", "ARI_MARKER_DEVELOPER", "ARI_MARKER_MCP"];
       const rig = await openRig(rigOptions(profile, systemPrompt ? ["--system-prompt"] : [], { ambientEnvironment: env }));
       try {
-        const server = await rig.host.hostTools.mcpServerFor("thread-to-be", { transport: "stdio" });
+        const server = await rig.host.hostTools.mcpServerFor!("thread-to-be", { transport: "stdio" });
         const { session, waitFor } = await rig.open({
           launch: { appendSystemPrompt: ["ARI_MARKER_APPEND_SYSTEM"], mcpServers: [{ ...server.config, env: { TOKEN_HINT: "ARI_MARKER_MCP" }, ...(server.alwaysLoad === undefined ? {} : { alwaysLoad: server.alwaysLoad }) }] },
         });

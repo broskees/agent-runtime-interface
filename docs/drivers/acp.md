@@ -158,7 +158,8 @@ const instance = await acpDriver.create(host, {
   names the host gave them. ACP fixes a session's MCP servers in
   `session/new`, before an ARI thread id exists, so the driver does not call
   `hostTools.mcpServerFor` itself: a host that wants per-thread host tools
-  calls it and passes the result in `launch`.
+  calls it and passes the result in `launch`. A host with no tools of its
+  own needs neither.
 - **Extension `acp`.** Vendor `_meta` objects (on `initialize`, `session/new`,
   prompt results, updates, tool calls, permission requests and their options)
   reach the host as `x:acp.meta` events; session updates the driver does not

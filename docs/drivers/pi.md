@@ -106,7 +106,12 @@ loads it into every Pi process with `--extension`. Its source is
    command at once and never adds it to the conversation.
    - `/ari-mcp <json>` registers the host's MCP servers with
      `pi.registerMcpServer`, under the names the host chose. Nothing is
-     written to Pi's `mcp.json`.
+     written to Pi's `mcp.json`. The servers are the launch's and the one
+     `hostTools.mcpServerFor` returns. That member is optional: a host with
+     no tools of its own leaves it out, and Pi gets only the launch servers
+     (no `/ari-mcp` at all when there are none). A host that answers
+     `unsupported` is skipped the same way, with an `info` diagnostic; any
+     other error is a `warn` diagnostic, and the thread starts either way.
    - `/ari-rewind <entry id>` moves the session's leaf with
      `ctx.navigateTree`, labelled `ari-rewind`. The label entry persists the
      move, so a rollback survives a restart.

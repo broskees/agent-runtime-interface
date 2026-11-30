@@ -8,8 +8,12 @@
 // - `watchConfig`: reads the config with `watch: true` and keeps the stream.
 // - `nextConfig`: waits for the next config change, then stops watching.
 // - `operations`: every other host operation, with the inputs in params.
+// - `toolServers`: the host tool server each `createThread` got, by name, or
+//   null when the host gave none. `createThread` asks for it as every
+//   driver does, through `hostToolServerFor`, and always starts the thread.
 
 import { referenceCapabilities } from "../../../src/conformance/reference/driver.ts";
+import { hostToolServerFor } from "../../../src/driver-kit/host-tools.ts";
 import type { Capabilities, ConfigValues } from "../../../src/index.ts";
 import type { Driver, HostServices, Instance, Session } from "../../../src/runtime.ts";
 import { ARI_VERSION } from "../../../src/version.ts";
@@ -56,7 +60,7 @@ async function operations(host: HostServices, params: OperationsParams): Promise
   report.missingAttachment = await host.attachments.resolve("no-such-attachment");
   report.attachmentText = (await host.attachments.extractText?.("attachment-1")) ?? "<no extractText>";
   report.callback = await host.callbacks.register("flow-7");
-  report.mcpServer = await host.hostTools.mcpServerFor("thread-9", { transport: "stdio" });
+  report.mcpServer = (await host.hostTools.mcpServerFor?.("thread-9", { transport: "stdio" })) ?? "<no mcpServerFor>";
   report.dynamicTool = (await host.hostTools.callDynamicTool?.({ threadId: "thread-9", callId: "call-1", name: "lookup", input: { q: "wire" } })) ?? "<no callDynamicTool>";
   report.shouldRun = await host.background.shouldRun("catalog_refresh");
 
@@ -75,14 +79,18 @@ async function operations(host: HostServices, params: OperationsParams): Promise
 function createSession(host: HostServices, instanceId: string): Session {
   const capabilities: Capabilities = { ...referenceCapabilities("minimal"), extensions: [{ ns: "test.host", version: "1.0.0" }] };
   let configChanges: AsyncIterator<ConfigValues> | undefined;
+  const toolServers: Array<string | null> = [];
   return {
     id: `${instanceId}-session`,
     capabilities: () => capabilities,
     events: () => ({
       [Symbol.asyncIterator]: () => ({ next: async () => ({ done: true as const, value: undefined }) }),
     }),
-    createThread: async () => {
-      throw new Error("not used");
+    createThread: async (input) => {
+      const id = `${instanceId}-thread-${toolServers.length + 1}`;
+      const server = await hostToolServerFor(host, id, { transport: "http" });
+      toolServers.push(server?.name ?? null);
+      return { id, native: { id, strength: "strong" }, cwd: input.cwd, status: "idle" };
     },
     resumeThread: async () => {
       throw new Error("not used");
@@ -98,6 +106,7 @@ function createSession(host: HostServices, instanceId: string): Session {
       if (method === "members") {
         return {
           extractText: typeof host.attachments.extractText,
+          mcpServerFor: typeof host.hostTools.mcpServerFor,
           callDynamicTool: typeof host.hostTools.callDynamicTool,
           telemetry: typeof host.telemetry?.track,
           ids: typeof host.ids?.derive,
@@ -116,6 +125,7 @@ function createSession(host: HostServices, instanceId: string): Session {
         return next.done === true ? { ended: true } : { config: next.value };
       }
       if (method === "operations") return operations(host, params as OperationsParams);
+      if (method === "toolServers") return toolServers;
       throw new Error(`unknown method ${ns}.${method}`);
     },
   };

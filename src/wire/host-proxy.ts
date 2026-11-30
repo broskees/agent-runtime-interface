@@ -15,9 +15,10 @@
 // applying the `envPolicy` the host sent in `initialize`, and executables are
 // looked up locally too, since the spawn happens where the driver runs.
 //
-// Optional members (`attachments.extractText`, `hostTools.callDynamicTool`,
-// `telemetry`, `ids`) exist only when the host listed them in
-// `driver/create`'s `hostMembers`, as they would be absent on a local host.
+// Optional members (`attachments.extractText`, `hostTools.mcpServerFor`,
+// `hostTools.callDynamicTool`, `telemetry`, `ids`) exist only when the host
+// listed them in `driver/create`'s `hostMembers`, as they would be absent on
+// a local host.
 
 import { callErrors, isAriError } from "../errors.ts";
 import type { AttachmentInfo, ConfigValues } from "../generated/common.ts";
@@ -239,9 +240,7 @@ export function createWireHostServices(options: WireHostServicesOptions): HostSe
     callbacks: {
       register: (flowId) => request<CallbackRegistration>("host/callbacks.register", { flowId }),
     },
-    hostTools: {
-      mcpServerFor: (threadId, serverOptions) => request<HostToolServer>("host/hostTools.mcpServerFor", { threadId, ...serverOptions }),
-    },
+    hostTools: {},
     background: {
       shouldRun: (scope) => request<boolean>("host/background.shouldRun", { scope }),
     },
@@ -260,6 +259,9 @@ export function createWireHostServices(options: WireHostServicesOptions): HostSe
 
   if (members.has("attachments.extractText")) {
     host.attachments.extractText = (ref) => request<string | null>("host/attachments.extractText", { ref });
+  }
+  if (members.has("hostTools.mcpServerFor")) {
+    host.hostTools.mcpServerFor = (threadId, serverOptions) => request<HostToolServer>("host/hostTools.mcpServerFor", { threadId, ...serverOptions });
   }
   if (members.has("hostTools.callDynamicTool")) {
     host.hostTools.callDynamicTool = (call) => request<DynamicToolResult>("host/hostTools.callDynamicTool", { ...call });

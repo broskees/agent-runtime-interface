@@ -80,3 +80,8 @@ First version of the Codex driver.
   model with `thread/settings/update`, and refuses another launch
   (`invalid_state` `thread_loaded`) or directory (`cwd_changed`); an earlier
   build returned the loaded thread unchanged.
+- `hostTools.mcpServerFor` is optional. A host without it, or one that
+  answers `unsupported`, is skipped (`unsupported` adds an `info`
+  diagnostic), and a resume passes only the launch MCP servers; any other
+  error from the host is a `warn` diagnostic. The resume loads the thread
+  either way; an earlier build failed it on any error.

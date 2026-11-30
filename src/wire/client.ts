@@ -296,8 +296,11 @@ class WireClient {
       }
       case "host/callbacks.register":
         return host.callbacks.register(params.flowId as string);
-      case "host/hostTools.mcpServerFor":
-        return host.hostTools.mcpServerFor(params.threadId as string, without(params, "instanceId", "threadId") as { transport: never });
+      case "host/hostTools.mcpServerFor": {
+        const mcpServerFor = host.hostTools.mcpServerFor;
+        if (mcpServerFor === undefined) throw callErrors.unsupported("hostTools.mcpServerFor", "The host offers no tool server");
+        return mcpServerFor.call(host.hostTools, params.threadId as string, without(params, "instanceId", "threadId") as { transport: never });
+      }
       case "host/hostTools.callDynamicTool": {
         const callDynamicTool = host.hostTools.callDynamicTool;
         if (callDynamicTool === undefined) throw callErrors.unsupported("hostTools.callDynamicTool", "The host does not take dynamic tool calls");

@@ -58,3 +58,6 @@ First release of the Cursor driver, tested against `@cursor/sdk` 1.4.2
 - A policy without a mode opens the agent with the options of
   `full_access` (no tool allowlist), Cursor's default, and the thread reports
   `full_access` with `source: "harness"`.
+- `hostTools.mcpServerFor` is optional. A host without it, or one that
+  answers `unsupported`, is skipped (`unsupported` adds an `info`
+  diagnostic, not a `warn`), and each run gets only the launch MCP servers.

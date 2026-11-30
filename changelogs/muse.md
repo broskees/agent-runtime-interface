@@ -63,3 +63,10 @@ First version of the Muse Code driver.
   thread's `effectiveMode` is the approval mode Muse reports, in Muse's own
   words: Muse does not report the permission profile that decides who
   answers, so ARI maps none of them.
+- `hostTools.mcpServerFor` is optional. A host without it, or one that
+  answers `unsupported`, is skipped (`unsupported` adds an `info`
+  diagnostic), and only the launch MCP servers go to Muse; any other error
+  from the host is a `warn` diagnostic. With no server to give,
+  `session/start` and `session/resume` carry no `config`, so a `muse serve`
+  without the `sessionMcp` grant still starts the thread. An earlier build
+  failed the thread when the host gave no tool server.

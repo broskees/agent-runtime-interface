@@ -287,8 +287,12 @@ export interface HostServices<Config = ConfigValues> {
     register(flowId: string): Promise<CallbackRegistration>;
   };
   hostTools: {
-    /** The host's MCP server for a thread. Use its `name` exactly. */
-    mcpServerFor(threadId: string, options: McpServerForOptions): Promise<HostToolServer>;
+    /**
+     * The host's MCP server for a thread. Use its `name` exactly. A host with
+     * no tools of its own leaves it out; a driver then starts the thread with
+     * the agent's own tools and the launch MCP servers.
+     */
+    mcpServerFor?(threadId: string, options: McpServerForOptions): Promise<HostToolServer>;
     callDynamicTool?(call: DynamicToolCall): Promise<DynamicToolResult>;
   };
   background: {

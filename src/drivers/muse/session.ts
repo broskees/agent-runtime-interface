@@ -43,6 +43,7 @@
 
 import { callErrors } from "../../errors.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ContentBlock } from "../../generated/common.ts";
@@ -1039,10 +1040,15 @@ export class MuseSession implements Session {
     }
   }
 
-  /** Muse's session config for a thread: the host's launch MCP servers and its per-thread tool server, under the host's names. */
+  /**
+   * Muse's session config for a thread: the host's launch MCP servers and its
+   * per-thread tool server, when the host has one, under the host's names.
+   * Only servers to give need the `sessionMcp` grant.
+   */
   async #sessionConfig(host: MuseHost, threadId: string, launch: LaunchContext | undefined): Promise<MuseSessionConfig | undefined> {
-    const hostServer = await this.#runtime.host.hostTools.mcpServerFor(threadId, { transport: "http" });
-    const servers = [...(launch?.mcpServers ?? []), hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }];
+    const hostServer = await hostToolServerFor(this.#runtime.host, threadId, { transport: "http" });
+    const servers = [...(launch?.mcpServers ?? []), ...(hostServer === undefined ? [] : [hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }])];
+    if (servers.length === 0) return undefined;
     if (!host.sessionMcp) throw callErrors.unsupported("mcp.acceptsHostServers", "This muse serve did not grant per-session MCP servers (sessionMcp)");
     return { mcpServers: museMcpServers(servers) };
   }

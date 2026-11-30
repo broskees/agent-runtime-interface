@@ -106,7 +106,7 @@ export const McpServerForOptionsSchema: Effect.Schema.Codec<Wire.McpServerForOpt
   [kit.OtherFields],
 ).annotate({ identifier: "McpServerForOptions" });
 
-/** The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names. */
+/** The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names. */
 export const HostToolServerSchema: Effect.Schema.Codec<Wire.HostToolServer> = Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,

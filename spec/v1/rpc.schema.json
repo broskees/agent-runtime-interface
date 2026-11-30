@@ -101,7 +101,7 @@
     "OptionalHostMember": {
       "description": "An optional `HostServices` member, by dotted path.",
       "anyOf": [
-        { "enum": ["attachments.extractText", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"] },
+        { "enum": ["attachments.extractText", "hostTools.mcpServerFor", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"] },
         { "type": "string" }
       ]
     },

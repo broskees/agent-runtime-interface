@@ -68,3 +68,7 @@
 - A policy without a mode writes no mode rules, so OpenCode's own rules
   decide; a resume keeps the saved rules and a fork the rules OpenCode copied.
   OpenCode reports no mode, so the thread's `effectiveMode` has none.
+- `hostTools.mcpServerFor` is optional. A host without it, or one that
+  answers `unsupported`, is skipped (`unsupported` adds an `info`
+  diagnostic, not a `warn`), and the thread gets only the launch MCP
+  servers.

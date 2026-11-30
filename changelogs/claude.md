@@ -111,3 +111,8 @@ First version of `ari/drivers/claude` and `ari/meta/claude`.
   `unsupported` (`runtimePolicy.switchInSession`).
 - A resume without a policy starts its query with no `permissionMode`; an
   earlier build sent `default` for it.
+- `hostTools.mcpServerFor` is optional. A host without it, or one that
+  answers `unsupported`, is skipped (`unsupported` adds an `info`
+  diagnostic), and Claude Code gets only the launch MCP servers; any other
+  error from the host is a `warn` diagnostic. The thread starts either way;
+  an earlier build failed it on `unsupported`.

@@ -289,7 +289,7 @@ export const OPTIONAL_SESSION_MEMBERS = {
 } as const;
 
 /** The optional `HostServices` members, by dotted path. */
-export const OPTIONAL_HOST_MEMBERS = ["attachments.extractText", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"] as const;
+export const OPTIONAL_HOST_MEMBERS = ["attachments.extractText", "hostTools.mcpServerFor", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"] as const;
 
 /** The function at dotted `path` of `target`, if there is one. */
 export function memberAt(target: unknown, path: string): ((...args: unknown[]) => unknown) | undefined {

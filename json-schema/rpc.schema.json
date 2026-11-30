@@ -195,6 +195,7 @@
         {
           "enum": [
             "attachments.extractText",
+            "hostTools.mcpServerFor",
             "hostTools.callDynamicTool",
             "telemetry.track",
             "ids.derive"

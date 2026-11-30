@@ -167,7 +167,12 @@ would a `full_access` one. A host's mode is reported with `source: "host"`.
   server, with the launch servers, on every run (`send({ mcpServers })`, which
   the SDK documents as replacing the creation-time servers for that run). A
   run Cursor starts itself (the summary run of `compactThread`) has only the
-  launch servers. A resume's servers join the thread's, as above. `alwaysLoad` has nothing to set: Cursor's inline server
+  launch servers. A resume's servers join the thread's, as above.
+  `hostTools.mcpServerFor` is optional: a host with no tools of its own
+  leaves it out, and each run gets only the launch servers (none at all when
+  there are none). A host that answers `unsupported` is skipped the same way,
+  with an `info` diagnostic; any other error is a `warn` diagnostic, and the
+  thread starts either way. `alwaysLoad` has nothing to set: Cursor's inline server
   config has no tool-search setting. A `read_only` thread offers the model no
   MCP tools (below).
 - **Where Cursor writes them.** The driver writes no `LaunchContext` value to

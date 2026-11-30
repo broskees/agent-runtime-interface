@@ -507,7 +507,7 @@ export interface EffectHostServices<Config = ConfigValues> {
     register(flowId: string): AriEffect<CallbackRegistration>;
   };
   hostTools: {
-    mcpServerFor(threadId: string, options: McpServerForOptions): AriEffect<HostToolServer>;
+    mcpServerFor?(threadId: string, options: McpServerForOptions): AriEffect<HostToolServer>;
     callDynamicTool?(call: DynamicToolCall): AriEffect<DynamicToolResult>;
   };
   background: {
@@ -555,7 +555,7 @@ export function toEffectHostServices<Config = ConfigValues>(host: HostServices<C
     },
     attachments: { resolve: (ref) => fromPromise(() => host.attachments.resolve(ref)) },
     callbacks: { register: (flowId) => fromPromise(() => host.callbacks.register(flowId)) },
-    hostTools: { mcpServerFor: (threadId, options) => fromPromise(() => host.hostTools.mcpServerFor(threadId, options)) },
+    hostTools: {},
     background: { shouldRun: (scope) => fromPromise(() => host.background.shouldRun(scope)) },
     coordination: {
       acquire: (key, ttlMs) => fromPromise(() => host.coordination.acquire(key, ttlMs)),
@@ -565,6 +565,7 @@ export function toEffectHostServices<Config = ConfigValues>(host: HostServices<C
   };
   const { attachments, hostTools, telemetry, ids } = host;
   if (attachments.extractText) effectHost.attachments.extractText = (ref) => fromPromise(() => attachments.extractText!(ref));
+  if (hostTools.mcpServerFor) effectHost.hostTools.mcpServerFor = (threadId, options) => fromPromise(() => hostTools.mcpServerFor!(threadId, options));
   if (hostTools.callDynamicTool) effectHost.hostTools.callDynamicTool = (call) => fromPromise(() => hostTools.callDynamicTool!(call));
   if (telemetry) effectHost.telemetry = { track: (name, props) => fromSync(() => telemetry.track(name, props)) };
   if (ids) effectHost.ids = { derive: (kind, key) => fromPromise(() => ids.derive(kind, key)) };

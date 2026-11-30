@@ -203,6 +203,10 @@ a config file), while the host's tool servers are per thread. So:
 - Each thread gets the host's tool server for it (`hostTools.mcpServerFor`)
   plus the launch's MCP servers, under exactly the names the host chose,
   before its first turn: on create, resume, fork and replacement alike.
+  `hostTools.mcpServerFor` is optional: a host with no tools of its own
+  leaves it out, and the thread gets only the launch servers. A host that
+  answers `unsupported` is skipped the same way, with an `info` diagnostic;
+  any other error is a `warn` diagnostic, and the thread starts either way.
 - On a shared server (2.x, or any external server) every other thread, and
   each of its subagents, gets `deny` rules for each new entry before the
   entry is added, one for each way OpenCode reaches an entry:

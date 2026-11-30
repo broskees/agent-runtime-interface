@@ -137,7 +137,7 @@ async function openSession(host: RawHost): Promise<string> {
     config: { level: 1 },
     environment: {},
     paths: { stateDir: "/raw/state", cacheDir: "/raw/cache", tmpDir: "/raw/tmp" },
-    hostMembers: ["attachments.extractText", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"],
+    hostMembers: ["attachments.extractText", "hostTools.mcpServerFor", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"],
   });
   const session = await host.call("instance/openSession", { instanceId: "raw-1" });
   return session.sessionId as string;
@@ -215,6 +215,7 @@ describe("a raw NDJSON host driving ari-driver", () => {
     host.notify("host/process.exit", { processId: "p-unknown", exit: { code: 0, signal: null } });
     assert.deepEqual(await ext("members"), {
       extractText: "function",
+      mcpServerFor: "function",
       callDynamicTool: "function",
       telemetry: "function",
       ids: "function",
@@ -362,8 +363,36 @@ describe("a raw driver driving the TypeScript host client", () => {
     const create = await driver.next((frame) => frame.method === "driver/create");
     driver.send({ id: create.id, result: { instanceId: "raw-host-1", continuationKey: "k", bindingKey: "b", members: [] } });
     await creating;
-    return { driver, connection };
+    return { driver, connection, hostMembers: create.params.hostMembers as string[] };
   }
+
+  test("hostTools.mcpServerFor is listed in hostMembers only when the host has it; a host without it answers unsupported", async () => {
+    const offering = createFakeHost();
+    {
+      const { driver, connection, hostMembers } = await connectRaw(offering);
+      try {
+        assert.ok(hostMembers.includes("hostTools.mcpServerFor"), JSON.stringify(hostMembers));
+        const answer = await driver.call(1, "host/hostTools.mcpServerFor", { instanceId: "raw-host-1", threadId: "t-1", transport: "http" });
+        assert.equal(answer.result.name, "host-tools-t-1");
+        assert.deepEqual(offering.calls.filter((call) => call.operation === "hostTools.mcpServerFor").map((call) => call.args), [["t-1", { transport: "http" }]]);
+      } finally {
+        await connection.close();
+      }
+    }
+    const withoutTools = createFakeHost({ hostToolServer: "absent" });
+    {
+      const { driver, connection, hostMembers } = await connectRaw(withoutTools);
+      try {
+        assert.ok(!hostMembers.includes("hostTools.mcpServerFor"), JSON.stringify(hostMembers));
+        const answer = await driver.call(1, "host/hostTools.mcpServerFor", { instanceId: "raw-host-1", threadId: "t-1", transport: "http" });
+        assert.equal(answer.error?.code, -32000);
+        assert.equal(answer.error?.data.code, "unsupported");
+        assert.equal(answer.error?.data.capability, "hostTools.mcpServerFor");
+      } finally {
+        await connection.close();
+      }
+    }
+  });
 
   test("host/process.spawn: the host refuses a processId the driver already used, and starts nothing", async () => {
     const fake = createFakeHost({

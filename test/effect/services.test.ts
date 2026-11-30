@@ -408,6 +408,14 @@ describe("Instance, Driver and HostServices", () => {
     await Effect.runPromise(child.write("x"));
     await Effect.runPromise(host.diagnostics.log({ level: "info", msg: "hi" }));
     assert.deepEqual(recorder.calls, ["write", "log"]);
+    assert.equal((await Effect.runPromise(host.hostTools.mcpServerFor!("thread-1", { transport: "stdio" }))).name, "host");
+  });
+
+  test("toEffectHostServices leaves hostTools.mcpServerFor out for a host with no tools of its own", () => {
+    const plain = fakeHost({ calls: [] });
+    const host = toEffectHostServices({ ...plain, hostTools: {} });
+    assert.equal(host.hostTools.mcpServerFor, undefined);
+    assert.equal(host.hostTools.callDynamicTool, undefined);
   });
 
   test("AriInstance.create and AriSession.open open and release in order", async () => {

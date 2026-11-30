@@ -10,6 +10,7 @@ import "./capabilities.suite.ts";
 import "./availability.suite.ts";
 import "./auth.suite.ts";
 import "./launch-context.suite.ts";
+import "./host-tools.suite.ts";
 import "./quirks.suite.ts";
 import "./resume.suite.ts";
 import "./real-sdk.suite.ts";

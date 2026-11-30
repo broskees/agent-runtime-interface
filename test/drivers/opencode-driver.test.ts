@@ -9,6 +9,7 @@ import "./opencode/fidelity.suite.ts";
 import "./opencode/availability.suite.ts";
 import "./opencode/capabilities.suite.ts";
 import "./opencode/instructions.suite.ts";
+import "./opencode/host-tools.suite.ts";
 import "./opencode/quirks.suite.ts";
 import "./opencode/conformance.suite.ts";
 import "./opencode/recordings.suite.ts";

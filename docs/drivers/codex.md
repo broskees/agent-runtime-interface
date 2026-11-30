@@ -385,6 +385,12 @@ the host gave: `launch.mcpServers` in `thread/start`, `thread/fork` and every
 `thread/resume`, and the host's tool server from
 `hostTools.mcpServerFor(threadId)` in every `thread/resume`.
 
+`hostTools.mcpServerFor` is optional. A host with no tools of its own leaves
+it out, and a resume passes only the launch servers. A host that answers
+`unsupported` is skipped the same way, with an `info` diagnostic; any other
+error from the host is a `warn` diagnostic. The resume loads the thread
+either way; an earlier build failed it.
+
 **Known limit: a new or forked thread gets the host's tools only through
 `launch.mcpServers`.** The host's per-thread server from
 `hostTools.mcpServerFor(threadId)` reaches a thread from its first resume on,

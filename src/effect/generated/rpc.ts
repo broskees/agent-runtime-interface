@@ -126,7 +126,7 @@ export const DriverCreateParamsSchema: Effect.Schema.Codec<Wire.DriverCreatePara
 
 /** An optional `HostServices` member, by dotted path. */
 export const OptionalHostMemberSchema: Effect.Schema.Codec<Wire.OptionalHostMember> = Schema.Union([
-  Schema.Literals(["attachments.extractText", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"]),
+  Schema.Literals(["attachments.extractText", "hostTools.mcpServerFor", "hostTools.callDynamicTool", "telemetry.track", "ids.derive"]),
   Schema.String,
 ]).annotate({ identifier: "OptionalHostMember" });
 

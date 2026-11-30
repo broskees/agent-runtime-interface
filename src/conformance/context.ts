@@ -26,7 +26,7 @@ import type { ReducedSession } from "../host/reducer.ts";
 import { ReplayRecorder } from "../host/replay-recorder.ts";
 import type { Instance, Session } from "../runtime.ts";
 import { createFakeHost } from "./fake-host.ts";
-import type { FakeHost } from "./fake-host.ts";
+import type { FakeHost, FakeHostOptions } from "./fake-host.ts";
 import type { ConformanceHarness, ConformanceWorkspace, HarnessRig, NativeTurn, RigRequest } from "./harness.ts";
 import type { RecordedViolation } from "./report.ts";
 import { VirtualClock } from "./virtual-clock.ts";
@@ -150,6 +150,8 @@ export interface InstanceOptions {
   readonly ambientEnvironment?: { readonly [name: string]: string };
   /** The host's environment policy, in place of the one the rig's `hostOptions` give (by default, none: the host strips nothing). */
   readonly envPolicy?: EnvPolicy;
+  /** The host's per-thread tool server, in place of the one the rig's `hostOptions` give (by default, `offered`). */
+  readonly hostToolServer?: FakeHostOptions["hostToolServer"];
 }
 
 const MODE_PREFERENCE: readonly RuntimeMode[] = ["approval_required", "auto_accept_edits", "auto", "read_only", "full_access"];
@@ -344,6 +346,7 @@ export class ScenarioContext {
       config,
       ...hostOptions,
       ...(options.envPolicy === undefined ? {} : { envPolicy: options.envPolicy }),
+      ...(options.hostToolServer === undefined ? {} : { hostToolServer: options.hostToolServer }),
       ambientEnvironment: { ...(hostOptions.ambientEnvironment ?? {}), ...(options.ambientEnvironment ?? {}) },
     });
     this.defer(() => host.dispose());

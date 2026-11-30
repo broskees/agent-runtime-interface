@@ -39,11 +39,11 @@ async function checkThreadReusable(context: ScenarioContext, opened: OpenedSessi
   context.check(after.status === "completed", `${said}, but the next turn on the thread ended ${brief(after.status)}`);
 }
 
-async function openThread(context: ScenarioContext, rig?: HarnessRig<unknown>, mode?: null) {
+async function openThread(context: ScenarioContext, rig?: HarnessRig<unknown>) {
   const usedRig = rig ?? (await context.rig());
   const created = await context.instance(usedRig);
   const opened = await context.openSession(created);
-  const thread = await context.createThread(opened, mode === null ? { mode: null } : {});
+  const thread = await context.createThread(opened, {});
   return { rig: usedRig, created, opened, thread };
 }
 
@@ -118,10 +118,14 @@ export const grammarScenario: Scenario = {
 export const completedScenario: Scenario = {
   id: 2,
   key: "turn-completed",
-  title: "A turn ends by completion, on a thread whose policy leaves the mode to the harness",
+  title: "A turn ends by completion, on a thread whose policy leaves the mode to the harness, under a host with no tools of its own",
   async run(context: ScenarioContext) {
+    // The host leaves hostTools.mcpServerFor out, as a host with no tools of its own does: the thread and its turn must not need it.
+    const rig = await context.rig();
+    const created = await context.instance(rig, { hostToolServer: "absent" });
+    const opened = await context.openSession(created);
     // No policy.mode: the harness keeps its own, and the thread says so (context.createThread checks the thread it returns).
-    const { rig, opened, thread } = await openThread(context, undefined, null);
+    const thread = await context.createThread(opened, { mode: null });
     const { turnId, native } = await context.beginTurn(opened, rig, thread.id, "Say hello.");
     await context.wait(native.say("Hello there."), "the native agent to stream its reply");
     // Once the driver has reported the message as settled, the turn is still the provider's to end.

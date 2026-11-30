@@ -141,7 +141,7 @@ export type HostSurface = [
   Expect<IsRequired<H["attachments"], "resolve">>, Expect<IsMethod<H["attachments"]["resolve"]>>,
   Expect<IsOptional<H["attachments"], "extractText">>, Expect<IsMethod<H["attachments"]["extractText"]>>,
   Expect<IsRequired<H["callbacks"], "register">>, Expect<IsMethod<H["callbacks"]["register"]>>,
-  Expect<IsRequired<H["hostTools"], "mcpServerFor">>, Expect<IsMethod<H["hostTools"]["mcpServerFor"]>>,
+  Expect<IsOptional<H["hostTools"], "mcpServerFor">>, Expect<IsMethod<H["hostTools"]["mcpServerFor"]>>,
   Expect<IsOptional<H["hostTools"], "callDynamicTool">>, Expect<IsMethod<H["hostTools"]["callDynamicTool"]>>,
   Expect<IsRequired<H["background"], "shouldRun">>, Expect<IsMethod<H["background"]["shouldRun"]>>,
   Expect<IsRequired<H["coordination"], "acquire">>, Expect<IsMethod<H["coordination"]["acquire"]>>,

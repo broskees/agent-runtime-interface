@@ -3041,7 +3041,7 @@ type McpServerForOptions struct {
 	Transport McpTransport `json:"transport"`
 }
 
-// The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names.
+// The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names.
 type HostToolServer struct {
 	Name       string          `json:"name"`
 	Config     McpServerConfig `json:"config"`
@@ -4349,6 +4349,7 @@ type OptionalHostMember string
 
 const (
 	OptionalHostMemberAttachmentsExtractText   OptionalHostMember = "attachments.extractText"
+	OptionalHostMemberHostToolsMcpServerFor    OptionalHostMember = "hostTools.mcpServerFor"
 	OptionalHostMemberHostToolsCallDynamicTool OptionalHostMember = "hostTools.callDynamicTool"
 	OptionalHostMemberTelemetryTrack           OptionalHostMember = "telemetry.track"
 	OptionalHostMemberIDsDerive                OptionalHostMember = "ids.derive"
@@ -4357,7 +4358,7 @@ const (
 // Recognized reports whether this client knows the value.
 func (v OptionalHostMember) Recognized() bool {
 	switch v {
-	case OptionalHostMemberAttachmentsExtractText, OptionalHostMemberHostToolsCallDynamicTool, OptionalHostMemberTelemetryTrack, OptionalHostMemberIDsDerive:
+	case OptionalHostMemberAttachmentsExtractText, OptionalHostMemberHostToolsMcpServerFor, OptionalHostMemberHostToolsCallDynamicTool, OptionalHostMemberTelemetryTrack, OptionalHostMemberIDsDerive:
 		return true
 	}
 	return false

@@ -26,6 +26,7 @@
 import { callErrors, toCallError } from "../../errors.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ConfigValues, ContentBlock } from "../../generated/common.ts";
@@ -971,8 +972,8 @@ export class OpencodeSession implements Session {
     if (link === undefined || thread.parent !== undefined) return;
     const entries: McpEntry[] = thread.launch.mcpServers.map((server) => ({ name: server.name, directory: thread.directory, config: mcpConfig(server) }));
     try {
-      const hostServer = await this.#context.host.hostTools.mcpServerFor(thread.thread.id, { transport: "http" });
-      entries.push({ name: hostServer.name, directory: thread.directory, config: mcpConfig(hostServer.config) });
+      const hostServer = await hostToolServerFor(this.#context.host, thread.thread.id, { transport: "http" });
+      if (hostServer !== undefined) entries.push({ name: hostServer.name, directory: thread.directory, config: mcpConfig(hostServer.config) });
     } catch (error) {
       this.#context.host.diagnostics.log({ level: "warn", msg: `The host gave no tool server for thread ${thread.thread.id}: ${error instanceof Error ? error.message : String(error)}` });
     }

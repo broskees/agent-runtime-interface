@@ -4730,7 +4730,7 @@ class McpServerForOptions:
 
 @dataclass(kw_only=True)
 class HostToolServer:
-    """The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names."""
+    """The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names."""
     name: str
     config: McpServerConfig
     always_load: bool | None = None
@@ -7514,6 +7514,7 @@ class OptionalHostMember(OpenEnum):
     
     Open: a value this client does not know is kept as a member that is not recognized."""
     ATTACHMENTS_EXTRACT_TEXT = "attachments.extractText"
+    HOST_TOOLS_MCP_SERVER_FOR = "hostTools.mcpServerFor"
     HOST_TOOLS_CALL_DYNAMIC_TOOL = "hostTools.callDynamicTool"
     TELEMETRY_TRACK = "telemetry.track"
     IDS_DERIVE = "ids.derive"

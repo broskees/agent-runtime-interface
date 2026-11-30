@@ -84,7 +84,7 @@ describe("ari/node host services", () => {
       for (const directory of Object.values(host.paths)) assert.ok((await fs.stat(directory)).isDirectory());
       assert.deepEqual((await host.config.get()).config, { binaryPath: "/usr/bin/agent" });
       assert.equal(await host.attachments.resolve("missing"), null);
-      assert.equal((await host.hostTools.mcpServerFor("t1", { transport: "stdio" })).name, "host-tools-t1");
+      assert.equal((await host.hostTools.mcpServerFor!("t1", { transport: "stdio" })).name, "host-tools-t1");
       assert.match((await host.callbacks.register("flow-1")).url, /^http:\/\/127\.0\.0\.1:\d+\/callback\//);
       assert.ok((await host.coordination.acquire("k", 1000)) !== null);
       assert.equal(await host.ids?.derive("thread", "native-1"), "thread:native-1");

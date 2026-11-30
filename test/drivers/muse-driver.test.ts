@@ -14,5 +14,6 @@ import "./muse/meta.suite.ts";
 import "./muse/availability.suite.ts";
 import "./muse/protocol.suite.ts";
 import "./muse/launch-context.suite.ts";
+import "./muse/host-tools.suite.ts";
 import "./muse/capabilities.suite.ts";
 import "./muse/conformance.suite.ts";

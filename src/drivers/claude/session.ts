@@ -29,6 +29,7 @@ import { callErrors } from "../../errors.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { BackgroundTaskSummary, TaskInfo } from "../../generated/background.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
@@ -835,13 +836,8 @@ export class ClaudeSession implements Session {
       }
     };
     for (const server of thread.launch.mcpServers ?? []) add(server, server.alwaysLoad === true);
-    try {
-      const hostServer = await this.#context.host.hostTools.mcpServerFor(thread.thread.id, { transport: "http" });
-      add({ ...hostServer.config, name: hostServer.name }, hostServer.alwaysLoad === true);
-    } catch (error) {
-      if (error instanceof Error && "callError" in error && (error as { callError: { code: string } }).callError.code === "unsupported") throw error;
-      this.#context.host.diagnostics.log({ level: "info", msg: `The host gave no tool server for thread ${thread.thread.id}: ${errorText(error)}` });
-    }
+    const hostServer = await hostToolServerFor(this.#context.host, thread.thread.id, { transport: "http" });
+    if (hostServer !== undefined) add({ ...hostServer.config, name: hostServer.name }, hostServer.alwaysLoad === true);
     const result = await live.query.setMcpServers(servers);
     const failed = Object.entries(result.errors);
     if (failed.length > 0) {

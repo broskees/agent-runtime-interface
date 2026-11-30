@@ -38,6 +38,7 @@
 import { callErrors, toCallError } from "../../errors.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ConfigValues, ContentBlock } from "../../generated/common.ts";
@@ -793,8 +794,8 @@ export class PiSession implements Session {
   async #giveMcpServers(thread: PiThread, process: PiProcess): Promise<void> {
     const servers: Array<{ name: string; config: { [field: string]: unknown } }> = thread.launch.launchMcpServers.map((server) => ({ name: server.name, config: this.#piMcpConfig(server, server.alwaysLoad === true) }));
     try {
-      const hostServer = await this.#context.host.hostTools.mcpServerFor(thread.thread.id, { transport: "http" });
-      servers.push({ name: hostServer.name, config: this.#piMcpConfig(hostServer.config, hostServer.alwaysLoad === true) });
+      const hostServer = await hostToolServerFor(this.#context.host, thread.thread.id, { transport: "http" });
+      if (hostServer !== undefined) servers.push({ name: hostServer.name, config: this.#piMcpConfig(hostServer.config, hostServer.alwaysLoad === true) });
     } catch (error) {
       this.#context.host.diagnostics.log({ level: "warn", msg: `The host gave no tool server for thread ${thread.thread.id}: ${error instanceof Error ? error.message : String(error)}` });
     }

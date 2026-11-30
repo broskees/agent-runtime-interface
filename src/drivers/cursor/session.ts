@@ -50,6 +50,7 @@
 
 import { callErrors, toCallError } from "../../errors.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ConfigValues, ContentBlock } from "../../generated/common.ts";
@@ -557,11 +558,7 @@ export class CursorSession<Store> implements Session {
     };
     this.#threads.set(id, thread);
     this.#emit({ type: "thread.upsert", thread: thread.thread }, { threadId: id });
-    try {
-      thread.hostServer = await this.#context.host.hostTools.mcpServerFor(id, { transport: "http" });
-    } catch (error) {
-      this.#context.host.diagnostics.log({ level: "warn", msg: `The host gave no tool server for thread ${id}: ${error instanceof Error ? error.message : String(error)}` });
-    }
+    thread.hostServer = await hostToolServerFor(this.#context.host, id, { transport: "http" });
     return thread;
   }
 

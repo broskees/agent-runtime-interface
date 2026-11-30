@@ -37,6 +37,7 @@
 import { callErrors } from "../../errors.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
+import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { TaskInfo } from "../../generated/background.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
@@ -1113,9 +1114,10 @@ export class CodexSession implements Session {
   ): Promise<{ nativeId: string; cwd: string; model: string; instructions: string | undefined; settings: CodexApprovalSettings }> {
     const policy = policyInput === undefined ? undefined : codexPolicy(policyInput);
     const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? [])]);
-    // The thread id is known here, so the host's tool server for it can be passed under the name the host chose.
-    const hostServer = await this.#runtime.host.hostTools.mcpServerFor(threadId, { transport: "http" });
-    const mcp = mcpServerConfig([...(launch?.mcpServers ?? []), hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }]);
+    // The thread id is known here, so the host's tool server for it, when the host has one, can be passed under the name the host chose.
+    const hostServer = await hostToolServerFor(this.#runtime.host, threadId, { transport: "http" });
+    const hostServers = hostServer === undefined ? [] : [hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }];
+    const mcp = mcpServerConfig([...(launch?.mcpServers ?? []), ...hostServers]);
     const model = typeof config?.["model"] === "string" ? config["model"] : undefined;
     const resumed = await connection.client.threadResume({
       threadId: nativeId,

@@ -149,9 +149,10 @@ processes (see below).
 
 - `driver/create` takes `CreateInstanceInput` plus the instance's `paths`
   (its `HostServices.paths`) and `hostMembers`, the optional host services
-  the host serves for it (`attachments.extractText`,
+  the host serves for it (`attachments.extractText`, `hostTools.mcpServerFor`,
   `hostTools.callDynamicTool`, `telemetry.track`, `ids.derive`); the driver
-  sees every optional host service not listed as absent. The result is an
+  sees every optional host service not listed as absent. A host with no
+  tools of its own leaves `hostTools.mcpServerFor` out. The result is an
   `InstanceDescriptor`: `instanceId`, `continuationKey`, `bindingKey`,
   `credentialBinding`, `textGenerationGuarantees`, `accountKey`, and
   `members`, the optional instance members it has (`auth.start`,
@@ -224,9 +225,9 @@ member) or a call error.
   TypeScript, so the driver does not wait for their answer. `ari-driver`
   writes an error answer to its stderr and goes on.
 - The driver calls an optional service (`attachments.extractText`,
-  `hostTools.callDynamicTool`, `telemetry.track`, `ids.derive`) only when
-  `driver/create` listed it in `hostMembers`. A host answers one it does not
-  serve with `unsupported`.
+  `hostTools.mcpServerFor`, `hostTools.callDynamicTool`, `telemetry.track`,
+  `ids.derive`) only when `driver/create` listed it in `hostMembers`. A host
+  answers one it does not serve with `unsupported`.
 - A call naming an `instanceId` the host did not create answers `not_found`.
 
 ### Processes

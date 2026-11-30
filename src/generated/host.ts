@@ -86,7 +86,7 @@ export type McpServerForOptions = {
   transport: McpTransport;
 };
 
-/** The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names. */
+/** The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names. */
 export type HostToolServer = {
   name: string;
   config: McpServerConfig;
@@ -341,7 +341,7 @@ export const hostDocument: SchemaDocument = {
       ]
     },
     "HostToolServer": {
-      "description": "The host's tool server for one thread. Drivers use `name` exactly and never hard-code host tool names.",
+      "description": "The host's tool server for one thread, from `hostTools.mcpServerFor`. That member is optional: a host with no tools of its own leaves it out, and drivers then start the thread with the agent's own tools and the launch MCP servers. Drivers use `name` exactly and never hard-code host tool names.",
       "type": "object",
       "properties": {
         "name": {

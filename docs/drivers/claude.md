@@ -246,6 +246,11 @@ exist for it.
   so tool search does not defer those tools. A resume of a live thread with a
   new `launch` replaces them the same way. Claude Code's stdio config has no
   working directory, so a stdio server with `cwd` is refused.
+- `hostTools.mcpServerFor` is optional. A host with no tools of its own
+  leaves it out, and Claude Code gets only the launch servers. A host that
+  answers `unsupported` is skipped the same way, with an `info` diagnostic;
+  any other error from the host is a `warn` diagnostic. The thread starts
+  either way. An earlier build failed the thread on `unsupported`.
 - A running query cannot change its system prompt. A resume of a live thread
   whose new `launch` changes the append therefore ends the running query and
   starts one with `resume` (or, for a session that has no message yet,

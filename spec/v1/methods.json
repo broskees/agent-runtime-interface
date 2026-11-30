@@ -1395,6 +1395,7 @@
       "kind": "request",
       "interface": "HostServices",
       "member": "hostTools.mcpServerFor",
+      "optional": true,
       "params": {
         "$ref": "rpc.schema.json#/$defs/HostMcpServerForParams"
       },

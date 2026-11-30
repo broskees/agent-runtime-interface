@@ -91,6 +91,13 @@ export interface FakeHostOptions<Config = ConfigValues> {
   readonly attachments?: { readonly [ref: string]: { readonly info: AttachmentInfo; readonly text?: string } };
   /** The host's MCP server name for a thread. Defaults to `host-tools-<threadId>`. */
   readonly mcpServerName?: (threadId: string, options: McpServerForOptions) => string;
+  /**
+   * The host's per-thread tool server. `offered` (the default) answers every
+   * `hostTools.mcpServerFor`; `absent` leaves that member out, as a host with
+   * no tools of its own does; `unsupported` keeps the member and answers every
+   * call with `unsupported`.
+   */
+  readonly hostToolServer?: "offered" | "absent" | "unsupported";
   /** Answers dynamic tool calls. Defaults to a text result `ok`. */
   readonly callDynamicTool?: (call: DynamicToolCall) => Promise<DynamicToolResult>;
   /** The URL prefix of sign-in callbacks. */
@@ -250,6 +257,7 @@ export function createFakeHost<Config = ConfigValues>(options: FakeHostOptions<C
     hostTools: {
       async mcpServerFor(threadId, serverOptions): Promise<HostToolServer> {
         record("hostTools.mcpServerFor", threadId, serverOptions);
+        if (options.hostToolServer === "unsupported") throw callErrors.unsupported("hostTools.mcpServerFor", "The host offers no tool server");
         const name = options.mcpServerName?.(threadId, serverOptions) ?? `host-tools-${threadId}`;
         if (serverOptions.transport === "stdio") {
           return { name, config: { name, transport: "stdio", command: "ari-conformance-host-tools", args: [threadId] }, alwaysLoad: true };
@@ -312,5 +320,6 @@ export function createFakeHost<Config = ConfigValues>(options: FakeHostOptions<C
       },
     },
   };
+  if (options.hostToolServer === "absent") delete host.hostTools.mcpServerFor;
   return host;
 }

@@ -275,7 +275,7 @@ describe("the fake host", () => {
     await host.attachments.resolve("ref");
     await host.attachments.extractText?.("ref");
     await host.callbacks.register("flow-1");
-    await host.hostTools.mcpServerFor("thread-1", { transport: "stdio" });
+    await host.hostTools.mcpServerFor?.("thread-1", { transport: "stdio" });
     await host.hostTools.callDynamicTool?.({ threadId: "thread-1", callId: "call-1", name: "tool", input: {} });
     await host.background.shouldRun("refresh");
     const lease = await host.coordination.acquire("key", 1000);

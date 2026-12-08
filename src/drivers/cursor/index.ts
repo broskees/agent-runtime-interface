@@ -32,7 +32,7 @@ export { IDENTITY_VERSION, failureFromRunError, itemIdFor, itemNative, threadIdF
 export { loadCursorSdk } from "./sdk.ts";
 export type * from "./sdk.ts";
 
-/** How a Cursor driver finds the SDK. Tests pass a loader that returns a fake SDK. */
+/** How a Cursor driver finds the SDK. The standalone `ari-driver` passes a loader over the SDK compiled into it; tests pass one that returns a fake SDK. */
 export interface CursorDriverOptions<Store> {
   readonly loadSdk: CursorSdkLoader<Store>;
 }

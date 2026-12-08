@@ -49,7 +49,7 @@ export type { OpencodeSdkLoaders, V1Client, V1Sdk, V2Client, V2Sdk } from "./sdk
 export type { NativeRule } from "./native.ts";
 
 export interface OpencodeDriverOptions {
-  /** Replaces how the driver loads each SDK. Tests use it to see a missing package reported. */
+  /** Replaces how the driver loads each SDK. The standalone `ari-driver` passes loaders over the SDKs compiled into it; tests use it to see a missing package reported. */
   readonly loadSdk?: OpencodeSdkLoaders;
 }
 

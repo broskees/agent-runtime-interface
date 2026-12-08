@@ -2,8 +2,9 @@
 // schema accepts the driver's default config; the module reaches no Node
 // built-in and no vendor package (rule C10(c), which `pnpm run check:rules`
 // also enforces); the driver declares the SDK versions it is tested against;
-// it launches no CLI, so it has no CLI manifest; and the driver's docs and
-// changelog exist.
+// it launches no CLI, so it has no CLI manifest; the driver's docs and
+// changelog exist; and THIRD-PARTY-NOTICES.md, which the release attaches
+// beside the standalone binaries that include the SDK, quotes its licence.
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -82,4 +83,15 @@ test("the driver's docs and changelog exist and describe the driver as built", (
   }
   assert.match(changelog, /^# /m);
   assert.ok(changelog.includes("@cursor/sdk"));
+});
+
+test("THIRD-PARTY-NOTICES.md quotes the pinned @cursor/sdk's LICENSE.md verbatim, with the link to Cursor's Terms of Service", () => {
+  const notice = fs.readFileSync(path.join(ROOT, "THIRD-PARTY-NOTICES.md"), "utf8");
+  const sdk = fs.realpathSync(path.join(ROOT, "node_modules", "@cursor", "sdk"));
+  const { version } = JSON.parse(fs.readFileSync(path.join(sdk, "package.json"), "utf8")) as { version: string };
+  const licence = fs.readFileSync(path.join(sdk, "LICENSE.md"), "utf8").trim();
+  assert.ok(licence.includes("© Anysphere Inc. All rights reserved."), licence);
+  assert.ok(notice.includes(`### \`@cursor/sdk\` ${version}`), "the notice names the pinned SDK and its version");
+  assert.ok(notice.includes(licence), `THIRD-PARTY-NOTICES.md does not quote the SDK's LICENSE.md verbatim: ${licence}`);
+  assert.ok(notice.includes("Cursor's Terms of Service: https://cursor.com/terms-of-service"));
 });

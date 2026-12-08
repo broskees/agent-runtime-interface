@@ -63,8 +63,8 @@ These rules protect users from a compromised release:
   commit SHA.
 - **Release binaries carry checksums and a notice.** The standalone
   `ari-driver` executables are attached to the GitHub release with a
-  `SHA256SUMS` file and `THIRD-PARTY-NOTICES.md`, the notice for the Claude
-  Agent SDK code they include.
+  `SHA256SUMS` file and `THIRD-PARTY-NOTICES.md`, the notice for the
+  third-party code they include.
 - **Signed tags and a changelog.** Each release is cut from a signed tag and
   described in `CHANGELOG.md` and the per-driver changelogs in `changelogs/`.
 - **A size budget.** The gate fails when the root export grows past the byte

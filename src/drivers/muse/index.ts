@@ -41,7 +41,7 @@ export const MUSE_CLI_MANIFEST: CliLaunchManifest = {
 };
 
 export interface MuseDriverOptions {
-  /** Loads the SDK; defaults to a dynamic `import("@muse-code/sdk")`. */
+  /** Loads the SDK; defaults to a dynamic `import("@muse-code/sdk")`. The standalone `ari-driver` passes one over the SDK compiled into it. */
   readonly loadSdk?: () => Promise<MuseSdkRuntime>;
   /**
    * The command id minter every connection uses (session ids and turn ids

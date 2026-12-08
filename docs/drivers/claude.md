@@ -82,8 +82,8 @@ and no Claude Code at all. The SDK's `sdk.mjs` does not import those
 packages: it resolves one at run time, with `createRequire(...).resolve()` of
 a template string, and only when `pathToClaudeCodeExecutable` is unset, which
 the driver never leaves it. The bundler cannot follow that, and the build
-also marks the 8 packages `--external`. The other vendor SDKs stay out of the
-executable.
+also marks the 8 packages `--external`. The executable includes the other
+vendor SDKs the same way, for the `cursor`, `opencode` and `muse` drivers.
 
 **Checked against the real Claude Code.** `ARI_LIVE_RECORD=1 node
 scripts/live-claude-standalone.ts --no-turn` (after `pnpm run build:binary`)

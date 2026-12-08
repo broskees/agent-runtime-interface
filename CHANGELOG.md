@@ -2,9 +2,31 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
-## Unreleased
+## 0.2.0
 
-The first version. Nothing is published yet.
+The standalone `ari-driver` includes every vendor SDK its drivers load, so
+the `cursor`, `opencode` and `muse` drivers run there with nothing installed
+beside the binary, as `claude` already did. `scripts/build-binary.ts`
+compiles in the pinned `@cursor/sdk` 1.4.2, `@opencode-ai/sdk` 1.19.6,
+`@opencode/client` 2.1.2 and `@muse-code/sdk` 1.4.25 beside
+`@anthropic-ai/claude-agent-sdk` 0.3.330, and hands each driver a loader over
+its copy. An earlier binary reported each of those SDKs not installed, and
+installing one beside the binary did not help. The SDKs' platform packages,
+which hold native code, stay out. The drivers still run the user's own CLIs
+where they did: `opencode`, `muse` and Claude Code.
+
+`THIRD-PARTY-NOTICES.md` now gives the name, version and licence of every
+package the binary includes: the SDKs, the packages they import, and the
+open-source code inside the Cursor SDK's own build. The Cursor SDK is
+© Anysphere Inc. and under Cursor's Terms of Service. The build fails when
+it compiles in a package the notice does not name at its version.
+
+Under Node nothing changes: every SDK is still an optional peer, and the npm
+package holds none of their code.
+
+## 0.1.0
+
+The first version.
 
 ARI installs nothing. It never downloads, unpacks, installs or updates a
 vendor CLI, an agent or an SDK package; the user or the host installs every

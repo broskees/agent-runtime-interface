@@ -7,6 +7,18 @@ goes to Cursor's hosted models. So the driver has no process of its own: its
 session model is `in_process`, and `@cursor/sdk` is an optional peer of ari that
 the driver loads with a dynamic `import()` the first time an instance needs it.
 
+The standalone `ari-driver` cannot import a package by name, so
+`scripts/build-binary.ts` compiles the pinned `@cursor/sdk` 1.4.2 into it and
+hands the driver a loader over that copy: there the driver needs no SDK
+install, and `status()` reports the SDK version 1.4.2. The executable holds
+the SDK's JavaScript (its build for Bun, `dist/bundled/index.js`) and none of
+its platform packages (`@cursor/sdk-<platform>`: ripgrep, Cursor's sandbox
+and the tree-sitter addons). Without one, the SDK uses the `rg` on `PATH`
+and turns its shell command analysis off. The SDK is © Anysphere Inc. and
+under Cursor's Terms of Service (https://cursor.com/terms-of-service), not
+under ARI's MIT License; [`THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md),
+which each release attaches beside the binaries, quotes its licence.
+
 It is tested against `@cursor/sdk` `>=1.4.2 <1.5.0`: the types and the local
 runtime of 1.4.2, the pinned devDependency. `test/drivers/cursor/SOURCES.md`
 lists every source the driver and its fake follow.

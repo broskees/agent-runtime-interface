@@ -28,15 +28,16 @@ npm install ari
   `openSession` rejects with `driver_unavailable`.
 
 ARI installs nothing. It never downloads, unpacks, installs or updates a
-vendor CLI, an agent or an SDK package. The user or the host installs every
-one in this table:
+vendor CLI, an agent or an SDK package. Under Node, the user or the host
+installs every one in this table. The standalone `ari-driver` includes every
+vendor SDK in it, so there only the CLIs are needed:
 
 | You use | Also install |
 |---|---|
-| `ari/drivers/claude` | Claude Code 2.1.330 or newer, the user's own `claude` on `PATH` (or `executablePath`); and, under Node, `@anthropic-ai/claude-agent-sdk` 0.3.330 next to ari (the standalone `ari-driver` includes it) |
-| `ari/drivers/cursor` | `@cursor/sdk` |
-| `ari/drivers/opencode` | the `opencode` CLI, plus `@opencode-ai/sdk` for an OpenCode 1.x server or `@opencode/client` for 2.x |
-| `ari/drivers/muse` | `@muse-code/sdk` and the `muse` CLI |
+| `ari/drivers/claude` | Claude Code 2.1.330 or newer, the user's own `claude` on `PATH` (or `executablePath`); and, under Node, `@anthropic-ai/claude-agent-sdk` 0.3.330 next to ari |
+| `ari/drivers/cursor` | under Node, `@cursor/sdk` |
+| `ari/drivers/opencode` | the `opencode` CLI; and, under Node, `@opencode-ai/sdk` for an OpenCode 1.x server or `@opencode/client` for 2.x |
+| `ari/drivers/muse` | the `muse` CLI; and, under Node, `@muse-code/sdk` |
 | `ari/drivers/pi`, `codex`, `grok`, `fx`, `kiro`, `antigravity` | the agent's own CLI on `PATH` (`pi`, `codex`, `grok`, `fx`, `kiro-cli`, `agy`) |
 | `ari/drivers/acp` | any ACP agent, such as one from the ACP Registry; you install it and configure its command |
 | `ari/effect` | `effect@^4` |
@@ -63,8 +64,8 @@ The package also ships the `ari-driver` bin, which serves a driver over
 release also carries a standalone `ari-driver` executable for linux-x64,
 linux-arm64, darwin-x64, darwin-arm64 and windows-x64, so a host written in
 another language needs no Node installed. Beside them is
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the notice for the SDK
-code they include.
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), the notice for the
+third-party code they include.
 
 The `claude` driver always runs the user's own Claude Code: the `claude` on
 the host's `PATH`, or the one the config's `executablePath` names, never a
@@ -77,16 +78,23 @@ or set `executablePath`. If the driver cannot read the version, `status()`
 reports `driver_unavailable` with the executable's path and what
 `claude --version` printed, if it ran.
 
-The standalone executable includes the JavaScript of the Claude Agent SDK,
-`@anthropic-ai/claude-agent-sdk` 0.3.330, so its `claude` driver needs no
-SDK install and no config: only the user's `claude`. It includes no Claude
-Code. The SDK is © Anthropic PBC and under Anthropic's terms
-(https://code.claude.com/docs/en/legal-and-compliance), not under ARI's MIT
-License; `THIRD-PARTY-NOTICES.md` says so, and each release attaches it
-beside the binaries. The npm package holds none of the SDK's code: under
-Node the SDK is an optional peer you install, and without it `status()`
-reports `driver_unavailable` naming the npm command.
-[docs/drivers/claude.md](docs/drivers/claude.md) has the details.
+The standalone executable includes the JavaScript of every vendor SDK its
+drivers load: `@anthropic-ai/claude-agent-sdk` 0.3.330 for `claude`,
+`@cursor/sdk` 1.4.2 for `cursor`, `@opencode-ai/sdk` 1.19.6 and
+`@opencode/client` 2.1.2 for `opencode`, and `@muse-code/sdk` 1.4.25 for
+`muse`. Those drivers need no SDK install and no config there: only the
+agent's own CLI where the driver runs one. It includes no vendor's native
+code: no Claude Code, and none of the SDKs' platform packages. The Claude
+Agent SDK is © Anthropic PBC and under Anthropic's terms
+(https://code.claude.com/docs/en/legal-and-compliance), and the Cursor SDK
+is © Anysphere Inc. and under Cursor's Terms of Service
+(https://cursor.com/terms-of-service); neither is under ARI's MIT License.
+`THIRD-PARTY-NOTICES.md` gives the terms of every package the executable
+includes, and each release attaches it beside the binaries. The npm package
+holds none of the SDKs' code: under Node each SDK is an optional peer you
+install, and without it `status()` reports `driver_unavailable` naming the
+npm command. [docs/drivers/claude.md](docs/drivers/claude.md) has the
+details for Claude.
 
 Each driver has a page in [`docs/drivers/`](docs/drivers/) and a changelog in
 [`changelogs/`](changelogs/).
@@ -431,5 +439,6 @@ range; a vendor CLI older than the range is refused instead (see
 ## License
 
 MIT. See [`LICENSE`](LICENSE). The standalone `ari-driver` executables also
-include the Claude Agent SDK, under Anthropic's terms; see
+include the vendor SDKs and the packages they use, each under its own terms:
+the Claude Agent SDK under Anthropic's, the Cursor SDK under Cursor's; see
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

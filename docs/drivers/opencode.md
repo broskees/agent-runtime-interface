@@ -18,6 +18,11 @@ description), so its peer ranges are `^1.19.6` and `^2.1.2`.
 `test/drivers/opencode/SOURCES.md` lists every source the driver and its fake
 follow.
 
+The standalone `ari-driver` cannot import a package by name, so
+`scripts/build-binary.ts` compiles both pinned SDKs into it and hands the
+driver loaders over those copies: there the driver needs only the `opencode`
+CLI (or a server URL), and no SDK install.
+
 ```ts
 import { opencodeDriver } from "ari/drivers/opencode";
 

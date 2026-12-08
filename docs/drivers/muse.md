@@ -6,7 +6,10 @@ the host's `process.spawn`, and speaks MSP over the child's stdio with the
 `Connection` class of the Muse SDK, `@muse-code/sdk`. The SDK is an optional
 peer (`^1.4.25`) that the driver loads with a dynamic `import()` only when it
 is needed. Importing `ari/drivers/muse` or `ari/meta/muse` loads no vendor
-code and spawns nothing.
+code and spawns nothing. The standalone `ari-driver` cannot import a package
+by name, so `scripts/build-binary.ts` compiles the pinned `@muse-code/sdk`
+1.4.25 into it and hands the driver a loader over that copy: there the driver
+needs only the `muse` CLI.
 
 The driver is tested against Muse Code and `@muse-code/sdk` `>=1.4.25 <1.4.26`
 (`MUSE_TESTED_VERSIONS`). The SDK versions in lockstep with Muse Code

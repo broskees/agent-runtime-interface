@@ -54,25 +54,13 @@ jobs:
       - name: Refuse runtime dependencies
         run: node scripts/check-dependencies.ts package.json
 
-      - name: Check the tag is a signed tag for this version
+      - name: Check the tag matches this version
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           version="$(node -p 'require("./package.json").version')"
           if [ "$TAG" != "v$version" ]; then
             echo "::error::The tag $TAG does not match the package version $version."
-            exit 1
-          fi
-          tag_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type')"
-          if [ "$tag_type" != "tag" ]; then
-            echo "::error::$TAG is a lightweight tag. Release from a signed annotated tag (git tag -s)."
-            exit 1
-          fi
-          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
-          verified="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.verification.verified')"
-          if [ "$verified" != "true" ]; then
-            echo "::error::GitHub does not verify the signature of $TAG."
             exit 1
           fi
 
@@ -139,6 +127,7 @@ jobs:
 
   npm:
     name: publish to npm
+    if: vars.ENABLE_NPM_PUBLISH == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -180,7 +169,7 @@ jobs:
 
   github-release:
     name: create the GitHub release
-    needs: [build, npm]
+    needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

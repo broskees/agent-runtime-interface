@@ -329,6 +329,40 @@ export class FakeMuseWorld {
     this.log = options.log ?? FRAME_LOG;
   }
 
+  /**
+   * A subagent's child session (`Item.childSessionId`: "the child's own
+   * session id, readable via `session/read`/`view/page`"). Muse stores it
+   * apart from its parent's; no host attaches it, and a read takes no lease.
+   */
+  childSession(parent: StoredSession, sessionId: string): StoredSession {
+    const now = new Date().toISOString();
+    const session: StoredSession = {
+      sessionId,
+      workspaceRoot: parent.workspaceRoot,
+      createdAt: now,
+      updatedAt: now,
+      modelId: parent.modelId,
+      providerId: parent.providerId,
+      approvalMode: parent.approvalMode,
+      permissionProfile: parent.permissionProfile,
+      mcpServers: {},
+      configs: [],
+      items: [],
+      turnPrompts: [],
+      turnCount: 0,
+      compactions: 0,
+      cursor: 0,
+      owner: undefined,
+      foreignLock: false,
+      active: undefined,
+      queue: [],
+      lastRunId: undefined,
+      lastTurn: undefined,
+    };
+    this.sessions.set(sessionId, session);
+    return session;
+  }
+
   /** A fresh UUIDv7-shaped id, deterministic per world. */
   mint(): string {
     this.#ids += 1;
@@ -1330,26 +1364,21 @@ export class FakeMuseTurn implements NativeTurn {
     return { answers: () => fake.answered.promise };
   }
 
-  /** A subagent the run spawned: its `subagent` item opens, and with `result` it settles. */
-  async subagent(spec: { role: string; objective: string; result?: string; failed?: boolean }): Promise<{ subagentId: string; finish(result: string, failed?: boolean): Promise<void> }> {
+  /** A subagent the run spawned: its `subagent` item opens, and with `result` it settles. `child` writes the transcript of its child session. */
+  async subagent(spec: { role: string; objective: string; result?: string; failed?: boolean }): Promise<FakeSubagent> {
     const world = this.#world();
     const subagentId = world.mint();
-    const item: Item = { itemId: world.mint(), kind: "subagent", turnId: this.run.turnId, revision: 1, status: "inProgress", subagentId, childSessionId: world.mint(), role: spec.role, objective: spec.objective, controlStatus: "running", depth: 1 };
+    const childSessionId = world.mint();
+    const child = new FakeChildTranscript(this, world.childSession(this.session, childSessionId), subagentId);
+    const item: Item = { itemId: world.mint(), kind: "subagent", turnId: this.run.turnId, revision: 1, status: "inProgress", subagentId, childSessionId, role: spec.role, objective: spec.objective, controlStatus: "running", depth: 1 };
     this.host.openItem(this.session, this.run, item);
     let revision = 1;
     const finish = async (result: string, failed = false): Promise<void> => {
       revision += 1;
-      this.host.settleItem(this.session, this.run, {
-        ...item,
-        revision,
-        status: failed ? "failed" : "completed",
-        controlStatus: "closed",
-        result: { summary: result, artifactRefs: [], evidenceRefs: [] },
-        ...(failed ? { failureReason: result } : {}),
-      });
+      this.host.settleItem(this.session, this.run, settledSubagent(item, revision, result, failed));
     };
     if (spec.result !== undefined) await finish(spec.result, spec.failed);
-    return { subagentId, finish };
+    return { subagentId, childSessionId, child, finish };
   }
 
   /** A subagent's approval, shown on this (parent) session. */
@@ -1451,5 +1480,90 @@ export class FakeMuseTurn implements NativeTurn {
 
   async exitProcess(): Promise<void> {
     this.host.die(1, null);
+  }
+}
+
+/** A subagent a run spawned: its ids, its child session's transcript, and its end. */
+export interface FakeSubagent {
+  readonly subagentId: string;
+  readonly childSessionId: string;
+  readonly child: FakeChildTranscript;
+  finish(result: string, failed?: boolean): Promise<void>;
+}
+
+/** A `subagent` item at its terminal revision: closed, with its result (msp.d.ts `SubagentResult`). */
+function settledSubagent(item: Item, revision: number, result: string, failed: boolean): Item {
+  return { ...item, revision, status: failed ? "failed" : "completed", controlStatus: "closed", result: { summary: result, artifactRefs: [], evidenceRefs: [] }, ...(failed ? { failureReason: result } : {}) };
+}
+
+/**
+ * A subagent's own transcript: the items of its child session, which Muse
+ * stores and serves to `session/read` (msp.schema.json `Item.childSessionId`,
+ * "child transcript drill-down without a second protocol"). The host's
+ * connection follows only the session it attached, so the child's items are
+ * stored, never notified. A spawn inside the child is the child's own
+ * `subagent` item; the root session's view also shows it, with
+ * `parentSubagentId` naming this child ("the `subagentId` of the subagent
+ * whose own session spawned this child", absent "for a child of the view's own
+ * session"), unless `projected` is false.
+ */
+export class FakeChildTranscript {
+  readonly root: FakeMuseTurn;
+  readonly session: StoredSession;
+  readonly subagentId: string;
+  /** The child's run: its items' `turnId`. */
+  readonly runId: string;
+
+  constructor(root: FakeMuseTurn, session: StoredSession, subagentId: string) {
+    this.root = root;
+    this.session = session;
+    this.subagentId = subagentId;
+    this.runId = root.host.world.mint();
+  }
+
+  #store(item: Item): void {
+    const index = this.session.items.findIndex((stored) => stored.itemId === item.itemId);
+    if (index >= 0) this.session.items[index] = item;
+    else this.session.items.push(item);
+  }
+
+  /** The child's prompt: its first user message. */
+  prompt(text: string): void {
+    this.#store({ itemId: this.root.host.world.mint(), kind: "userMessage", turnId: this.runId, revision: 1, status: "completed", text });
+  }
+
+  say(text: string): void {
+    this.#store({ itemId: this.root.host.world.mint(), kind: "agentMessage", turnId: this.runId, revision: 2, status: "completed", text, messagePhase: "finalAnswer" });
+  }
+
+  think(text: string): void {
+    this.#store({ itemId: this.root.host.world.mint(), kind: "reasoning", turnId: this.runId, revision: 2, status: "completed", summary: [text] });
+  }
+
+  runTool(tool: NativeTool): void {
+    const world = this.root.host.world;
+    this.#store({ itemId: world.mint(), kind: "toolCall", turnId: this.runId, revision: 2, status: "completed", tool: tool.name, callId: `call_${world.mint().slice(-6)}`, args: JSON.stringify(tool.input), visibleOutput: tool.output, truncated: false });
+  }
+
+  /** A subagent this child spawned: its `subagent` item in the child's transcript, and, when `projected`, the root view's row for it. */
+  subagent(spec: { role: string; objective: string; projected?: boolean }): FakeSubagent {
+    const world = this.root.host.world;
+    const subagentId = world.mint();
+    const childSessionId = world.mint();
+    const child = new FakeChildTranscript(this.root, world.childSession(this.session, childSessionId), subagentId);
+    const own: Item = { itemId: world.mint(), kind: "subagent", turnId: this.runId, revision: 1, status: "inProgress", subagentId, childSessionId, role: spec.role, objective: spec.objective, controlStatus: "running", depth: 2 };
+    this.#store(own);
+    const projected = spec.projected !== false;
+    const row: Item = { ...own, itemId: world.mint(), turnId: this.root.run.turnId, parentSubagentId: this.subagentId };
+    if (projected) this.root.host.openItem(this.root.session, this.root.run, row);
+    return {
+      subagentId,
+      childSessionId,
+      child,
+      finish: async (result: string, failed = false) => {
+        this.#store(settledSubagent(own, 2, result, failed));
+        if (projected) this.root.host.settleItem(this.root.session, this.root.run, settledSubagent(row, 2, result, failed));
+      },
+    };
   }
 }

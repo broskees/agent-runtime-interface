@@ -196,7 +196,10 @@ export interface MuseItem {
   steered?: boolean;
   outcome?: string;
   subagentId?: string;
+  /** `subagent`: the child's own session, readable with `session/read`. */
   childSessionId?: string;
+  /** `subagent`: the subagent whose own session spawned this child; absent for a child of the view's own session. */
+  parentSubagentId?: string;
   objective?: string;
   role?: string;
   agentPath?: string;

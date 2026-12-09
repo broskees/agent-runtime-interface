@@ -602,8 +602,10 @@ describe("muse driver: Muse's protocol", () => {
       assert.equal(running.prompt, "Review src/");
       assert.equal(running.native?.id, child.subagentId);
       const spawnItem = opened.bodies("item.upsert").find((body) => body.item.kind === "subagent_spawn")?.item;
-      assert.equal(spawnItem?.subagentId, running.id);
-      assert.equal(running.parentItemId, spawnItem?.id);
+      assert.ok(spawnItem !== undefined);
+      // `item.subagentId` names the item's owner: a spawn in the parent's turn has none. The record names its spawn.
+      assert.equal(spawnItem.subagentId, undefined);
+      assert.equal(running.parentItemId, spawnItem.id);
 
       const approval = await native.subagentApproval(child.subagentId, { kind: "command", command: ["rm", "-rf", "build"], options: [{ optionId: "ok", label: "Allow", decision: "accept" }, { optionId: "no", label: "Deny", decision: "decline" }] });
       const request = await until(() => opened.bodies("request.upsert").find((body) => body.request.origin?.subagentId !== undefined)?.request, "the subagent's approval");

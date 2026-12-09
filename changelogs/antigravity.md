@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Each subagent a completed `invoke_subagent` call launched, and each worker
+  a `swarm` `add` call added, is a subagent under the call, `running`, with
+  its role or worker name and its prompt. `agy` runs them detached and sends
+  nothing more of them, so they stay `running`; `rawOutput.conversation_id`
+  becomes a lone worker's native id. Declares
+  `subagents: { supported: true, lifecycle: false }`.
 - As for the `acp` driver: `forkAcrossDirectories` now defaults to `true`, so a
   fork into another directory asks `agy`; a resume replaces a session only when
   `agy` reports it missing; and resuming a thread the session already holds

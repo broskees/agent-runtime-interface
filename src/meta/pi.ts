@@ -14,7 +14,7 @@ export interface ConfigFieldHint {
   readonly label: string;
   readonly help?: string;
   readonly placeholder?: string;
-  readonly widget: "text" | "select" | "path";
+  readonly widget: "text" | "select" | "path" | "checkbox";
   /** Shown only when the user asks for advanced settings. */
   readonly advanced?: boolean;
   readonly options?: ReadonlyArray<{ readonly value: string; readonly label: string }>;
@@ -37,4 +37,5 @@ export const formHints: { readonly [field in keyof PiConfig]-?: ConfigFieldHint 
   provider: { label: "Provider", help: "Whose sign-in `pi auth check` reports, for example anthropic. Leave empty to let pi choose.", placeholder: "anthropic", widget: "text" },
   model: { label: "Model", help: "The model new threads start with, as provider/id. Leave empty for pi's default.", placeholder: "anthropic/claude-sonnet-4-5", widget: "text" },
   thinking: { label: "Thinking level", widget: "select", advanced: true, options: PI_THINKING_LEVELS.map((level) => ({ value: level, label: level })) },
+  subagentExtension: { label: "Subagent extension", help: "Show the children of pi's example subagent extension as subagents. Turn on only when that extension is installed.", widget: "checkbox", advanced: true },
 };

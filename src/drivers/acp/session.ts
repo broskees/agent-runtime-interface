@@ -12,8 +12,15 @@
 //
 // Settlement is always the agent's: the prompt response (v1), the idle state
 // (v2), or the process exiting. Nothing here settles a turn on a timer.
+//
+// ACP itself names no subagents. A flavor whose agent launches them with a
+// tool reads its calls (`AcpSubagentReader`), and the session shows each
+// launch as a subagent under its call, through the child scopes of
+// docs/subagents.md.
 
 import { callErrors, toCallError } from "../../errors.ts";
+import { ChildScopes } from "../../driver-kit/child-scope.ts";
+import type { ChildScope } from "../../driver-kit/child-scope.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
 import type { JsonRpcId, JsonRpcRequestContext } from "../../driver-kit/json-rpc.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
@@ -27,8 +34,9 @@ import type { ConfigOption, EffectiveMode, RuntimePolicy } from "../../generated
 import type { Failure } from "../../generated/errors.ts";
 import type { AriEvent, AriEventBody } from "../../generated/events.ts";
 import type { OpenSessionInput } from "../../generated/instance.ts";
-import type { ItemKind, ItemPatch } from "../../generated/item.ts";
+import type { ItemKind, ItemPatch, ItemStatus } from "../../generated/item.ts";
 import type { Request } from "../../generated/request.ts";
+import type { SubagentOutcome } from "../../generated/subagent.ts";
 import type {
   AppliedThread,
   CreateThreadInput,
@@ -228,6 +236,40 @@ function threadMode(policy: RuntimePolicy, found: ModeSwitch | undefined, agentM
   return { ...(reported.mode === undefined ? { mode: policy.mode } : {}), ...reported, source: "host" };
 }
 
+/** A tool call as a flavor's subagent reader sees it after each update. */
+export interface AcpToolCallView {
+  /** The tool's programmatic name (ACP `name`), as the agent last sent it. */
+  readonly name: string | undefined;
+  readonly status: ItemStatus;
+  readonly input: unknown;
+  readonly rawOutput: unknown;
+  /** The call's whole output: its raw output (JSON text unless a string), else the text of its content. Never truncated. */
+  readonly output: string;
+  /** The `_meta` of the frame that opened the call. */
+  readonly meta: unknown;
+}
+
+/** One subagent a call launched, as the flavor reads it. */
+export interface AcpSubagentLaunch {
+  /** The subagent's native reference, unique among the call's launches. Its id is derived from it and the call's item. */
+  readonly native: NativeRef;
+  readonly name?: string;
+  readonly prompt?: string;
+  /** How it ended, once the call shows that: its record settles with it. */
+  readonly outcome?: SubagentOutcome;
+}
+
+/**
+ * Reads the subagents a tool call launched, from the call as it is now: the
+ * same list, in the same order, on every update, each launch with its
+ * outcome once it has one; undefined (or empty) for a call that launches
+ * none. A launch shows once its call runs or completes, never for a call
+ * still pending (waiting for approval) or one that failed before it ran.
+ * Each is a subagent whose record points to the call; it settles with its
+ * outcome, or with the turn when the turn ends while its call is still open.
+ */
+export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
+
 /** What a driver built on the ACP base gives each session. */
 export interface AcpSessionSettings {
   readonly maxProtocolVersion: AcpVersion;
@@ -245,6 +287,8 @@ export interface AcpSessionSettings {
   readonly onConfigOptions?: (options: readonly ConfigOption[]) => void;
   /** Told the protocol version an agent answered `initialize` with, including one the driver refuses. */
   readonly onProtocolAnswer?: (protocolVersion: unknown) => void;
+  /** Reads the subagents the flavor's agent launches with a tool; without it, every tool call is only a tool call. */
+  readonly subagents?: AcpSubagentReader;
 }
 
 type AcpConfigOption = V1.SessionConfigOption | V2.SessionConfigOption;
@@ -272,6 +316,11 @@ interface ToolState {
   readonly itemId: string;
   readonly kind: ItemKind;
   name: string;
+  /** The agent's programmatic name for the tool (ACP `name`). */
+  nativeName: string | undefined;
+  /** The `_meta` of the frame that opened the call. */
+  readonly meta: unknown;
+  status: ItemStatus;
   input: unknown;
   /** The agent's `rawOutput`; undefined when it sent none or cleared it. */
   rawOutput: unknown;
@@ -280,6 +329,8 @@ interface ToolState {
   content: ToolCallContent[];
   changes: FileChanges;
   settled: boolean;
+  /** The subagents the call launched (`AcpSubagentReader`), by their place in the reader's list. */
+  readonly launches: Array<{ readonly scope: ChildScope; settled: boolean }>;
 }
 
 interface UserMessageState {
@@ -445,6 +496,8 @@ export class AcpSession implements Session {
    * live updates after it wait here until the session's thread is registered, then are applied in order.
    */
   readonly #resumed = new Map<string, Array<V1.SessionNotification | V2.UpdateSessionNotification>>();
+  /** The subagents tool calls launched (`AcpSessionSettings.subagents`), each placed under its call. */
+  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   #capabilities: Capabilities | undefined;
   readonly #forkAcrossDirectories: boolean;
   #connection: Promise<AcpConnection> | undefined;
@@ -1254,7 +1307,10 @@ export class AcpSession implements Session {
     for (const tool of turn.tools.values()) {
       if (tool.settled) continue;
       tool.settled = true;
+      tool.status = itemStatus;
       this.#emit({ type: "item.upsert", item: { id: tool.itemId, status: itemStatus } }, envelope);
+      // A subagent whose call the turn cut off ends with it.
+      for (const launch of tool.launches) this.#settleLaunch(launch, { status: itemStatus });
     }
     for (const plan of turn.plans.values()) {
       if (plan.settled) continue;
@@ -1366,21 +1422,24 @@ export class AcpSession implements Session {
     if (tool === undefined) {
       const kind = toolItemKind(update.kind);
       const native = strong(update.toolCallId);
+      const status = toolItemStatus(update.status);
       tool = {
         itemId: this.#itemId(turn, native),
         kind,
         name: update.title ?? update.name ?? "tool",
+        nativeName: update.name ?? undefined,
+        meta: update._meta ?? undefined,
+        status,
         input: update.rawInput ?? undefined,
         rawOutput,
         output: output.text,
         truncated: output.truncated,
         content: [...content],
         changes,
-        settled: false,
+        settled: TERMINAL_ITEM_STATUSES.has(status),
+        launches: [],
       };
       turn.tools.set(update.toolCallId, tool);
-      const status = toolItemStatus(update.status);
-      tool.settled = TERMINAL_ITEM_STATUSES.has(status);
       this.#emit(
         {
           type: "item.upsert",
@@ -1400,6 +1459,7 @@ export class AcpSession implements Session {
         },
         envelope,
       );
+      this.#launches(turn, tool, outputText);
       return;
     }
     const patch: ItemPatch = { id: tool.itemId };
@@ -1412,6 +1472,7 @@ export class AcpSession implements Session {
         toolChanged = true;
       }
     }
+    if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
     if (update.rawInput !== undefined) {
       tool.input = update.rawInput ?? undefined;
       toolChanged = true;
@@ -1438,9 +1499,46 @@ export class AcpSession implements Session {
     if (update.status !== undefined && update.status !== null && !tool.settled) {
       const status = toolItemStatus(update.status);
       patch.status = status;
+      tool.status = status;
       tool.settled = TERMINAL_ITEM_STATUSES.has(status);
     }
     if (Object.keys(patch).length > 1) this.#emit({ type: "item.upsert", item: patch }, envelope);
+    this.#launches(turn, tool, outputText);
+  }
+
+  /**
+   * The subagents a tool call launched, as the flavor reads them (`AcpSubagentReader`). A launch opens under the
+   * call once the call runs or completes, and settles once the reader gives its outcome.
+   */
+  #launches(turn: TurnState, tool: ToolState, output: string): void {
+    const read = this.#settings.subagents;
+    if (read === undefined) return;
+    const launches = read({ name: tool.nativeName, status: tool.status, input: tool.input, rawOutput: tool.rawOutput, output, meta: tool.meta }) ?? [];
+    const launched = tool.status === "running" || tool.status === "waiting" || tool.status === "completed";
+    for (const [index, launch] of launches.entries()) {
+      let opened = tool.launches[index];
+      if (opened === undefined) {
+        // Launches open in order: a later one never opens before an earlier one.
+        if (!launched || index !== tool.launches.length) continue;
+        const subagent = {
+          id: deriveId({ kind: "subagent", native: launch.native, identityVersion: ACP_IDENTITY_VERSION, scope: tool.itemId }),
+          native: launch.native,
+          status: "running",
+          ...(launch.name === undefined ? {} : { name: launch.name }),
+          ...(launch.prompt === undefined ? {} : { prompt: launch.prompt }),
+          startedAt: new Date().toISOString(),
+        };
+        opened = { scope: this.#children.open({ parentScope: this.#turnEnvelope(turn), spawnItemId: tool.itemId, subagent }), settled: false };
+        tool.launches.push(opened);
+      }
+      if (launch.outcome !== undefined) this.#settleLaunch(opened, launch.outcome);
+    }
+  }
+
+  #settleLaunch(launch: { readonly scope: ChildScope; settled: boolean }, outcome: SubagentOutcome): void {
+    if (launch.settled) return;
+    launch.settled = true;
+    this.#children.settle(launch.scope, outcome);
   }
 
   /**

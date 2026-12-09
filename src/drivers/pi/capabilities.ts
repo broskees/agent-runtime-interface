@@ -5,7 +5,9 @@ import type { Capabilities } from "../../generated/capabilities.ts";
 import { ARI_VERSION } from "../../version.ts";
 import { IDENTITY_VERSION } from "./transcript.ts";
 
-export function piCapabilities(): Capabilities {
+/** `subagentExtension`: the host turned on the subagents of Pi's example subagent extension (`PiConfig.subagentExtension`). */
+export function piCapabilities(options: { readonly subagentExtension?: boolean } = {}): Capabilities {
+  const subagents = options.subagentExtension === true;
   return {
     ariVersion: ARI_VERSION,
     sessions: {
@@ -42,7 +44,8 @@ export function piCapabilities(): Capabilities {
     tools: { mcp: true, dynamicTools: false, mcpApps: false, exposesToolItemIds: true },
     approvals: { command: true, fileRead: false, fileChange: true, permission: true, fromSubagents: false },
     planning: { todoList: false, proposedPlan: false, planUpdates: false, structuredQuestions: true },
-    subagents: { supported: false, exposesThreadIds: false, lifecycle: false, wait: false, stop: false },
+    // The extension's children, with each status its partial results report; each child `pi` runs with `--no-session`.
+    subagents: { supported: subagents, exposesThreadIds: false, lifecycle: subagents, wait: false, stop: false },
     context: { instructionChannels: ["system"], syntheticContext: false, summaries: false, handoffSummaries: false },
     checkpointing: { workspace: false, conversationRollback: true, rollbackReturnsSnapshot: true },
     identity: { threadIds: "strong", turnIds: "weak", itemIds: "weak", requestIds: "strong", identityVersion: IDENTITY_VERSION },

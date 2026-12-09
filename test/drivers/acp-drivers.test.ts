@@ -20,11 +20,13 @@ import "./grok/grok.suite.ts";
 import "./fx/conformance.suite.ts";
 import "./fx/rules.suite.ts";
 import "./fx/fx.suite.ts";
+import "./fx/subagents.suite.ts";
 import "./kiro/conformance.suite.ts";
 import "./kiro/rules.suite.ts";
 import "./kiro/kiro.suite.ts";
 import "./antigravity/conformance.suite.ts";
 import "./antigravity/rules.suite.ts";
 import "./antigravity/antigravity.suite.ts";
+import "./antigravity/subagents.suite.ts";
 // Last: it checks the frames every suite above recorded.
 import "./acp/frames.suite.ts";

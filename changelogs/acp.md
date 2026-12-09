@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A flavor can read the subagents its agent launches with a tool
+  (`AcpFlavor.subagents`, an `AcpSubagentReader`). The session shows each
+  launch as a subagent under the call, through the child scopes of
+  `ari/driver-kit`, once the call runs or completes, and settles it with the
+  outcome the reader gives, or with the turn when the call is cut off. The
+  `acp` driver itself has no reader; `fx` and `antigravity` do.
 - Added the ACP base driver (`ari/drivers/acp`, `ari/meta/acp`): runs any
   Agent Client Protocol agent on stdio, speaking ACP v1 or v2 as the agent
   negotiates (`maxProtocolVersion`, default 1).

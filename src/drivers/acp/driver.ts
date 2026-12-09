@@ -24,7 +24,7 @@ import { ACP_TESTED_PROTOCOL_RANGE, ACP_TESTED_PROTOCOL_VERSIONS, ACP_TESTED_SCH
 import type { AcpBaseConfig } from "../../meta/acp.ts";
 import type { AcpLaunch } from "./connection.ts";
 import { AcpSession } from "./session.ts";
-import type { AcpAgentModes } from "./session.ts";
+import type { AcpAgentModes, AcpSubagentReader } from "./session.ts";
 import { ACP_IDENTITY_VERSION } from "./capabilities.ts";
 
 /** What a flavor sees of one instance. */
@@ -87,6 +87,8 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
    * mode id named after an ARI runtime mode is that mode (`ARI_NAMED_MODES`).
    */
   agentModes?(config: Config): AcpAgentModes;
+  /** Reads the subagents the agent launches with a tool (`AcpSubagentReader`). A flavor with one declares `subagents` in `adjustCapabilities`. */
+  readonly subagents?: AcpSubagentReader;
   /** Adds or replaces session members the flavor handles differently. */
   decorateSession?(session: AcpSession, context: AcpFlavorContext<Config>): Session;
   /** Adds instance members the flavor has, such as `subProviders`. */
@@ -299,6 +301,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
         },
         ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities) => adjust(capabilities, config) }),
         ...(agentModes === undefined ? {} : { agentModes }),
+        ...(this.#flavor.subagents === undefined ? {} : { subagents: this.#flavor.subagents }),
       },
       input,
       id,

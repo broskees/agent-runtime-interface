@@ -116,6 +116,48 @@ host's LaunchContext, replaces a session the agent reports missing with a
 fresh one and `session.replaced`, and returns any other error. It lists no
 native sessions.
 
+## Subagents
+
+fx's `subagent` tool starts and talks to fx's own subagents. fx sends
+nothing of a subagent's own over ACP: no frame of its messages, reasoning or
+tools. So the driver shows what the call itself proves, through the
+[ACP base driver's subagent reader](../subagents.md#a-transport-without-the-childs-own-frames):
+
+- A call is fx's subagent tool when its ACP `name` is `subagent`. Its
+  arguments are `{ action, ... }`: flat, or wrapped in `request` (fx 0.0.14).
+- `action: "run"` always starts a new one-off subagent and returns its reply
+  (`Plan.create_one_off` in fx 0.0.14's `src/core/subagent/model_contract.zig`).
+  So it is one subagent under the call: its record has the call as
+  `parentItemId`, the `task` as `prompt` and `running` as its status once the
+  call runs. It settles with the call. A completed call with
+  `{"ok":true,"result":…}` gives `completed` with the reply as the summary.
+  A failed call, or `"ok":false`, gives `failed` with fx's message (its
+  error envelope, such as `Cancelled` after a stop). A call that ends with
+  its turn ends with the turn.
+- fx clips a tool result mid-JSON (199 bytes), so a long reply arrives cut
+  off. The summary keeps the readable start of `result` and ends with "…"
+  where fx cut it.
+- A result with `"pending":true` means the user steered past the call and
+  the subagent runs on. fx reports it later in the parent's own words, which
+  name no call, so the record stays `running`.
+- `action: "message"` sends a named subagent a message. fx makes that
+  subagent if it does not exist yet, or continues it (`create_persistent`,
+  `continue_persistent` or `steer_persistent` in the same file). The result
+  (`{"ok","result","error_code"}`) says neither which it did nor which child
+  it was, and a `run` subagent has no name a message could use. So a
+  message call proves no new subagent and names none the driver knows: it
+  stays a tool call.
+- fx 0.0.17 drops `run`: its subagent tool takes `message`, `wait`,
+  `status`, `stop` and `close`, and `message` returns at once. On fx 0.0.17
+  every call of the tool therefore stays a tool call.
+
+`capabilities.subagents` is `{ supported: true, exposesThreadIds: false,
+lifecycle: true, wait: false, stop: false }`: a `run` subagent's record
+follows it from the call's start to its outcome, and fx gives it no thread
+of its own over ACP. No fx binary ran; the frames in
+`test/drivers/fx/subagents.suite.ts` follow fx's source and the client
+named in Sources.
+
 ## Capabilities
 
 The proposal's §1.2 has no column for this provider (its Grok column was
@@ -141,6 +183,7 @@ with the differences in the last rows.
 | Policy enforcement | client-boundary | agent: `native` for fx's modes, else `client_boundary` | [fx's modes](#fxs-modes) |
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
 | Config option dependencies | (not in §1.2) | model `dependsOn` provider | fx's provider and model options, as fx clients configure them |
+| Subagents / lifecycle | –/– | Y/Y | A `run` call of fx's `subagent` tool ([Subagents](#subagents)) |
 
 ## Optional members
 
@@ -165,4 +208,18 @@ with `driver_unavailable` naming `fx`, and `openSession` rejects with
   https://github.com/pingdotgg/t3code/blob/67c442a17e6e5d6c9f768714820cecb5f15d4f9b/packages/provider-fx/src/settings.ts.
 - fx's release dates: https://github.com/vercel-labs/fx/releases (read on
   2026-11-23; the newest release was 0.0.17), for the tested range.
+- fx's subagent tool, read 2026-12-08: its arguments and results at
+  [v0.0.14](https://github.com/vercel-labs/fx/blob/v0.0.14/src/tools/agent/subagent.zig)
+  and its plans (`run` always creates; `message` creates or continues) and
+  result encoding in
+  [`model_contract.zig` at v0.0.14](https://github.com/vercel-labs/fx/blob/v0.0.14/src/core/subagent/model_contract.zig);
+  `run` still there at v0.0.13, v0.0.15 and v0.0.16, gone at
+  [v0.0.17](https://github.com/vercel-labs/fx/blob/v0.0.17/src/core/subagent/model_contract.zig).
+- How a client reads that tool over ACP (the ACP `name` `subagent`, the
+  `request` wrapper of fx 0.0.14, the result in the call's text content,
+  fx's 199-byte clip and its error envelope): T3 Code's fx provider at
+  commit `bb6bb947bfc2c2f33641594666f116bde3c4a83d`,
+  https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/packages/provider-fx/src/server/adapter.ts#L150-L186.
+  It opens a child for a `message` call too; this driver does not, for the
+  reason in [Subagents](#subagents).
 - The ACP protocol: see [acp.md](acp.md) and `test/drivers/acp/SOURCES.md`.

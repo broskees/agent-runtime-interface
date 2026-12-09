@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `subagentExtension` (off by default) shows the results of Pi's example
+  subagent extension as subagents under its `subagent` call, with their
+  messages as their own items, live and in `readSnapshot`. Only the
+  extension's own `details` shape decodes. With it, `subagents.supported`
+  and `subagents.lifecycle` are `true`.
 First version of the Pi driver, tested against `@earendil-works/pi-coding-agent`
 1.6.0 (`pi` `>=1.6.0 <2.0.0`).
 

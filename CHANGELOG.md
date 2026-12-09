@@ -62,6 +62,32 @@ item no longer carries the spawned subagent's id.
 Claude replay leaves `options.forwardSubagentText` out of the comparison,
 because recordings made before 0.3.0 do not have it.
 
+The `fx`, `antigravity` and `pi` drivers now show subagents as far as each
+transport allows, through the same child scopes. The ACP base driver takes a
+flavor's subagent reader (`AcpSubagentReader`), which lists the subagents a
+tool call launched. Each one is a subagent under the call.
+
+fx. A `run` call of fx's `subagent` tool always starts a new subagent. Its
+record points to the call and ends with the call's outcome: the reply as the
+summary (cut where fx clipped it, marked "…"), fx's error, or `running` on
+when the user steered past the call. A `message` call stays a tool call,
+because fx's result says neither whether it made a new subagent nor which
+one it was. fx sends nothing of a subagent's own over ACP, so a subagent has
+no items.
+
+Antigravity. A completed `invoke_subagent` call, and a `swarm` call with
+`action: "add"`, show each subagent or worker they launched as a subagent
+under the call, a fan-out included. `agy` runs them detached and says
+nothing more of them over ACP, so their records stay `running`, and
+`subagents.lifecycle` is `false`. A worker whose conversation the call's
+output names keeps it as its native id. Checked live with `agy` 1.5.24.
+
+Pi. With the new `subagentExtension` config field, the results of Pi's
+example subagent extension are subagents under its `subagent` call, each
+with its messages as its own items, live and in `readSnapshot`. Only the
+extension's own `details` shape decodes, so another tool of that name stays
+a tool call. Without the field, nothing changes.
+
 ## 0.2.0
 
 The standalone `ari-driver` includes every vendor SDK its drivers load, so

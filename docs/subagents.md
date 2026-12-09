@@ -121,3 +121,21 @@ same tree.
 | `claude` | `parent_tool_use_id` names the Agent call | the Agent call's `tool_use`, in the parent's turn or in a subagent's transcript | `task_started` (`local_agent`) | `task_notification`, or the call's turn when no task runs on |
 | `codex` | the child's own thread and turn ids; `thread/started` with `parentThreadId` announces it | `collabAgentToolCall` `spawnAgent` naming the child in `receiverThreadIds`, in the parent's turn or in a child's | announced with the child | the child's turn ends, or a collab state reports it ended |
 | `cursor` | `tool-call-delta` with the task call's `callId`; its `taskUpdate` is one of the child's updates | the `task` tool call | with the call | the call returns; a background child (`isBackground`) ends with the run |
+| `fx` | none: fx sends nothing of a child's own over ACP | a `run` call of the `subagent` tool; a `message` call proves no new child and stays a tool call | when the call runs | the call's outcome; a `pending` result runs on |
+| `antigravity` | none: `agy` sends nothing of a child's own over ACP | a completed `invoke_subagent` call, or a `swarm` call with `action: "add"`; one record per subagent or worker it launched | when the call completes | never here: `agy` runs it detached, so the record stays `running` |
+| `pi` | the `messages` of each result in the `subagent` call's `details` (Pi's example subagent extension, with `subagentExtension` on) | the `subagent` call whose `details` have the extension's shape | with the result | the result's `status`, or the call's end |
+
+### A transport without the child's own frames
+
+Some providers say only that a call started a subagent, and how the call
+ended. The ACP base driver takes a flavor's `subagents` reader
+(`AcpSubagentReader` in `src/drivers/acp/session.ts`) for that. The reader
+looks at a tool call after each update and lists the subagents it launched,
+each with its outcome once the call shows one. The session opens a child
+scope per launch under the call, once the call runs or completes, and
+settles it with its outcome. When the turn ends while the call is still
+open, the launch ends with the turn. No item is placed in such a scope,
+because there is no transcript to place. Declare
+`subagents.lifecycle: true` only when the reader follows a subagent to its
+end, as fx's does. Antigravity's launches never end here, so it declares
+`false`.

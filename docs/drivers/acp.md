@@ -221,7 +221,7 @@ declares. "Agent" means it depends on what the agent advertises in
 | Approvals from subagents | – | – | |
 | Structured questions | Y | – | ACP elicitation needs the client's `elicitation` capability ([v2 elicitation](https://agentclientprotocol.com/protocol/v2/elicitation.md)); this driver does not advertise it |
 | Todo list / proposed plan | Y/– | Y/v2 | v2 `plan_update` markdown plans ([v2 agent plan](https://agentclientprotocol.com/protocol/v2/agent-plan.md)) |
-| Subagents / exposes child thread IDs | –/– | –/– | |
+| Subagents / exposes child thread IDs | –/– | –/– | ACP names no subagents. A flavor whose agent launches them with a tool can read its calls (`AcpFlavor.subagents`, [subagents.md](../subagents.md#a-transport-without-the-childs-own-frames)): `fx` and `antigravity` do |
 | Wait for / close subagents | –/– | –/– | |
 | Accepts system / developer context | –/– | agent/first message | v1 `sessionCapabilities.systemPrompt` and v2 `session.systemPrompt` (schema `SessionSystemPromptCapabilities`) |
 | Can generate summaries | Y | – | Neither version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md), "Agent"); a compaction summary comes only when the agent compacts on its own ([v1 prompt turn, "Session compaction"](https://agentclientprotocol.com/protocol/v1/prompt-turn.md#session-compaction)) |
@@ -400,8 +400,10 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
 
 ## Not done
 
-- ACP authentication (`authenticate`, `auth/login`), elicitation, subagents
-  and session list/delete are not mapped.
+- ACP authentication (`authenticate`, `auth/login`), elicitation, ACP's
+  `session` tool call content (a referenced session) and session
+  list/delete are not mapped. Subagents are mapped only where a flavor
+  reads its agent's own launch tool.
 - A host's mode refused on `createThread`, `resumeThread` or `forkThread`
   is refused after the agent opened the session, because ACP gives an
   agent's modes only with it: the driver does not close that session, and

@@ -17,7 +17,7 @@ import type { AcpAgentModes, AcpHarnessMode } from "./session.ts";
 export { createAcpDriver, canonicalDirectory, compareVersions, inTestedRange, parseVersion, rangeText } from "./driver.ts";
 export type { AcpFlavor, AcpFlavorContext, AcpProbeTarget, TestedRange } from "./driver.ts";
 export { ARI_NAMED_MODES, AcpSession } from "./session.ts";
-export type { AcpAgentModes, AcpHarnessMode, AcpSessionSettings } from "./session.ts";
+export type { AcpAgentModes, AcpHarnessMode, AcpSessionSettings, AcpSubagentLaunch, AcpSubagentReader, AcpToolCallView } from "./session.ts";
 export { ACP_ERRORS, AcpConnection } from "./connection.ts";
 export type { AcpHandshake, AcpLaunch } from "./connection.ts";
 export { ACP_EXTENSION, ACP_IDENTITY_VERSION, ARI_RUNTIME_MODES, acpCapabilities } from "./capabilities.ts";

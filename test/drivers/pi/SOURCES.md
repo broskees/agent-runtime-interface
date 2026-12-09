@@ -47,6 +47,7 @@ All in `@earendil-works/pi-coding-agent@1.6.0` (`dist/`), or its dependency
 | `dist/cli/auth-check.js` | `ready`, `not_ready` and `invalid` (`invalid_state`) results |
 | `pi-agent-core/dist/agent-loop.js` | Steers are handed to the model before its next response, also after a final answer; follow-ups run in the same agent run |
 | `@earendil-works/pi-ai/dist/utils/retry.js` | The wording of quota and plan-limit errors |
+| `examples/extensions/subagent/index.ts` | The subagent extension's tool: its name `subagent`, the `details` of its partial and final results (`{ mode, results, isError }`, each result a `SingleResult`, 152–174), sent whole with every `onUpdate`; its child `pi` runs `--mode json -p --no-session` with the prompt `Task: <task>`. `subagents.test.ts` builds its payloads from these types. Byte for byte the file at commit `faac585884ae2c013a6b1400f3e9e77f10b34bac` of https://github.com/earendil-works/pi |
 
 ## Types the tests check against
 

@@ -29,8 +29,12 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   // agy's own mode (5: its four mode option values and a v1 mode id), a host's mode set through agy's mode option (1),
   // full_access at the client boundary (1), and the modes declared before the first thread (1).
   "test/drivers/antigravity/antigravity.suite.ts": 20,
+  // Subagent launches: invoke_subagent, swarm add and the batch form, and calls that launch nothing (1).
+  "test/drivers/antigravity/subagents.suite.ts": 1,
   // The dependent model option (1), and a host's mode with fx 0.0.13's modes and fx 0.0.14's (2).
   "test/drivers/fx/fx.suite.ts": 3,
+  // `run` and `message` calls of fx's subagent tool (1).
+  "test/drivers/fx/subagents.suite.ts": 1,
   // The launch with and without stripping (2), the launch per mode (1), the refused modes (1), the mode fixed per process
   // (2: a session started in a mode, and one started with none), auto and full_access requests (1), and the declared modes (1).
   "test/drivers/grok/grok.suite.ts": 8,

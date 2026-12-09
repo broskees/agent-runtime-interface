@@ -58,7 +58,9 @@
 //
 // The fake does nothing on its own. A test drives it over a Node IPC channel
 // (the conformance kit's puppet: `say`, `runTool`, `requestApproval`,
-// `complete`, ...). Without an IPC channel it runs in autopilot: each prompt
+// `complete`, ...). `runTool` can also send a tool's partial results
+// (`tool_execution_update`) and the `details` of its result, which the tool
+// result message keeps (Pi docs json.md, message-types.md). Without an IPC channel it runs in autopilot: each prompt
 // asks one approval when the bridge's mode needs it, then answers and
 // completes.
 //
@@ -770,6 +772,11 @@ interface ToolSpec {
   readonly input: Json;
   readonly output: string;
   readonly path?: string;
+  /** The tool's partial results, in order, as its `onUpdate` reports them (`tool_execution_update`). */
+  readonly updates?: ReadonlyArray<{ readonly output: string; readonly details: Json }>;
+  /** The result's `details`, which Pi keeps in the tool result message (Pi docs message-types.md). Empty when left out. */
+  readonly details?: Json;
+  readonly isError?: boolean;
 }
 
 function runTool(current: Run, tool: ToolSpec): void {
@@ -788,9 +795,14 @@ function runTool(current: Run, tool: ToolSpec): void {
   appendMessage(message);
   current.messages.push(message);
   emit({ type: "tool_execution_start", toolCallId, toolName: tool.name, args: argsRecord });
-  const result = { content: [{ type: "text", text: tool.output }], details: {} };
-  emit({ type: "tool_execution_end", toolCallId, toolName: tool.name, result, isError: false, durationMs: 1 });
-  const toolResult = { role: "toolResult", toolCallId, toolName: tool.name, content: [{ type: "text", text: tool.output }], isError: false, timestamp: Date.now() };
+  for (const partial of tool.updates ?? []) {
+    emit({ type: "tool_execution_update", toolCallId, toolName: tool.name, args: argsRecord, partialResult: { content: [{ type: "text", text: partial.output }], details: partial.details } });
+  }
+  const details = tool.details ?? {};
+  const isError = tool.isError === true;
+  const result = { content: [{ type: "text", text: tool.output }], details };
+  emit({ type: "tool_execution_end", toolCallId, toolName: tool.name, result, isError, durationMs: 1 });
+  const toolResult = { role: "toolResult", toolCallId, toolName: tool.name, content: [{ type: "text", text: tool.output }], ...(tool.details === undefined ? {} : { details }), isError, timestamp: Date.now() };
   emit({ type: "message_start", message: toolResult });
   emit({ type: "message_end", message: toolResult });
   appendMessage(toolResult);

@@ -24,7 +24,11 @@
 //   1.5.0 is refused, naming `agy update`, and a config that still names a
 //   setting of the managed install ARI used to offer (`installation`,
 //   `releaseManifestUrl`, `version`) is refused by `create()`, naming how to
-//   install `agy`.
+//   install `agy`;
+// - a launch of its own subagents (`invoke_subagent`, a swarm `add`) is a
+//   subagent under the call per subagent launched, once the call completes;
+//   `agy` then runs them detached and says nothing more of them over ACP, so
+//   each record settles with its launch (`readAntigravitySubagents`).
 
 import * as fs from "node:fs/promises";
 import { callErrors } from "../../errors.ts";
@@ -43,7 +47,8 @@ import {
 import type { AntigravityConfig } from "../../meta/antigravity.ts";
 import type { Driver } from "../../runtime.ts";
 import { createAcpDriver } from "../acp/driver.ts";
-import type { AcpAgentModes } from "../acp/session.ts";
+import type { AcpAgentModes, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
+import type { SubagentOutcome } from "../../generated/subagent.ts";
 
 export type { AntigravityConfig } from "../../meta/antigravity.ts";
 export { ANTIGRAVITY_CLI_MANIFEST, ANTIGRAVITY_CONFIG_SCHEMA, ANTIGRAVITY_DEFAULT_CONFIG, ANTIGRAVITY_INSTALL_STEP, ANTIGRAVITY_PROFILES, ANTIGRAVITY_UPDATE_STEP } from "../../meta/antigravity.ts";
@@ -114,6 +119,63 @@ export const ANTIGRAVITY_MODES: AcpAgentModes = {
   known: true,
 };
 
+/**
+ * How a launched subagent's record settles: with its launch, since `agy` runs
+ * it detached and never reports its end over ACP. The record would otherwise
+ * read `running` for good.
+ */
+const LAUNCHED: SubagentOutcome = { status: "completed", summary: "Launched; Antigravity runs it in the background and doesn't report when it ends." };
+
+/** Most workers one swarm `add` call shows: its `n` is the model's, and must not open a record per number it names. */
+const MAX_SWARM_LAUNCHES = 64;
+
+function asRecord(value: unknown): { readonly [key: string]: unknown } | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as { readonly [key: string]: unknown }) : undefined;
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/**
+ * The subagents a completed launch call of `agy` started (docs/drivers/antigravity.md, "Subagents").
+ * `invoke_subagent` takes `{ Role, Prompt }`, one subagent per call in agy 1.5, or a batch,
+ * `{ Subagents: [{ Role, Prompt }, ...] }`. `swarm` with `action: "add"` adds workers: one per task, at least `n`,
+ * named `<name>-<k>` when there are several, each told the `brief` and its task. A launch counts once its call
+ * completes, and its record settles then (`LAUNCHED`): agy runs the subagents detached and never reports their end.
+ * A worker whose conversation the call's output names (`conversation_id`) keeps it as its native id. An MCP tool of
+ * the same name launches nothing.
+ */
+function readAntigravitySubagents(call: AcpToolCallView): AcpSubagentLaunch[] | undefined {
+  if (call.status !== "completed" || asRecord(call.meta)?.["is_mcp_tool_call"] === true) return undefined;
+  const input = asRecord(call.input);
+  const launches = call.name === "invoke_subagent" ? invokedSubagents(input) : call.name === "swarm" && nonEmpty(input?.["action"])?.toLowerCase() === "add" ? swarmWorkers(input!) : [];
+  const conversation = launches.length === 1 ? nonEmpty(asRecord(call.rawOutput)?.["conversation_id"]) : undefined;
+  const native = (ordinal: number): AcpSubagentLaunch["native"] => (conversation === undefined ? { id: null, strength: "none", ordinal } : { id: conversation, strength: "strong" });
+  return launches.map((launch, ordinal) => ({ native: native(ordinal), ...launch, outcome: LAUNCHED }));
+}
+
+function invokedSubagents(input: { readonly [key: string]: unknown } | undefined): Array<{ name: string; prompt: string }> {
+  const entries = Array.isArray(input?.["Subagents"]) ? (input["Subagents"] as unknown[]) : [input];
+  const launches = entries.map(asRecord).map((entry) => ({ name: entry?.["Role"], prompt: entry?.["Prompt"] }));
+  // Every entry names its role and prompt, or the call is not a launch this driver knows.
+  return launches.every((launch): launch is { name: string; prompt: string } => typeof launch.name === "string" && typeof launch.prompt === "string") ? launches : [];
+}
+
+function swarmWorkers(input: { readonly [key: string]: unknown }): Array<{ name?: string; prompt?: string }> {
+  const name = nonEmpty(input["name"])?.replace(/^@/, "");
+  const brief = nonEmpty(input["brief"]);
+  const tasks = Array.isArray(input["tasks"]) ? input["tasks"].map(nonEmpty) : [];
+  const asked = typeof input["n"] === "number" && Number.isFinite(input["n"]) ? Math.trunc(input["n"]) : 0;
+  const count = Math.min(Math.max(tasks.length, asked, 1), MAX_SWARM_LAUNCHES);
+  return Array.from({ length: count }, (_, index) => {
+    const task = tasks[index];
+    const prompt = brief !== undefined && task !== undefined ? `${brief}\n\n${task}` : (task ?? brief);
+    const worker = name === undefined ? undefined : count === 1 ? name : `${name}-${index + 1}`;
+    return { ...(worker === undefined ? {} : { name: worker }), ...(prompt === undefined ? {} : { prompt }) };
+  });
+}
+
 /** An Antigravity driver. */
 export function createAntigravityDriver(): Driver<AntigravityConfig> {
   const driver = createAcpDriver<AntigravityConfig>({
@@ -138,8 +200,12 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
 
     agentModes: () => ANTIGRAVITY_MODES,
 
+    subagents: readAntigravitySubagents,
+
     adjustCapabilities: (capabilities) => ({
       ...capabilities,
+      // Launches only: a record settles with its launch, and agy says nothing of a subagent over ACP after that.
+      subagents: { supported: true, exposesThreadIds: false, lifecycle: false, wait: false, stop: false },
       // Antigravity's permission prompts take one of their fixed choices, never a typed answer.
       requests: { ...capabilities.requests, allowCustomAnswer: false },
       checkpointing: { ...capabilities.checkpointing, conversationRollback: false, rollbackReturnsSnapshot: false },

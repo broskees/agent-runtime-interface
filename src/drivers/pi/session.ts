@@ -36,6 +36,7 @@
 //   native option ids.
 
 import { callErrors, toCallError } from "../../errors.ts";
+import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
@@ -66,6 +67,7 @@ import type { HostServices, Session } from "../../runtime.ts";
 import { BRIDGE_SETTINGS_VARIABLE, BRIDGE_STATUS_KEY, CONTEXT_COMMAND, MCP_COMMAND, PERSIST_COMMAND, REWIND_COMMAND, parseApprovalTitle } from "./bridge.ts";
 import type { BridgeMode, BridgeSettings } from "./bridge.ts";
 import { piCapabilities } from "./capabilities.ts";
+import { ExtensionCall, SUBAGENT_EXTENSION_TOOL, extensionResults, extensionSnapshot } from "./subagents.ts";
 import type { PiConfig } from "./config.ts";
 import { PiCommandError, PiProcess } from "./rpc.ts";
 import type { PiRecord } from "./rpc.ts";
@@ -124,8 +126,8 @@ interface ActiveTurn {
   /** The ordinal the user message being streamed got at its `message_start`. */
   userOrdinal: number | undefined;
   assistant: { ordinal: number; textItemId?: string; text: string; reasoningItemId?: string; reasoning: string } | undefined;
-  /** Open tool items by Pi's tool call id. */
-  readonly tools: Map<string, { itemId: string; name: string }>;
+  /** Open tool items by Pi's tool call id; a call of the subagent extension with its children (`subagentExtension`). */
+  readonly tools: Map<string, { itemId: string; name: string; subagents?: ExtensionCall }>;
   readonly openItems: Set<string>;
   lastAssistant: PiMessage | undefined;
   compactions: number;
@@ -266,7 +268,9 @@ export class PiSession implements Session {
   readonly id: string;
   readonly #context: PiSessionContext;
   readonly #input: OpenSessionInput;
-  readonly #capabilities: Capabilities = piCapabilities();
+  readonly #capabilities: Capabilities;
+  /** The children of the subagent extension's calls, each placed under its call. */
+  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   readonly #sequencer: EventSequencer;
   readonly #threads = new Map<string, PiThread>();
   readonly #turnThreads = new Map<string, { threadId: string; ordinal: number }>();
@@ -280,6 +284,7 @@ export class PiSession implements Session {
     this.id = id;
     this.#context = context;
     this.#input = input;
+    this.#capabilities = piCapabilities({ subagentExtension: context.config.subagentExtension === true });
     this.#sequencer = new EventSequencer({ sessionId: id });
     this.#emit({ type: "capabilities.updated", capabilities: this.#capabilities });
     this.#emit({ type: "session.state", state: "ready" });
@@ -432,14 +437,25 @@ export class PiSession implements Session {
     const transcript = await this.#transcript(thread);
     const turns: ThreadSnapshot["turns"] = [];
     const items: ThreadSnapshot["items"] = [];
+    const subagents: NonNullable<ThreadSnapshot["subagents"]> = [];
     for (const rebuilt of transcriptTurns(transcript, thread.steerOrdinals)) {
       const { turn, items: turnItems } = snapshotTurn(thread.thread.id, thread.thread.cwd, rebuilt);
       const running = thread.active?.id === turn.id;
       turns.push(running ? { ...turn, status: "running" } : turn);
       items.push(...turnItems);
+      if (this.#context.config.subagentExtension !== true) continue;
+      // The subagent extension's children, from the tool results the session file keeps.
+      const calls = rebuilt.entries.flatMap(({ message }) =>
+        message?.role === "toolResult" && message.toolName === SUBAGENT_EXTENSION_TOOL && typeof message.toolCallId === "string"
+          ? [{ callItemId: itemIdFor(turn.id, toolNative(message.toolCallId)), details: message.details, isError: message.isError === true }]
+          : [],
+      );
+      const children = extensionSnapshot({ threadId: thread.thread.id, turnId: turn.id }, thread.thread.cwd, calls);
+      items.push(...children.items);
+      subagents.push(...children.subagents);
     }
     const requests = [...this.#requests.values()].filter((pending) => pending.threadId === threadId && !pending.resolved).map((pending) => pending.request);
-    return { thread: thread.thread, turns, items, requests };
+    return { thread: thread.thread, turns, items: treeOrder(items), requests, ...(subagents.length === 0 ? {} : { subagents }) };
   }
 
   async forkThread(input: ForkThreadInput): Promise<Thread> {
@@ -955,6 +971,7 @@ export class PiSession implements Session {
         const tool = turn?.tools.get(String(record["toolCallId"]));
         if (turn === undefined || tool === undefined) return;
         this.#emit({ type: "item.upsert", item: { id: tool.itemId, output: this.#capped(toolResultText(record["partialResult"])).text } }, this.#turnEnvelope(turn));
+        this.#extensionChildren(thread, turn, tool, record["partialResult"]);
         return;
       }
       case "tool_execution_end":
@@ -1116,10 +1133,32 @@ export class PiSession implements Session {
     if (turn === undefined || tool === undefined) return;
     turn.tools.delete(toolCallId);
     turn.openItems.delete(tool.itemId);
+    // The extension's final list settles its children; one it still showed running ends with the call.
+    this.#extensionChildren(thread, turn, tool, result)?.end(isError ? "failed" : "completed");
     const output = this.#capped(toolResultText(result));
     const patch: ItemPatch = { id: tool.itemId, status: isError ? "failed" : "completed", output: output.text, ...(output.truncated ? { truncated: true } : {}) };
     if (isError) patch.error = { message: output.text === "" ? `${tool.name} failed` : output.text };
     this.#emit({ type: "item.upsert", item: patch }, this.#turnEnvelope(turn));
+  }
+
+  /**
+   * With `subagentExtension`, the children a call of the subagent extension reports in its result's `details`
+   * (src/drivers/pi/subagents.ts), each a subagent under the call. Any other call, or other details, gives none.
+   */
+  #extensionChildren(thread: PiThread, turn: ActiveTurn, tool: { itemId: string; name: string; subagents?: ExtensionCall }, result: unknown): ExtensionCall | undefined {
+    if (this.#context.config.subagentExtension !== true || tool.name !== SUBAGENT_EXTENSION_TOOL) return tool.subagents;
+    const results = extensionResults((result as { details?: unknown } | null | undefined)?.details);
+    if (results === undefined) return tool.subagents;
+    tool.subagents ??= new ExtensionCall({
+      scopes: this.#children,
+      emit: (body, place) => this.#emit(body, place),
+      place: { threadId: turn.threadId, turnId: turn.id, ...(turn.hostTag === undefined ? {} : { hostTag: turn.hostTag }) },
+      callItemId: tool.itemId,
+      cwd: thread.thread.cwd,
+      now: () => new Date().toISOString(),
+    });
+    tool.subagents.update(results);
+    return tool.subagents;
   }
 
   #capped(text: string): { text: string; truncated: boolean } {
@@ -1277,6 +1316,8 @@ export class PiSession implements Session {
     turn.settled = true;
     thread.thread = { ...thread.thread, status: thread.unloaded ? "unloaded" : "idle" };
     const envelope = this.#turnEnvelope(turn);
+    // The subagent extension's children whose call the turn cut off end with it.
+    for (const tool of turn.tools.values()) tool.subagents?.end(status);
     for (const itemId of turn.openItems) this.#emit({ type: "item.upsert", item: { id: itemId, status: status === "completed" ? "completed" : status } }, envelope);
     turn.openItems.clear();
     for (const pending of this.#requests.values()) {

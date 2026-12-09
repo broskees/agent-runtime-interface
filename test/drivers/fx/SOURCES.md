@@ -23,3 +23,12 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
   `full-access` for fx 0.0.14 and later, as that client reads them
   (`ask` for Supervised, `auto` or `code` for Auto, `full-access` for Full
   access; fx 0.0.13 enforces its saved default until a client sets one).
+- `subagents.suite.ts` sends fx's `subagent` tool calls as fx builds them,
+  from fx's own source at v0.0.14 (`src/tools/agent/subagent.zig` and
+  `src/core/subagent/model_contract.zig`, https://github.com/vercel-labs/fx):
+  `run` and `message` arguments, flat or wrapped in `request`, and results
+  of `{"ok":…,"result":…,"error_code":…}` with `"pending":true` for a
+  steered run. The ACP `name` `subagent`, the result in the call's text
+  content, fx's clip of a tool result at 199 bytes and its error envelope
+  come from the same public client of fx, at the commit cited in
+  `docs/drivers/fx.md` (Sources). No fx binary ran.

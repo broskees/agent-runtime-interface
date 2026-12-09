@@ -48,6 +48,7 @@ const children = new ChildScopes({
 children.open({ parentScope, spawnItemId?, nativeChildKey?, subagent? }): ChildScope;
 children.bind(scope, { spawnItemId?, nativeChildKey?, subagent? }): void;
 children.place(scope, body /* item.upsert or item.delta */): void;
+children.release(scope): void;
 children.settle(scope, outcome /* SubagentOutcome */): void;
 children.find(nativeChildKey): ChildScope | undefined;
 treeOrder(items): Item[];
@@ -68,6 +69,10 @@ treeOrder(items): Item[];
   transcript. The scope removes any `turnId`, `parentItemId` or `subagentId`
   the driver set on an upsert. On the upsert that opens an item, it sets the
   scope's turn, spawn call and subagent.
+- **`release`** says no call can prove the child any more. Its waiting
+  events go out now, with what the scope knows, and it stays unlinked. It
+  is not an end: the child keeps running and placing items. The ACP driver
+  uses it when every call that could still name the child has ended.
 - **`settle`** ends the child. The items it left open close with the
   outcome's status, and the record gets `status`, `completedAt` and
   `outcome`. A child that runs again later (it got more input) places more
@@ -91,10 +96,10 @@ events, their order and the ids are all the same.
 
 The wait has a bound: `MAX_PENDING_CHILD_EVENTS`, 100,000 events per scope.
 That is as many as `ari/wire` holds for a stream before its consumer attaches
-(`MAX_EARLY_ITEMS` in `src/wire/streams.ts`). If the bound is passed, or the
-child settles first, the waiting events go out with what the scope knows, and
-none is lost. From then on the child stays unlinked: a call that comes later
-does not link it.
+(`MAX_EARLY_ITEMS` in `src/wire/streams.ts`). If the bound is passed, the
+child settles first, or the driver releases it, the waiting events go out
+with what the scope knows, and none is lost. From then on the child stays
+unlinked: a call that comes later does not link it.
 
 ## Ids
 
@@ -123,6 +128,9 @@ same tree.
 | `cursor` | `tool-call-delta` with the task call's `callId`; its `taskUpdate` is one of the child's updates | the `task` tool call | with the call | the call returns; a background child (`isBackground`) ends with the run |
 | `opencode` | the child session's own parts and tools (`sessionID`); `session.created` with a `parentID` announces it under its parent session | the spawn tool (1.x `task`, 2.x `subagent`) whose metadata names the child (1.x `sessionId`, 2.x `sessionID`), in the parent session's transcript | announced with the child session | the child session's run ends (1.x `session.idle`, 2.x `session.execution.*`); a later run under the same call |
 | `muse` | the child session's items, read with `session/read` once the child ended | the `subagent` item naming the child (`subagentId`), in the parent's view or in a child's transcript; a view row with `parentSubagentId` announces a nested child | with the `subagent` item | the `subagent` item's terminal revision |
+| `acp` | `session/update` with the child's session id, announced by a `subagent_update` on the session that owns it (the root or another child) | a call of the owner that was open when the child was announced and whose content has a `session` reference to it; no such call, no link | announced with the child | an `idle` state: the parent's `subagent_update.state`, or on v2 the child's own `state_update` |
+| `kiro` | a frame of the parent's session whose `_meta.kiro.agentSubtaskId` names the subtask | the call whose `_meta.kiro` has kind `agent-subtask` and that id | with the call | the call ends, or at the latest its turn |
+| `grok` | `session/update` with the child's session id | the `spawn_subagent` call that the child's first frame names (`_meta.taskCallId`), or whose result names the child (`subagent_id`) | `subagent_spawned` (`_x.ai/session_notification`), or the call | `subagent_finished` |
 | `fx` | none: fx sends nothing of a child's own over ACP | a `run` call of the `subagent` tool; a `message` call proves no new child and stays a tool call | when the call runs | the call's outcome; a `pending` result runs on |
 | `antigravity` | none: `agy` sends nothing of a child's own over ACP | a completed `invoke_subagent` call, or a `swarm` call with `action: "add"`; one record per subagent or worker it launched | when the call completes | at once, with its launch: `agy` runs it detached and never reports its end |
 | `pi` | the `messages` of each result in the `subagent` call's `details` (Pi's example subagent extension, with `subagentExtension` on) | the `subagent` call whose `details` have the extension's shape | with the result | the result's `status`, or the call's end |
@@ -141,3 +149,9 @@ because there is no transcript to place. Declare
 `subagents.lifecycle: true` only when the reader follows a subagent to its
 end, as fx's does. Antigravity's records settle with the launch, with an
 outcome that says the subagent runs on unreported, so it declares `false`.
+
+A flavor whose agent does stream a child's own frames, in a way ACP's child
+sessions (`subagent_update`) do not cover, says how with `childTranscripts`
+(`AcpChildTranscripts`): Kiro's subtasks and Grok's child sessions. Their
+frames go through child scopes like any transcript, under the call that
+spawned them.

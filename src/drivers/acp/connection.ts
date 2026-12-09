@@ -103,6 +103,8 @@ export class AcpConnection {
     options: {
       readonly maxProtocolVersion: AcpVersion;
       readonly timeoutMs: number;
+      /** v1: advertise `subagents`, so the agent exposes its child sessions. Defaults to true. */
+      readonly subagents?: boolean;
       /** Told the protocol version the agent answered `initialize` with, before the driver accepts or refuses it. */
       readonly onAnswer?: (protocolVersion: unknown) => void;
     },
@@ -126,7 +128,7 @@ export class AcpConnection {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const handshake = await Promise.race([
-        connection.#initialize(options.maxProtocolVersion, options.onAnswer),
+        connection.#initialize(options.maxProtocolVersion, options.subagents ?? true, options.onAnswer),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(callErrors.transport(`The ACP agent did not answer initialize within ${options.timeoutMs} ms`)), options.timeoutMs);
         }),
@@ -151,15 +153,16 @@ export class AcpConnection {
   }
 
   /** Sends `initialize` asking for `maxVersion` and takes the version the agent answers with. */
-  async #initialize(maxVersion: AcpVersion, onAnswer: ((protocolVersion: unknown) => void) | undefined): Promise<AcpHandshake> {
+  async #initialize(maxVersion: AcpVersion, subagents: boolean, onAnswer: ((protocolVersion: unknown) => void) | undefined): Promise<AcpHandshake> {
     const info = { name: "ari", title: "ARI", version: ARI_VERSION };
     const params: V1.InitializeRequest | V2.InitializeRequest =
       maxVersion === 2
         ? ({ protocolVersion: 2, info, capabilities: {} } satisfies V2.InitializeRequest)
         : ({
             protocolVersion: 1,
-            // The driver maps boolean config options, which a v1 agent offers only to a client that says so.
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { configOptions: { boolean: {} } } },
+            // The driver maps boolean config options, which a v1 agent offers only to a client that says so, and places
+            // child sessions (subagents), which a v1 agent exposes only to a client that advertises `subagents`.
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { configOptions: { boolean: {} } }, ...(subagents ? { subagents: {} } : {}) },
             clientInfo: info,
           } satisfies V1.InitializeRequest);
     const result = (await this.peer.request("initialize", params)) as V1.InitializeResponse | V2.InitializeResponse;

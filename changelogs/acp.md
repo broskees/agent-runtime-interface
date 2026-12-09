@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Subagents: a v1 `initialize` advertises `clientCapabilities.subagents`.
+  A child session that a `subagent_update` announces nests under the call of
+  its owner that was open when it was announced and references it with
+  `session` content; a later reference (a wait or send) never links or moves
+  it, and a child no such call references stays unlinked. Its updates become
+  items of its own transcript, its `idle` state ends it, and its permission
+  requests name it and outlive the parent's turn. A `session/load` replay of
+  a child is history. Capabilities: `subagents.supported` and `lifecycle`,
+  `approvals.fromSubagents`, while the agent can expose child sessions.
+  A flavor whose agent streams a subagent's frames its own way describes it
+  with `AcpFlavor.childTranscripts` (`AcpChildTranscripts`: Kiro and Grok),
+  and `AcpFlavor.advertiseSubagents: false` keeps `subagents` out of a v1
+  `initialize` (Antigravity).
 - A flavor can read the subagents its agent launches with a tool
   (`AcpFlavor.subagents`, an `AcpSubagentReader`). The session shows each
   launch as a subagent under the call, through the child scopes of

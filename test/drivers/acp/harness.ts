@@ -125,6 +125,14 @@ export interface FakeNativeTurn extends NativeTurn {
   /** The current value of each of the session's config options when the prompt arrived. */
   readonly options: { readonly [configId: string]: unknown };
   raw(update: { readonly [key: string]: unknown }): Promise<void>;
+  /** Sends a `session/update` for another session, such as a child session the agent announced. */
+  child(sessionId: string, update: { readonly [key: string]: unknown }): Promise<void>;
+  /** Sends any notification, such as an agent's extension notification. */
+  notify(method: string, params: unknown): Promise<void>;
+  /** Stores frames that a later `session/load` of the session replays after its prompts. */
+  recordHistory(sessionId: string, frames: ReadonlyArray<{ sessionId: string; update: { readonly [key: string]: unknown } }>): Promise<void>;
+  /** Asks for permission on a tool call of a child session. */
+  childApproval(sessionId: string, toolCallId: string, options: ReadonlyArray<{ optionId: string; label: string; decision: string }>): Promise<{ nextReply(): Promise<string> }>;
 }
 
 function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: string; mode: string | null; options: { [configId: string]: unknown } }): FakeNativeTurn {
@@ -134,6 +142,13 @@ function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: strin
     mode,
     options,
     raw: (update) => channel.call("rawUpdate", turnId, update),
+    child: (sessionId, update) => channel.call("childUpdate", sessionId, update),
+    notify: (method, params) => channel.call("notify", method, params),
+    recordHistory: (sessionId, frames) => channel.call("recordHistory", sessionId, frames),
+    childApproval: async (sessionId, toolCallId, options) => {
+      const approvalId = await channel.call<string>("childApproval", sessionId, toolCallId, options);
+      return { nextReply: () => channel.call<string>("nextApprovalReply", approvalId) };
+    },
     say: (text) => channel.call("say", turnId, text),
     runTool: (tool) => channel.call("runTool", turnId, tool),
     requestApproval: async (approval) => {

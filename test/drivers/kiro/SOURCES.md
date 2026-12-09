@@ -32,3 +32,9 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
 - The fake runs with `--load` (it advertises `loadSession` and replays
   history on `session/load`, as Kiro does) and offers `mode`, `autopilot`
   and `model` (`fixtures.ts`).
+- Subagents (`subagents.suite.ts`): the spawn call with `_meta.kiro`
+  (`kind: "agent-subtask"`, `agentSubtaskId`) and input `name` and `prompt`,
+  and each subtask frame carrying that `agentSubtaskId`, come from the same
+  public open-source ACP client of Kiro, cited in `docs/drivers/kiro.md`. No
+  live Kiro transcript with a subagent was available: the frames are that
+  client's reading, not a recording.

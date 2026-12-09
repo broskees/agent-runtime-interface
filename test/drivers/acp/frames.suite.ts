@@ -25,6 +25,9 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   // confirmation (2), the declared capabilities (1), an agent without modes (1) and a restart (1).
   "test/drivers/acp/protocol.suite.ts": 43,
   "test/drivers/acp/standalone.suite.ts": 4,
+  // Child sessions in v1 and v2 (2), nesting (1), session references that prove nothing (1), both arrival orders (2),
+  // a child's permission request (1), a session/load (1), and a flavor that does not advertise subagents, over v1 and v2 (2).
+  "test/drivers/acp/subagents.suite.ts": 10,
   // The user's own profile (3), profile instance (2), the host policies (2), rollback (1), the command in both profiles (3), no maintenance (1),
   // agy's own mode (5: its four mode option values and a v1 mode id), a host's mode set through agy's mode option (1),
   // full_access at the client boundary (1), and the modes declared before the first thread (1).
@@ -38,8 +41,12 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   // The launch with and without stripping (2), the launch per mode (1), the refused modes (1), the mode fixed per process
   // (2: a session started in a mode, and one started with none), auto and full_access requests (1), and the declared modes (1).
   "test/drivers/grok/grok.suite.ts": 8,
+  // A child session from subagent_spawned to subagent_finished (1), and both arrival orders (2).
+  "test/drivers/grok/subagents.suite.ts": 3,
   // The autopilot launch (1), and a thread without a mode (1).
   "test/drivers/kiro/kiro.suite.ts": 2,
+  // Two interleaved subtasks (1), and both arrival orders (2).
+  "test/drivers/kiro/subagents.suite.ts": 3,
 };
 
 test("every frame of every recording the ACP suites made matches ACP's schema, and every recording was checked", () => {

@@ -245,6 +245,17 @@ What the driver shows, and why:
 - **No transcript.** `agy` writes each subagent's conversation to its own
   files. Reading those files is out of scope for now, so a subagent has no
   items of its own.
+- **No ACP child sessions.** The ACP base driver advertises
+  `clientCapabilities.subagents` in a v1 `initialize`, so a v1 agent exposes
+  its child sessions ([acp.md](acp.md#how-acp-maps-onto-ari)). This driver
+  does not (`advertiseSubagents: false`): its live `agy` 1.5.17 recordings
+  (`test/drivers/antigravity/recordings/`) pin the handshake without it, and
+  replay fails on any other frame. Nobody has recorded what `agy` sends a
+  client that advertises `subagents`. To turn it on, remove
+  `advertiseSubagents: false` from `src/drivers/antigravity/index.ts`, record
+  the six scenarios again (`docs/recordings.md`, "How to refresh"), and
+  review what `agy` sends. The driver still places any `subagent_update`
+  that `agy` sends.
 
 Verified live with `agy` 1.5.24 on macOS, 2026-12-08 (the user's own
 profile, a scratch Git repository): one prompt made two `invoke_subagent`

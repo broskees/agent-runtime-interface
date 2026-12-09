@@ -28,7 +28,10 @@
 // - a launch of its own subagents (`invoke_subagent`, a swarm `add`) is a
 //   subagent under the call per subagent launched, once the call completes;
 //   `agy` then runs them detached and says nothing more of them over ACP, so
-//   each record settles with its launch (`readAntigravitySubagents`).
+//   each record settles with its launch (`readAntigravitySubagents`);
+// - its v1 `initialize` does not advertise `subagents`: the live `agy`
+//   recordings pin the handshake, and nobody has recorded what `agy` sends a
+//   client that advertises it (docs/drivers/antigravity.md, "Subagents").
 
 import * as fs from "node:fs/promises";
 import { callErrors } from "../../errors.ts";
@@ -201,6 +204,9 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
     agentModes: () => ANTIGRAVITY_MODES,
 
     subagents: readAntigravitySubagents,
+
+    // Its handshake stays as the live recordings pin it until someone records `agy` with `subagents` advertised.
+    advertiseSubagents: false,
 
     adjustCapabilities: (capabilities) => ({
       ...capabilities,

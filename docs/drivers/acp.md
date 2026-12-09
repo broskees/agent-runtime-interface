@@ -160,6 +160,57 @@ const instance = await acpDriver.create(host, {
   `hostTools.mcpServerFor` itself: a host that wants per-thread host tools
   calls it and passes the result in `launch`. A host with no tools of its
   own needs neither.
+- **Subagents.** An agent can expose a subagent as a child session
+  ([v1 subagents](https://agentclientprotocol.com/protocol/v1/subagents.md),
+  [v2 subagents](https://agentclientprotocol.com/protocol/v2/subagents.md)).
+  A v1 agent does so only for a client that advertises `subagents`, so the
+  driver's v1 `initialize` sends `clientCapabilities.subagents: {}`; v2 needs
+  no capability. The driver places each child's transcript the way every
+  driver does ([docs/subagents.md](../subagents.md)):
+  - A `subagent_update` on a session announces a child that session owns (the
+    root session, or a child for a nested one). The child's record is the
+    ARI subagent: its id derives from the child's session id, `name` is the
+    announcement's `title`, and its status follows the child's state
+    (`running`; `requires_action` is `waiting`; no state yet is `pending`).
+    Later `subagent_update`s patch the title and state; they never move the
+    child.
+  - The child's own updates, which carry its session id, become items of its
+    transcript, with ids derived in the child's own scope: ACP scopes tool
+    call and message ids to their session. They never end or join the
+    parent's message. A `user_message` in the child's session is its prompt,
+    which the spawn call's input holds, and not an item. Updates the driver
+    does not map, `session_message` among them, arrive as `x:acp.update`
+    events under the child's turn.
+  - ACP names no spawn call. A tool call's `session` content reference "can
+    link to" a session that the call "spawns, waits on, or otherwise operates
+    on" and "does not establish ownership" (v2 subagents, "Session
+    references in tool calls"). So a reference proves a spawn only from a
+    call of the owner's transcript that was open when the child was
+    announced: a call that waits on, sends to or stops a child names one that
+    exists already. The first such call is the child's parent for good;
+    several children under one call (a fan-out) are fine. A child that no
+    such call references stays unlinked: its record has no `parentItemId`.
+    Its items wait while a call open at its announcement could still
+    reference it, and go out unlinked once none can.
+  - An `idle` state ends the child's work, with the turn's stop reasons:
+    `end_turn` completes it, `cancelled` interrupts it, `error` fails it. v1
+    reports it on the parent's `subagent_update.state`, v2 also as the
+    child's own `state_update`; the second copy changes nothing. A child that
+    gets more work runs again in the same place. A parent's turn ending, or
+    its cancel, does not end a child.
+  - A child's `session/request_permission` reaches the host as the child's
+    request: its `origin` names the child's tool item and the subagent, under
+    the turn of the child's spawn call. It outlives the parent's turn and its
+    cancel, and is withdrawn when the child's work ends or the agent exits.
+  - A `session/load` replay of a child is history, like its parent's: the
+    driver shows none of it, and remembers which session owns the child. A
+    child that works on after the load goes under its owner, unlinked, with
+    the same subagent id.
+  - A flavor whose agent streams a subagent's own frames its own way says
+    how (`AcpFlavor.childTranscripts`, `AcpChildTranscripts`):
+    [`kiro`](kiro.md#subagents) and [`grok`](grok.md#subagents). One whose
+    agent shows only the launch reads its calls instead (`AcpFlavor.subagents`,
+    `AcpSubagentReader`): [`fx`](fx.md) and [`antigravity`](antigravity.md).
 - **Extension `acp`.** Vendor `_meta` objects (on `initialize`, `session/new`,
   prompt results, updates, tool calls, permission requests and their options)
   reach the host as `x:acp.meta` events; session updates the driver does not
@@ -218,11 +269,11 @@ declares. "Agent" means it depends on what the agent advertises in
 | Dynamic tool callbacks | – | – | |
 | Command / file-change approval | Y | Y | |
 | File-read approval | Y | Y | |
-| Approvals from subagents | – | – | |
+| Approvals from subagents | – | Y | While the agent can expose child sessions (v2, or v1 with `subagents` advertised: every flavor but `antigravity`). A child session's `session/request_permission` carries the child's session id ([v2 subagents](https://agentclientprotocol.com/protocol/v2/subagents.md), "Child session updates"); the request names the child ([Subagents](#how-acp-maps-onto-ari)) |
 | Structured questions | Y | – | ACP elicitation needs the client's `elicitation` capability ([v2 elicitation](https://agentclientprotocol.com/protocol/v2/elicitation.md)); this driver does not advertise it |
 | Todo list / proposed plan | Y/– | Y/v2 | v2 `plan_update` markdown plans ([v2 agent plan](https://agentclientprotocol.com/protocol/v2/agent-plan.md)) |
-| Subagents / exposes child thread IDs | –/– | –/– | ACP names no subagents. A flavor whose agent launches them with a tool can read its calls (`AcpFlavor.subagents`, [subagents.md](../subagents.md#a-transport-without-the-childs-own-frames)): `fx` and `antigravity` do |
-| Wait for / close subagents | –/– | –/– | |
+| Subagents / exposes child thread IDs | –/– | Y/– | While the agent can expose child sessions, as above. Child sessions (`subagent_update`) nest under their spawn call with their state (`lifecycle`); a child session is no ARI thread. A flavor whose agent launches subagents with a tool and shows nothing more of them can read its calls (`AcpFlavor.subagents`, [subagents.md](../subagents.md#a-transport-without-the-childs-own-frames)): `fx` and `antigravity` do |
+| Wait for / close subagents | –/– | –/– | ACP lets a client only cancel a child that advertises `cancel`; the driver sends nothing to a child |
 | Accepts system / developer context | –/– | agent/first message | v1 `sessionCapabilities.systemPrompt` and v2 `session.systemPrompt` (schema `SessionSystemPromptCapabilities`) |
 | Can generate summaries | Y | – | Neither version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md), "Agent"); a compaction summary comes only when the agent compacts on its own ([v1 prompt turn, "Session compaction"](https://agentclientprotocol.com/protocol/v1/prompt-turn.md#session-compaction)) |
 | Native turn / item / request ID strength | weak/weak/weak | none/weak/weak | ACP has no turn id ([prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md)) |
@@ -393,6 +444,10 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
   declared capabilities, and an agent without modes.
 - `test/drivers/acp/standalone.suite.ts`: the self-contained fake agent under
   real `ari/node` host services.
+- `test/drivers/acp/subagents.suite.ts`: child sessions over v1 and v2
+  (the v1 opt-in), nesting and fan-out, `session` references that prove no
+  spawn (a wait call, a child no open call references), both arrival
+  orders, a child's permission request, and a `session/load` replay.
 - `test/drivers/acp/frames.suite.ts`: every recording the ACP suites make
   (conformance, protocol, rules, flavor and standalone runs) checked against
   ACP's schema, with the number of recordings per test file pinned.
@@ -400,10 +455,15 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
 
 ## Not done
 
-- ACP authentication (`authenticate`, `auth/login`), elicitation, ACP's
-  `session` tool call content (a referenced session) and session
-  list/delete are not mapped. Subagents are mapped only where a flavor
-  reads its agent's own launch tool.
+- ACP authentication (`authenticate`, `auth/login`), elicitation and session
+  list/delete are not mapped.
+- Of subagents, the driver does not send `session/cancel` to a child
+  (`stopSubagent`), does not map `session_message` (the messages between
+  sessions, such as the parent's outgoing view of a child's prompt) or a
+  child's `cwd`, and keeps ACP's `unknown` state out of the record. An agent
+  that shows no spawn call, and launches a child with a `session_message`
+  only, gets unlinked children. No agent that exposes ACP child sessions has
+  been run against the driver: the tests use the fake agent.
 - A host's mode refused on `createThread`, `resumeThread` or `forkThread`
   is refused after the agent opened the session, because ACP gives an
   agent's modes only with it: the driver does not close that session, and

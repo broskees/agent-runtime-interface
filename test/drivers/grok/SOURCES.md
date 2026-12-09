@@ -49,3 +49,14 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
   arguments per runtime mode come from a public open-source ACP client, cited
   in `docs/drivers/grok.md` (the repository rule on host names keeps its name
   out of `test/`).
+- Subagents (`subagents.suite.ts`): the frames of the first test follow a
+  live run of Grok **2.0.9** (`grok 2.0.9 (a43f92cc35ed, public 1.0.100)`)
+  on 2026-12-08, over ACP v1 with `clientCapabilities.subagents: {}` and one
+  prompt that spawned one subagent: the `spawn_subagent` call with
+  `_meta["x.ai/tool"]`, `_x.ai/session_notification` `subagent_spawned` and
+  `subagent_finished` on the parent's session, the child's `session/update`s
+  on its own session id (the first with `_meta.taskCallId`), and the call's
+  `SubagentCompleted` result with `subagent_id`. Grok sent no
+  `subagent_update`. The background acknowledgement (`subagent_id:` in its
+  text) of the second test comes from a public open-source ACP client of
+  Grok, cited in `docs/drivers/grok.md`, and was not seen live.

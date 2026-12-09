@@ -18,6 +18,7 @@
 //           for good: a later call that names the child (wait, send, resume)
 //           never moves it.
 //   place   one `item.upsert` or `item.delta` of the child's own transcript.
+//   release no call will prove the child: its waiting events go out unlinked.
 //   settle  the child ended: its open items close and its record gets the
 //           outcome. A child that runs again (it was sent more input) places
 //           more items in the same scope, under the same call.
@@ -29,8 +30,9 @@
 // in order. A child can arrive before its call, and its record before or
 // after its first frame; whichever comes, the waiting events go out placed as
 // if the call had come first. The wait is bounded: past
-// MAX_PENDING_CHILD_EVENTS, or when the child settles first, the events go out
-// with what the scope knows, and a call that comes later no longer links it.
+// MAX_PENDING_CHILD_EVENTS, when the child settles first, or when the driver
+// releases it (no call can prove it any more), the events go out with what the
+// scope knows, and a call that comes later no longer links it.
 // An announced child that no call ever proved stays unlinked: its record has
 // no `parentItemId`.
 //
@@ -183,6 +185,12 @@ export class ChildScopes {
     own.pending.push(body);
     // Past the bound the child stops waiting: its events go out with what it knows.
     if (own.pending.length > this.#maxPending) this.#release(own);
+  }
+
+  /** No call will prove the child: its waiting events go out now with what the scope knows, and a call that comes later does not link it. */
+  release(scope: ChildScope): void {
+    const own = this.#own(scope);
+    if (own.pending !== undefined) this.#release(own);
   }
 
   /** The child ended with `outcome`: what it left open closes with that status, and its record gets the outcome. */

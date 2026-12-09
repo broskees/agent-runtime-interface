@@ -39,6 +39,8 @@ interface StoredSession {
   locked: boolean;
   systemPrompt?: string;
   mcpServers?: string[];
+  /** Frames session/load replays after the prompts, each on its own session (a child's on the child's). */
+  history?: Array<{ sessionId: string; update: { [key: string]: unknown } }>;
 }
 
 interface NativeTool {
@@ -294,6 +296,7 @@ function buildV1(): acp1.AgentApp {
       const session = resume(params.sessionId, params.cwd);
       // session/load replays the history before it answers.
       for (const prompt of session.prompts) await context.notify("session/update", { sessionId: session.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: prompt } } });
+      for (const frame of session.history ?? []) await context.notify("session/update", { sessionId: frame.sessionId, update: frame.update });
       return { configOptions: optionsOf(params.sessionId) as acp1.SessionConfigOption[], ...modesV1(params.sessionId) };
     })
     .onRequest("session/fork", async ({ params }) => {
@@ -492,6 +495,36 @@ const puppet: { [method: string]: (...args: never[]) => unknown } = {
   finishCancelled: (turnId: string) => liveTurn(turnId).finish("cancelled"),
   exitProcess: () => process.exit(3),
   rawUpdate: (turnId: string, value: { [key: string]: unknown }) => update(liveTurn(turnId).sessionId, value),
+  // An update of another session, such as a child session the agent announced with `subagent_update`.
+  childUpdate: (sessionId: string, value: { [key: string]: unknown }) => client!.notify("session/update", { sessionId, update: value }),
+  // Frames a later session/load of the session replays after its prompts.
+  recordHistory: (sessionId: string, frames: Array<{ sessionId: string; update: { [key: string]: unknown } }>) => {
+    const session = loadSession(sessionId);
+    if (session === undefined) throw new Error(`no session ${sessionId}`);
+    session.history = [...(session.history ?? []), ...frames];
+    saveSession(session);
+  },
+  // Any notification, such as an agent's extension notification.
+  notify: (method: string, params: unknown) => client!.notify(method, params),
+  // A permission request on a child session's tool call; the reply is the option id chosen, or "cancelled".
+  childApproval: (sessionId: string, toolCallId: string, options: NativeApprovalOption[]) => {
+    approvalCounter += 1;
+    const approvalId = `approval-${approvalCounter}`;
+    const record = { toolCallId, replies: [] as string[], waiters: [] as Array<(reply: string) => void> };
+    approvals.set(approvalId, record);
+    const choices = options.map((entry) => ({ optionId: entry.optionId, name: entry.label, kind: OPTION_KINDS[entry.decision] ?? "reject_once" }));
+    const params = version === 1 ? { sessionId, toolCall: { toolCallId }, options: choices } : { sessionId, title: "Run it?", subject: { type: "tool_call", toolCall: { toolCallId } }, options: choices };
+    void client!.request("session/request_permission", params).then(
+      (response) => {
+        const outcome = (response as { outcome: { outcome: string; optionId?: string } }).outcome;
+        const reply = outcome.outcome === "selected" ? (outcome.optionId ?? "") : "cancelled";
+        record.replies.push(reply);
+        for (const waiter of record.waiters.splice(0)) waiter(reply);
+      },
+      () => undefined,
+    );
+    return approvalId;
+  },
   // An update outside any prompt, for a session this process holds; false when it holds none.
   sessionUpdate: async (sessionId: string, value: { [key: string]: unknown }) => {
     if (!loaded.has(sessionId)) return false;

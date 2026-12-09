@@ -13,16 +13,25 @@
 // Settlement is always the agent's: the prompt response (v1), the idle state
 // (v2), or the process exiting. Nothing here settles a turn on a timer.
 //
-// ACP itself names no subagents. A flavor whose agent launches them with a
-// tool reads its calls (`AcpSubagentReader`), and the session shows each
-// launch as a subagent under its call, through the child scopes of
-// docs/subagents.md.
+// Subagents: a `subagent_update` on a session announces a child session that
+// session owns, and the child's own updates then carry the child's session id
+// (ACP's subagents). Each child's transcript is folded apart from its parent's
+// and placed under the call that spawned it through the driver kit's child
+// scopes. ACP names no spawn call: a `session` content reference links a call
+// to a child only when the call was open when the child was announced, since a
+// call that waits on or sends to a child names one that exists already. A
+// flavor whose agent shows subagents its own way (Kiro, Grok) says how through
+// `AcpChildTranscripts`.
+//
+// A flavor whose agent launches subagents with a tool and shows nothing more
+// of them over ACP reads its calls (`AcpSubagentReader`), and the session
+// shows each launch as a subagent under its call.
 
 import { callErrors, toCallError } from "../../errors.ts";
-import { ChildScopes } from "../../driver-kit/child-scope.ts";
-import type { ChildScope } from "../../driver-kit/child-scope.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
 import type { JsonRpcId, JsonRpcRequestContext } from "../../driver-kit/json-rpc.ts";
+import { ChildScopes, MAX_PENDING_CHILD_EVENTS } from "../../driver-kit/child-scope.ts";
+import type { ChildRecord, ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
@@ -32,11 +41,11 @@ import type { ContentBlock, NativeRef } from "../../generated/common.ts";
 import type { ConfigValues } from "../../generated/common.ts";
 import type { ConfigOption, EffectiveMode, RuntimePolicy } from "../../generated/config.ts";
 import type { Failure } from "../../generated/errors.ts";
-import type { AriEvent, AriEventBody } from "../../generated/events.ts";
+import type { AriEvent, AriEventBody, ItemDeltaBody, ItemUpsertBody } from "../../generated/events.ts";
 import type { OpenSessionInput } from "../../generated/instance.ts";
 import type { ItemKind, ItemPatch, ItemStatus } from "../../generated/item.ts";
 import type { Request } from "../../generated/request.ts";
-import type { SubagentOutcome } from "../../generated/subagent.ts";
+import type { SubagentOutcome, SubagentStatus } from "../../generated/subagent.ts";
 import type {
   AppliedThread,
   CreateThreadInput,
@@ -236,15 +245,21 @@ function threadMode(policy: RuntimePolicy, found: ModeSwitch | undefined, agentM
   return { ...(reported.mode === undefined ? { mode: policy.mode } : {}), ...reported, source: "host" };
 }
 
-/** A tool call as a flavor's subagent reader sees it after each update. */
+/** A tool call as a flavor sees it after each update: a subagent reader (`AcpSubagentReader`), or a spawn's (`AcpChildTranscripts`). */
 export interface AcpToolCallView {
+  /** The call's ACP id, unique in its session. */
+  readonly toolCallId: string;
   /** The tool's programmatic name (ACP `name`), as the agent last sent it. */
   readonly name: string | undefined;
+  /** Its latest title. */
+  readonly title: string;
   readonly status: ItemStatus;
   readonly input: unknown;
   readonly rawOutput: unknown;
   /** The call's whole output: its raw output (JSON text unless a string), else the text of its content. Never truncated. */
   readonly output: string;
+  /** The text of its content, whatever its raw output. */
+  readonly text: string;
   /** The `_meta` of the frame that opened the call. */
   readonly meta: unknown;
 }
@@ -270,6 +285,42 @@ export interface AcpSubagentLaunch {
  */
 export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
 
+/** A call that a flavor knows spawned a subagent, and what it says of the child. */
+export interface AcpSpawn {
+  /** The key the child's frames carry: its ACP session id, or the id of a subtask that runs in its parent's session. Undefined until the call names it. */
+  readonly childKey: string | undefined;
+  readonly name?: string;
+  readonly prompt?: string;
+  /** How the child ended, when the call's end is the child's; undefined while it runs. */
+  readonly ended?: SubagentOutcome;
+}
+
+/** What an agent's own notification says of a child: its owner session spawned it, or it ended. */
+export type AcpChildNotice =
+  | { readonly kind: "spawned"; readonly ownerSessionId: string; readonly childKey: string; readonly name?: string }
+  | { readonly kind: "ended"; readonly ownerSessionId: string; readonly childKey: string; readonly outcome: SubagentOutcome };
+
+/**
+ * How a flavor's agent streams its subagents' own frames where ACP's own child
+ * sessions (`subagent_update`) do not: Kiro runs a subtask inside its parent's
+ * session, and Grok reports its child sessions in notifications of its own.
+ * A call that a flavor reads as a spawn proves the child it names, in any
+ * order; the first such call is the child's parent for good. (An agent that
+ * shows only the launch has an `AcpSubagentReader` instead.)
+ */
+export interface AcpChildTranscripts {
+  /** The subtask a frame of a held session belongs to, for an agent whose subagents run inside their parent's session; undefined for the session's own frames. */
+  readonly frameChild?: (update: unknown) => string | undefined;
+  /** The spawn a tool call is; undefined for any other call, and for one that only names a child again (a resume). */
+  readonly spawnOf?: (call: AcpToolCallView) => AcpSpawn | undefined;
+  /** The call that a child's frame names as the one that gave it its work. */
+  readonly frameSpawnCall?: (update: unknown) => string | undefined;
+  /** What an agent notification says of a child. */
+  readonly notice?: (method: string, params: unknown) => AcpChildNotice | undefined;
+  /** A frame of a session nobody announced may be a child's that a spawn call names later: it waits for that call rather than passing on. */
+  readonly lateChildSessions?: boolean;
+}
+
 /** What a driver built on the ACP base gives each session. */
 export interface AcpSessionSettings {
   readonly maxProtocolVersion: AcpVersion;
@@ -289,6 +340,10 @@ export interface AcpSessionSettings {
   readonly onProtocolAnswer?: (protocolVersion: unknown) => void;
   /** Reads the subagents the flavor's agent launches with a tool; without it, every tool call is only a tool call. */
   readonly subagents?: AcpSubagentReader;
+  /** How the flavor's agent streams its subagents' own frames beyond ACP's own child sessions. */
+  readonly childTranscripts?: AcpChildTranscripts;
+  /** False keeps `subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. */
+  readonly advertiseSubagents?: boolean;
 }
 
 type AcpConfigOption = V1.SessionConfigOption | V2.SessionConfigOption;
@@ -297,6 +352,8 @@ type ResumedSession = { _meta?: { [key: string]: unknown } | null; configOptions
 type ToolCallContent = V1.ToolCallContent | V2.ToolCallContent;
 type SystemPrompt = V1.SystemPrompt | V2.SystemPrompt;
 type FileChanges = ReturnType<typeof toolFileChanges>;
+type SessionParams = V1.SessionNotification | V2.UpdateSessionNotification;
+type SubagentUpdate = V1.SubagentUpdate | V2.SubagentUpdate;
 
 /** How host instructions reach the agent for one thread: on the request that opens its session, or in its first prompt. */
 interface Instructions {
@@ -313,8 +370,9 @@ interface MessageState {
 
 /** A tool call as the agent's updates left it (`#tool` gives the rules for each protocol version). */
 interface ToolState {
+  readonly toolCallId: string;
   readonly itemId: string;
-  readonly kind: ItemKind;
+  kind: ItemKind;
   name: string;
   /** The agent's programmatic name for the tool (ACP `name`). */
   nativeName: string | undefined;
@@ -355,26 +413,97 @@ interface SentPrompt {
   readonly hostText: string;
 }
 
-interface TurnState {
-  readonly id: string;
+/**
+ * One transcript the driver folds updates into: a turn's own, or one
+ * subagent's. Each keeps its own messages, tools and plans and derives its
+ * item ids in a scope of its own, so a subagent's frames never end, join or
+ * take the place of its parent's items.
+ */
+interface Transcript {
+  /** The ARI thread it belongs to: the turn's, or the root thread of the subagent. */
   readonly threadId: string;
+  /** The scope its item ids derive in: the turn's id, or the subagent's. */
+  readonly idScope: string;
+  /** The turn its items name; undefined for a subagent's, whose child scope places them. */
+  readonly itemTurnId: string | undefined;
+  readonly messages: Map<string, MessageState>;
+  /** The key of the message without an ACP message id that chunks currently extend. */
+  anonymousRun: string | undefined;
+  readonly tools: Map<string, ToolState>;
+  readonly plans: Map<string, { readonly itemId: string; settled: boolean }>;
+  nextItemOrdinal: number;
+  /** Sends one event of its own items. */
+  readonly send: (body: ItemUpsertBody | ItemDeltaBody) => void;
+  /** Where a subagent spawned in it goes: the turn's place, or the subagent's own child scope. */
+  readonly holds: () => TurnPlace | ChildScope;
+}
+
+interface TurnState extends Transcript {
+  readonly id: string;
   readonly hostTag: string | undefined;
   readonly policy: RuntimePolicy;
   settled: boolean;
   /** v2: a `running` or `requires_action` state was seen for this turn, so an `idle` state ends it. */
   sawActive: boolean;
   status: "running" | "waiting";
-  readonly messages: Map<string, MessageState>;
-  /** The key of the message without an ACP message id that chunks currently extend. */
-  anonymousRun: string | undefined;
-  readonly tools: Map<string, ToolState>;
-  readonly plans: Map<string, { readonly itemId: string; settled: boolean }>;
   /** The user item the driver opened for the host's prompt, until the agent's own message for it (v2 `user_message`) claims it. */
   unclaimedPrompt: UserMessageState | undefined;
   /** v2 user messages by the agent's message id. */
   readonly userMessages: Map<string, UserMessageState>;
-  nextItemOrdinal: number;
   nextRequestOrdinal: number;
+}
+
+/**
+ * A subagent: a child session the agent announced (`subagent_update`), or one
+ * its flavor names (`AcpChildTranscripts`). Its transcript goes out through its
+ * child scope, under the call that spawned it once a call proves that.
+ */
+interface ChildState {
+  /** The key its frames carry: its ACP session id, or the id of its subtask. */
+  readonly key: string;
+  /** Whether its frames come on a session of its own, not on its parent's (a subtask's). */
+  readonly ownSession: boolean;
+  /** The ARI thread of its root session. */
+  readonly threadId: string;
+  readonly subagentId: string;
+  /** The transcript a call that spawned it is in; undefined when its parent ran no turn when it appeared. */
+  readonly owner: Transcript | undefined;
+  readonly scope: ChildScope;
+  readonly transcript: Transcript;
+  /**
+   * For a child session ACP announced: the owner's calls that were open when
+   * it was announced, the only ones whose `session` reference proves its
+   * spawn. Each leaves the set when it ends. Undefined for a flavor's
+   * subagent, whose spawn call names it.
+   */
+  readonly candidates: Set<string> | undefined;
+  /** A subtask ends with its spawn call, and at the latest with the turn it runs in. */
+  readonly endsWithTurn: boolean;
+  status: SubagentStatus;
+  name: string | undefined;
+  prompt: string | undefined;
+  readonly startedAt: string;
+  nextRequestOrdinal: number;
+}
+
+/** A child's own state, as `state_update` and the parent's `subagent_update` report it. */
+type ChildStateUpdate = { readonly state?: unknown; readonly stopReason?: string | null; readonly error?: { code?: unknown; message?: unknown } | null };
+
+/** The status of a child that a state reports, for its record; undefined for one that says nothing of its work. */
+function childStatusOf(state: ChildStateUpdate | null | undefined): SubagentStatus | undefined {
+  if (state?.state === "running") return "running";
+  if (state?.state === "requires_action") return "waiting";
+  return undefined;
+}
+
+/** The status the items a child left open close with when it ends. */
+function closedItemStatus(status: SubagentStatus): ItemStatus {
+  return status === "failed" || status === "cancelled" || status === "interrupted" ? status : "completed";
+}
+
+/** The sessions the `session` content of a tool call references. */
+function sessionReferences(content: readonly ToolCallContent[]): string[] {
+  return content.flatMap((entry) => (entry.type === "session" && typeof (entry as { sessionId?: unknown }).sessionId === "string" ? [(entry as { sessionId: string }).sessionId] : []));
 }
 
 interface ThreadState {
@@ -402,6 +531,8 @@ interface PendingRequest {
   readonly turnId: string | undefined;
   readonly rpcId: JsonRpcId | null;
   readonly reply: (response: V1.RequestPermissionResponse | V2.RequestPermissionResponse) => void;
+  /** The subagent that asked: a child session's request outlives its parent's turn and cancel, and ends with the child. */
+  readonly childKey: string | undefined;
   inFlight: string | undefined;
   resolved: boolean;
 }
@@ -496,8 +627,6 @@ export class AcpSession implements Session {
    * live updates after it wait here until the session's thread is registered, then are applied in order.
    */
   readonly #resumed = new Map<string, Array<V1.SessionNotification | V2.UpdateSessionNotification>>();
-  /** The subagents tool calls launched (`AcpSessionSettings.subagents`), each placed under its call. */
-  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   #capabilities: Capabilities | undefined;
   readonly #forkAcrossDirectories: boolean;
   #connection: Promise<AcpConnection> | undefined;
@@ -508,6 +637,16 @@ export class AcpSession implements Session {
   #launchMode: string | undefined;
   /** For such an agent: whether the session's first thread has decided the launch mode. */
   #launchDecided = false;
+  /** Places each subagent under the call that spawned or launched it: a child's transcript, or a launch's record (`AcpSessionSettings.subagents`). */
+  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
+  /** Every subagent, by the key its frames carry. */
+  readonly #childByKey = new Map<string, ChildState>();
+  /** Child sessions a replay announced, by session id: their owner session and label. A replayed frame of theirs is history; a live one finds its parent. */
+  readonly #replayedChildren = new Map<string, { readonly ownerSessionId: string; readonly name: string | undefined }>();
+  /** Frames of sessions nobody announced, waiting for the spawn call that names them (`AcpChildTranscripts.lateChildSessions`). */
+  readonly #unbound = new Map<string, SessionParams[]>();
+  /** Sessions whose waiting frames passed MAX_PENDING_CHILD_EVENTS: their frames pass on as they come. */
+  readonly #unboundPassed = new Set<string>();
 
   constructor(host: HostServices<unknown>, settings: AcpSessionSettings, input: OpenSessionInput, id: string) {
     this.id = id;
@@ -785,7 +924,8 @@ export class AcpSession implements Session {
     if (agent.version === 1) {
       await agent.notifyV1("session/cancel", { sessionId: thread.nativeId });
       // ACP v1: after session/cancel the client answers every pending permission request of the session as cancelled.
-      for (const pending of [...this.#requests.values()]) if (pending.threadId === thread.thread.id && !pending.resolved) this.#abandon(pending);
+      // A child session's requests are not the session's: they wait for the child (ACP v1 subagents, "Pending requests").
+      for (const pending of [...this.#requests.values()]) if (pending.threadId === thread.thread.id && pending.childKey === undefined && !pending.resolved) this.#abandon(pending);
       return;
     }
     // ACP v2: the agent cancels the permission requests the cancelled work no longer needs.
@@ -853,6 +993,7 @@ export class AcpSession implements Session {
     this.#connection = undefined;
     this.#current = undefined;
     if (connection !== undefined) await (await connection.catch(() => undefined))?.close();
+    this.#passOnUnbound();
     this.#sequencer.close();
   }
 
@@ -881,7 +1022,8 @@ export class AcpSession implements Session {
     if (this.#current === undefined) return;
     const offersModel = [...this.#threads.values()].some((thread) => [...thread.options.values()].some((entry) => entry.ari.category === "model"));
     const runtimeModes = this.#declaredModes();
-    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
+    const childSessions = this.#current.version === 2 || this.#settings.advertiseSubagents !== false;
+    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, childSessions, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
     const next = this.#settings.adjustCapabilities?.(base) ?? base;
     const changed = this.#capabilities !== undefined && JSON.stringify(next) !== JSON.stringify(this.#capabilities);
     this.#capabilities = next;
@@ -1250,9 +1392,12 @@ export class AcpSession implements Session {
     // ACP has no turn ids: a turn is its position in this session's thread.
     const native: NativeRef = { id: null, strength: "none", ordinal };
     const id = deriveId({ kind: "turn", native, identityVersion: ACP_IDENTITY_VERSION, scope: `${this.id}/${thread.thread.id}` });
+    const envelope = { threadId: thread.thread.id, turnId: id, ...(host.hostTag === undefined ? {} : { hostTag: host.hostTag }) };
     const turn: TurnState = {
       id,
       threadId: thread.thread.id,
+      idScope: id,
+      itemTurnId: id,
       hostTag: host.hostTag,
       policy: host.policy,
       settled: false,
@@ -1266,10 +1411,11 @@ export class AcpSession implements Session {
       userMessages: new Map(),
       nextItemOrdinal: 1,
       nextRequestOrdinal: 0,
+      send: (body) => this.#emit(body, envelope),
+      holds: () => envelope,
     };
     thread.active = turn;
     this.#turnsById.set(id, turn);
-    const envelope = this.#turnEnvelope(turn);
     this.#emit(
       {
         type: "turn.upsert",
@@ -1302,22 +1448,10 @@ export class AcpSession implements Session {
     if (turn.settled) return;
     turn.settled = true;
     const envelope = this.#turnEnvelope(turn);
-    const itemStatus = status === "completed" ? "completed" : status;
-    this.#endMessages(turn);
-    for (const tool of turn.tools.values()) {
-      if (tool.settled) continue;
-      tool.settled = true;
-      tool.status = itemStatus;
-      this.#emit({ type: "item.upsert", item: { id: tool.itemId, status: itemStatus } }, envelope);
-      // A subagent whose call the turn cut off ends with it.
-      for (const launch of tool.launches) this.#settleLaunch(launch, { status: itemStatus });
-    }
-    for (const plan of turn.plans.values()) {
-      if (plan.settled) continue;
-      plan.settled = true;
-      this.#emit({ type: "item.upsert", item: { id: plan.itemId, status: itemStatus } }, envelope);
-    }
-    for (const pending of [...this.#requests.values()]) if (pending.turnId === turn.id && !pending.resolved) this.#abandon(pending);
+    this.#closeTranscript(turn, status);
+    // A subtask runs inside its parent's turn: it ends with it at the latest. A child session may outlive the turn.
+    for (const child of [...this.#childByKey.values()]) if (child.endsWithTurn && child.owner === turn) this.#endChild(child, { status });
+    for (const pending of [...this.#requests.values()]) if (pending.turnId === turn.id && pending.childKey === undefined && !pending.resolved) this.#abandon(pending);
     this.#emit({ type: "turn.upsert", turn: { id: turn.id, status, completedAt: new Date().toISOString(), ...(failure === undefined ? {} : { failure }) } }, envelope);
     this.#emit({ type: "turn.terminal", turnId: turn.id, status, ...(failure === undefined ? {} : { failure }), threadDisposition: disposition }, envelope);
   }
@@ -1329,21 +1463,45 @@ export class AcpSession implements Session {
     this.#settle(turn, outcome.status, outcome.failure);
   }
 
-  #itemId(turn: TurnState, native: NativeRef): string {
-    return deriveId({ kind: "item", native, identityVersion: ACP_IDENTITY_VERSION, scope: turn.id });
+  #itemId(transcript: Transcript, native: NativeRef): string {
+    return deriveId({ kind: "item", native, identityVersion: ACP_IDENTITY_VERSION, scope: transcript.idScope });
   }
 
-  /** Settles every message of the turn: ACP has no end-of-message signal, so the next other update, or the turn's end, ends them. */
-  #endMessages(turn: TurnState, except?: string): void {
-    for (const [key, message] of turn.messages) {
+  /** The turn an item of a transcript names when it opens: a turn's own; a subagent's child scope sets its own. */
+  #itemTurn(transcript: Transcript): { turnId?: string } {
+    return transcript.itemTurnId === undefined ? {} : { turnId: transcript.itemTurnId };
+  }
+
+  /** Settles every message of a transcript: ACP has no end-of-message signal, so the next other update of that transcript, or its end, ends them. */
+  #endMessages(transcript: Transcript, except?: string): void {
+    for (const [key, message] of transcript.messages) {
       if (key === except || message.settled) continue;
       message.settled = true;
-      this.#emit({ type: "item.upsert", item: { id: message.itemId, status: "completed", [message.field]: message.text } }, this.#turnEnvelope(turn));
+      transcript.send({ type: "item.upsert", item: { id: message.itemId, status: "completed", [message.field]: message.text } });
     }
-    if (except === undefined || except !== turn.anonymousRun) turn.anonymousRun = undefined;
+    if (except === undefined || except !== transcript.anonymousRun) transcript.anonymousRun = undefined;
   }
 
-  #message(turn: TurnState, kind: "assistant_message" | "reasoning", messageId: string | null | undefined): { key: string; message: MessageState | undefined; native: NativeRef } {
+  /** Ends what a transcript left open: its messages complete, its tool calls and plans take `status`. A call that ends can no longer prove a spawn. */
+  #closeTranscript(transcript: Transcript, status: ItemStatus): void {
+    this.#endMessages(transcript);
+    for (const tool of transcript.tools.values()) {
+      if (tool.settled) continue;
+      tool.settled = true;
+      tool.status = status;
+      transcript.send({ type: "item.upsert", item: { id: tool.itemId, status } });
+      // A subagent the call launched ends with it when its transcript ends with the call still open.
+      for (const launch of tool.launches) this.#settleLaunch(launch, { status });
+      this.#callEnded(transcript, tool.toolCallId);
+    }
+    for (const plan of transcript.plans.values()) {
+      if (plan.settled) continue;
+      plan.settled = true;
+      transcript.send({ type: "item.upsert", item: { id: plan.itemId, status } });
+    }
+  }
+
+  #message(turn: Transcript, kind: "assistant_message" | "reasoning", messageId: string | null | undefined): { key: string; message: MessageState | undefined; native: NativeRef } {
     const label = kind === "assistant_message" ? "agent_message" : "agent_thought";
     if (messageId !== null && messageId !== undefined && messageId !== "") {
       // Message ids are unique per message type, so the type goes into the reference.
@@ -1360,41 +1518,39 @@ export class AcpSession implements Session {
     return { key: `${label}#${ordinal}`, message: undefined, native: { id: null, strength: "none", ordinal } };
   }
 
-  #messageChunk(turn: TurnState, kind: "assistant_message" | "reasoning", messageId: string | null | undefined, text: string): void {
-    const { key, message, native } = this.#message(turn, kind, messageId);
-    this.#endMessages(turn, key);
-    if (messageId === null || messageId === undefined || messageId === "") turn.anonymousRun = key;
-    const envelope = this.#turnEnvelope(turn);
+  #messageChunk(transcript: Transcript, kind: "assistant_message" | "reasoning", messageId: string | null | undefined, text: string): void {
+    const { key, message, native } = this.#message(transcript, kind, messageId);
+    this.#endMessages(transcript, key);
+    if (messageId === null || messageId === undefined || messageId === "") transcript.anonymousRun = key;
     const field = kind === "assistant_message" ? "text" : "reasoning";
     if (message === undefined) {
-      const itemId = this.#itemId(turn, native);
-      turn.messages.set(key, { itemId, field, text, settled: false });
-      this.#emit({ type: "item.upsert", item: { id: itemId, kind, native, status: "running", turnId: turn.id, [field]: text } }, envelope);
+      const itemId = this.#itemId(transcript, native);
+      transcript.messages.set(key, { itemId, field, text, settled: false });
+      transcript.send({ type: "item.upsert", item: { id: itemId, kind, native, status: "running", ...this.#itemTurn(transcript), [field]: text } });
       return;
     }
     message.text += text;
     // A chunk after the message settled is an upsert of its whole text, never a delta.
-    if (message.settled) this.#emit({ type: "item.upsert", item: { id: message.itemId, [field]: message.text } }, envelope);
-    else this.#emit({ type: "item.delta", itemId: message.itemId, field, chunk: text }, envelope);
+    if (message.settled) transcript.send({ type: "item.upsert", item: { id: message.itemId, [field]: message.text } });
+    else transcript.send({ type: "item.delta", itemId: message.itemId, field, chunk: text });
   }
 
   /** v2 whole-message upsert: its content replaces what the chunks built, and the message is complete. */
-  #wholeMessage(turn: TurnState, kind: "assistant_message" | "reasoning", messageId: string, content: Array<V2.ContentBlock> | null | undefined): void {
-    const { key, message, native } = this.#message(turn, kind, messageId);
-    this.#endMessages(turn, key);
-    const envelope = this.#turnEnvelope(turn);
+  #wholeMessage(transcript: Transcript, kind: "assistant_message" | "reasoning", messageId: string, content: Array<V2.ContentBlock> | null | undefined): void {
+    const { key, message, native } = this.#message(transcript, kind, messageId);
+    this.#endMessages(transcript, key);
     const field = kind === "assistant_message" ? "text" : "reasoning";
     const text = content === undefined ? message?.text ?? "" : contentText(content);
     if (message === undefined) {
-      const itemId = this.#itemId(turn, native);
-      turn.messages.set(key, { itemId, field, text, settled: true });
-      this.#emit({ type: "item.upsert", item: { id: itemId, kind, native, status: "completed", turnId: turn.id, [field]: text } }, envelope);
+      const itemId = this.#itemId(transcript, native);
+      transcript.messages.set(key, { itemId, field, text, settled: true });
+      transcript.send({ type: "item.upsert", item: { id: itemId, kind, native, status: "completed", ...this.#itemTurn(transcript), [field]: text } });
       return;
     }
     message.text = text;
     const settles = !message.settled;
     message.settled = true;
-    this.#emit({ type: "item.upsert", item: { id: message.itemId, [field]: text, ...(settles ? { status: "completed" } : {}) } }, envelope);
+    transcript.send({ type: "item.upsert", item: { id: message.itemId, [field]: text, ...(settles ? { status: "completed" } : {}) } });
   }
 
   /** The item's `tool` field, whole: an ARI patch replaces it, so it always carries the stored input and result. */
@@ -1407,12 +1563,11 @@ export class AcpSession implements Session {
    * it, a value replaces it, and `[]` clears a collection. A v1 update arrives here without its `null` fields
    * (`v1ToolUpdate`), so under v1 only a value or `[]` changes anything.
    */
-  #tool(turn: TurnState, update: AcpToolCall, appendContent?: ToolCallContent): void {
-    this.#endMessages(turn);
-    const envelope = this.#turnEnvelope(turn);
+  #tool(transcript: Transcript, update: AcpToolCall, appendContent?: ToolCallContent): void {
+    this.#endMessages(transcript);
     const limit = this.#input.payloadLimits?.maxToolOutputBytes;
     const withDiffs = this.#input.emitDiffs !== false;
-    let tool = turn.tools.get(update.toolCallId);
+    let tool = transcript.tools.get(update.toolCallId);
     const content = appendContent !== undefined ? [...(tool?.content ?? []), appendContent] : update.content === undefined ? (tool?.content ?? []) : (update.content ?? []);
     const rawOutput = update.rawOutput === undefined ? tool?.rawOutput : (update.rawOutput ?? undefined);
     const outputText = rawOutput === undefined ? toolContentText(content) : typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput);
@@ -1420,12 +1575,12 @@ export class AcpSession implements Session {
     const changes = toolFileChanges(content, withDiffs);
     const paths = update.locations === undefined ? undefined : (update.locations ?? []).map((location) => location.path);
     if (tool === undefined) {
-      const kind = toolItemKind(update.kind);
       const native = strong(update.toolCallId);
       const status = toolItemStatus(update.status);
       tool = {
-        itemId: this.#itemId(turn, native),
-        kind,
+        toolCallId: update.toolCallId,
+        itemId: this.#itemId(transcript, native),
+        kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
         nativeName: update.name ?? undefined,
         meta: update._meta ?? undefined,
@@ -1439,16 +1594,17 @@ export class AcpSession implements Session {
         settled: TERMINAL_ITEM_STATUSES.has(status),
         launches: [],
       };
-      turn.tools.set(update.toolCallId, tool);
-      this.#emit(
-        {
+      // A call the flavor knows spawns a subagent is a spawn item.
+      if (this.#spawnOf(tool) !== undefined) tool.kind = "subagent_spawn";
+      transcript.tools.set(update.toolCallId, tool);
+      transcript.send({
           type: "item.upsert",
           item: {
             id: tool.itemId,
-            kind,
+            kind: tool.kind,
             native,
             status,
-            turnId: turn.id,
+            ...this.#itemTurn(transcript),
             ...(update.title === undefined || update.title === null ? {} : { title: update.title }),
             tool: this.#toolInvocation(tool),
             ...(output.text === "" ? {} : { output: output.text }),
@@ -1456,12 +1612,12 @@ export class AcpSession implements Session {
             ...(paths === undefined || paths.length === 0 ? {} : { paths }),
             ...(changes.length === 0 ? {} : { changes }),
           },
-        },
-        envelope,
-      );
-      this.#launches(turn, tool, outputText);
+        });
+      this.#launches(transcript, tool);
+      this.#afterTool(transcript, tool, tool.settled);
       return;
     }
+    const wasSettled = tool.settled;
     const patch: ItemPatch = { id: tool.itemId };
     let toolChanged = false;
     if (update.title !== undefined) {
@@ -1502,18 +1658,26 @@ export class AcpSession implements Session {
       tool.status = status;
       tool.settled = TERMINAL_ITEM_STATUSES.has(status);
     }
-    if (Object.keys(patch).length > 1) this.#emit({ type: "item.upsert", item: patch }, envelope);
-    this.#launches(turn, tool, outputText);
+    if (Object.keys(patch).length > 1) transcript.send({ type: "item.upsert", item: patch });
+    this.#launches(transcript, tool);
+    this.#afterTool(transcript, tool, tool.settled && !wasSettled);
+  }
+
+  /** A tool call as a flavor reads it. */
+  #toolView(tool: ToolState): AcpToolCallView {
+    const text = toolContentText(tool.content);
+    const output = tool.rawOutput === undefined ? text : typeof tool.rawOutput === "string" ? tool.rawOutput : JSON.stringify(tool.rawOutput);
+    return { toolCallId: tool.toolCallId, name: tool.nativeName, title: tool.name, status: tool.status, input: tool.input, rawOutput: tool.rawOutput, output, text, meta: tool.meta };
   }
 
   /**
    * The subagents a tool call launched, as the flavor reads them (`AcpSubagentReader`). A launch opens under the
    * call once the call runs or completes, and settles once the reader gives its outcome.
    */
-  #launches(turn: TurnState, tool: ToolState, output: string): void {
+  #launches(transcript: Transcript, tool: ToolState): void {
     const read = this.#settings.subagents;
     if (read === undefined) return;
-    const launches = read({ name: tool.nativeName, status: tool.status, input: tool.input, rawOutput: tool.rawOutput, output, meta: tool.meta }) ?? [];
+    const launches = read(this.#toolView(tool)) ?? [];
     const launched = tool.status === "running" || tool.status === "waiting" || tool.status === "completed";
     for (const [index, launch] of launches.entries()) {
       let opened = tool.launches[index];
@@ -1528,7 +1692,7 @@ export class AcpSession implements Session {
           ...(launch.prompt === undefined ? {} : { prompt: launch.prompt }),
           startedAt: new Date().toISOString(),
         };
-        opened = { scope: this.#children.open({ parentScope: this.#turnEnvelope(turn), spawnItemId: tool.itemId, subagent }), settled: false };
+        opened = { scope: this.#children.open({ parentScope: transcript.holds(), spawnItemId: tool.itemId, subagent }), settled: false };
         tool.launches.push(opened);
       }
       if (launch.outcome !== undefined) this.#settleLaunch(opened, launch.outcome);
@@ -1581,25 +1745,24 @@ export class AcpSession implements Session {
     this.#emit({ type: "item.upsert", item: { id: message.itemId, text } }, envelope);
   }
 
-  #plan(turn: TurnState, planId: string | null, kind: "todo_list" | "proposed_plan", payload: { todos?: ReturnType<typeof todos>; plan?: string }, removed = false): void {
-    this.#endMessages(turn);
-    const envelope = this.#turnEnvelope(turn);
+  #plan(transcript: Transcript, planId: string | null, kind: "todo_list" | "proposed_plan", payload: { todos?: ReturnType<typeof todos>; plan?: string }, removed = false): void {
+    this.#endMessages(transcript);
     const key = planId ?? "";
-    let plan = turn.plans.get(key);
+    let plan = transcript.plans.get(key);
     if (plan === undefined) {
       if (removed) return;
-      const native: NativeRef = planId === null ? { id: null, strength: "none", ordinal: turn.nextItemOrdinal++ } : { id: planId, strength: "weak", fingerprint: "plan" };
-      plan = { itemId: this.#itemId(turn, native), settled: false };
-      turn.plans.set(key, plan);
-      this.#emit({ type: "item.upsert", item: { id: plan.itemId, kind, native, status: "running", turnId: turn.id, ...payload } }, envelope);
+      const native: NativeRef = planId === null ? { id: null, strength: "none", ordinal: transcript.nextItemOrdinal++ } : { id: planId, strength: "weak", fingerprint: "plan" };
+      plan = { itemId: this.#itemId(transcript, native), settled: false };
+      transcript.plans.set(key, plan);
+      transcript.send({ type: "item.upsert", item: { id: plan.itemId, kind, native, status: "running", ...this.#itemTurn(transcript), ...payload } });
       return;
     }
     if (removed && !plan.settled) {
       plan.settled = true;
-      this.#emit({ type: "item.upsert", item: { id: plan.itemId, status: "cancelled" } }, envelope);
+      transcript.send({ type: "item.upsert", item: { id: plan.itemId, status: "cancelled" } });
       return;
     }
-    this.#emit({ type: "item.upsert", item: { id: plan.itemId, ...payload } }, envelope);
+    transcript.send({ type: "item.upsert", item: { id: plan.itemId, ...payload } });
   }
 
   #passMeta(meta: unknown, method: string, source: string, nativeSessionId?: string, extra: { updateKind?: string; nativeEntityId?: string; threadId?: string; turnId?: string } = {}): void {
@@ -1638,13 +1801,16 @@ export class AcpSession implements Session {
       if (pending !== undefined && !pending.resolved) this.#abandon(pending);
       return;
     }
+    // An agent's own notification can report a subagent (Grok's `subagent_spawned` and `subagent_finished`); it still reaches the host as it came.
+    const notice = this.#dialect.notice?.(method, params);
+    if (notice !== undefined) this.#onChildNotice(notice);
     if (method.startsWith("_")) {
       const sessionId = (params as { sessionId?: unknown } | null)?.sessionId;
       this.#passUpdate(typeof sessionId === "string" ? sessionId : "", { extensionNotification: method, params }, {});
     }
   }
 
-  #onUpdate(version: AcpVersion, params: V1.SessionNotification | V2.UpdateSessionNotification): void {
+  #onUpdate(version: AcpVersion, params: SessionParams): void {
     const held = this.#resumed.get(params.sessionId);
     if (held !== undefined) {
       held.push(params);
@@ -1659,19 +1825,28 @@ export class AcpSession implements Session {
     }
     const threadId = this.#threadsByNative.get(params.sessionId);
     const thread = threadId === undefined ? undefined : this.#threads.get(threadId);
+    if (thread === undefined) {
+      // A session this ARI session does not hold: a subagent's child session, or one the driver passes on.
+      this.#onOtherSession(version, params);
+      return;
+    }
+    // A frame of a subtask that runs inside this session goes to the subtask, before the session's own text can take it.
+    const subtask = this.#replaying.has(params.sessionId) ? undefined : this.#dialect.frameChild?.(params.update);
+    if (subtask !== undefined) {
+      this.#onChildFrame(version, this.#subtask(thread, subtask), params);
+      return;
+    }
     const update = params.update as { sessionUpdate: string; _meta?: unknown; toolCallId?: unknown; messageId?: unknown };
-    const turn = thread?.active;
-    const envelope = turn !== undefined ? this.#turnEnvelope(turn) : thread !== undefined ? { threadId: thread.thread.id } : {};
+    const turn = thread.active;
+    const envelope = turn !== undefined ? this.#turnEnvelope(turn) : { threadId: thread.thread.id };
     const entity = typeof update.toolCallId === "string" ? update.toolCallId : typeof update.messageId === "string" ? update.messageId : undefined;
     this.#passMeta(params._meta, "session/update", "params", params.sessionId, { updateKind: update.sessionUpdate, ...envelope });
     this.#passMeta(update._meta, "session/update", "update", params.sessionId, { updateKind: update.sessionUpdate, ...(entity === undefined ? {} : { nativeEntityId: entity }), ...envelope });
-    if (thread === undefined) {
-      // A session this ARI session does not hold, such as an agent's child session.
-      this.#passUpdate(params.sessionId, params.update, {});
+    // History the agent replays for session/load is not live output. A child it announces is remembered, so the child's replayed frames stay history too.
+    if (this.#replaying.has(params.sessionId)) {
+      if (update.sessionUpdate === "subagent_update") this.#remember(params.sessionId, params.update as SubagentUpdate);
       return;
     }
-    // History the agent replays for session/load is not live output.
-    if (this.#replaying.has(params.sessionId)) return;
 
     switch (update.sessionUpdate) {
       case "user_message_chunk":
@@ -1708,6 +1883,10 @@ export class AcpSession implements Session {
           return;
         }
         break;
+      case "subagent_update":
+        // A child session this session owns, announced or patched; one a replay announces is history.
+        this.#onSubagentUpdate(params.sessionId, params.update as SubagentUpdate);
+        return;
       default:
         break;
     }
@@ -1809,6 +1988,408 @@ export class AcpSession implements Session {
     }
   }
 
+  // Subagents.
+
+  get #dialect(): AcpChildTranscripts {
+    return this.#settings.childTranscripts ?? {};
+  }
+
+  /** A frame of a session this ARI session does not hold: a subagent's, one waiting for the spawn call that names it, or one passed on as it came. */
+  #onOtherSession(version: AcpVersion, params: SessionParams): void {
+    const sessionId = params.sessionId;
+    if (this.#replaying.has(sessionId)) {
+      // A session the agent loads before its thread is registered: its frames pass on as they came, and a child it announces is remembered.
+      if ((params.update as { sessionUpdate?: unknown }).sessionUpdate === "subagent_update") this.#remember(sessionId, params.update as SubagentUpdate);
+      this.#passOn(params);
+      return;
+    }
+    const known = this.#sessionChild(sessionId);
+    if (known !== undefined || this.#replayedChildren.has(sessionId)) {
+      const root = this.#rootNativeOf(sessionId);
+      const held = root === undefined ? undefined : this.#resumed.get(root);
+      if (held !== undefined) {
+        held.push(params);
+        return;
+      }
+      if (root !== undefined && this.#replaying.has(root)) {
+        // A child's history, replayed with its root's: not live output either.
+        if ((params.update as { sessionUpdate?: unknown }).sessionUpdate === "subagent_update") this.#remember(sessionId, params.update as SubagentUpdate);
+        return;
+      }
+      const child = known ?? this.#revive(sessionId);
+      if (child !== undefined) {
+        this.#onChildFrame(version, child, params);
+        return;
+      }
+    }
+    if (this.#dialect.lateChildSessions === true && !this.#unboundPassed.has(sessionId)) {
+      const waiting = this.#unbound.get(sessionId) ?? [];
+      waiting.push(params);
+      this.#unbound.set(sessionId, waiting);
+      if (waiting.length <= MAX_PENDING_CHILD_EVENTS) return;
+      // Past the bound, nothing named the session: its frames pass on, none lost.
+      this.#unbound.delete(sessionId);
+      this.#unboundPassed.add(sessionId);
+      for (const frame of waiting) this.#passOn(frame);
+      return;
+    }
+    this.#passOn(params);
+  }
+
+  /** Passes a frame of a session the driver does not hold on as it came, with its `_meta`. */
+  #passOn(params: SessionParams): void {
+    const update = params.update as { sessionUpdate: string; _meta?: unknown; toolCallId?: unknown; messageId?: unknown };
+    const entity = typeof update.toolCallId === "string" ? update.toolCallId : typeof update.messageId === "string" ? update.messageId : undefined;
+    this.#passMeta(params._meta, "session/update", "params", params.sessionId, { updateKind: update.sessionUpdate });
+    this.#passMeta(update._meta, "session/update", "update", params.sessionId, { updateKind: update.sessionUpdate, ...(entity === undefined ? {} : { nativeEntityId: entity }) });
+    this.#passUpdate(params.sessionId, params.update, {});
+  }
+
+  /** Frames still waiting for a spawn call to name their session pass on: the session ends. */
+  #passOnUnbound(): void {
+    for (const frames of this.#unbound.values()) for (const frame of frames) this.#passOn(frame);
+    this.#unbound.clear();
+  }
+
+  /** The native id of the root session a session belongs to: its own for a held one, else its parent's, up the tree. */
+  #rootNativeOf(sessionId: string): string | undefined {
+    let id = sessionId;
+    for (let depth = 0; depth < 64; depth += 1) {
+      if (this.#threadsByNative.has(id) || this.#replaying.has(id) || this.#resumed.has(id)) return id;
+      const child = this.#sessionChild(id);
+      if (child !== undefined) return this.#threads.get(child.threadId)?.nativeId;
+      const replayed = this.#replayedChildren.get(id);
+      if (replayed === undefined) return undefined;
+      id = replayed.ownerSessionId;
+    }
+    return undefined;
+  }
+
+  /** The subagent whose frames carry `sessionId` as their own session. */
+  #sessionChild(sessionId: string): ChildState | undefined {
+    const child = this.#childByKey.get(sessionId);
+    return child?.ownSession === true ? child : undefined;
+  }
+
+  /** A child session a replay announced: remembered, not shown, since the replay is history. */
+  #remember(ownerSessionId: string, update: SubagentUpdate): void {
+    if (this.#childByKey.has(update.sessionId)) return;
+    const name = typeof update.title === "string" ? update.title : this.#replayedChildren.get(update.sessionId)?.name;
+    this.#replayedChildren.set(update.sessionId, { ownerSessionId, name });
+  }
+
+  /** A child a replay announced works on live: it goes under its parent, unlinked, since no call of this session spawned it. */
+  #revive(sessionId: string): ChildState | undefined {
+    const replayed = this.#replayedChildren.get(sessionId);
+    if (replayed === undefined) return undefined;
+    const child = this.#announce(replayed.ownerSessionId, sessionId, { name: replayed.name, status: "pending", proof: "none" });
+    if (child !== undefined) this.#replayedChildren.delete(sessionId);
+    return child;
+  }
+
+  /** The session that owns a child: its thread, the transcript a spawn call of it is in, and where the child goes. */
+  #ownerOf(sessionId: string): { threadId: string; transcript: Transcript | undefined; holds: TurnPlace | ChildScope } | undefined {
+    const threadId = this.#threadsByNative.get(sessionId);
+    const thread = threadId === undefined ? undefined : this.#threads.get(threadId);
+    if (thread !== undefined) {
+      const turn = thread.active;
+      return { threadId: thread.thread.id, transcript: turn, holds: turn === undefined ? { threadId: thread.thread.id } : this.#turnEnvelope(turn) };
+    }
+    const child = this.#sessionChild(sessionId) ?? this.#revive(sessionId);
+    return child === undefined ? undefined : { threadId: child.threadId, transcript: child.transcript, holds: child.scope };
+  }
+
+  /**
+   * A child session `ownerSessionId` owns. How a call can prove it spawned
+   * the child: `reference`, a `session` reference from a call open now;
+   * `named`, a flavor's spawn call that names it; `none`, no call.
+   */
+  #announce(ownerSessionId: string, key: string, info: { name: string | undefined; status: SubagentStatus; proof: "reference" | "named" | "none" }): ChildState | undefined {
+    const owner = this.#ownerOf(ownerSessionId);
+    if (owner === undefined) return undefined;
+    return this.#openChild({ key, ownSession: true, threadId: owner.threadId, owner: owner.transcript, holds: owner.holds, name: info.name, status: info.status, proof: info.proof, record: true });
+  }
+
+  /** Opens a subagent's transcript and child scope, then applies the frames of its session that waited for it. */
+  #openChild(input: {
+    key: string;
+    ownSession: boolean;
+    threadId: string;
+    owner: Transcript | undefined;
+    holds: TurnPlace | ChildScope;
+    name?: string | undefined;
+    prompt?: string | undefined;
+    status: SubagentStatus;
+    proof: "reference" | "named" | "none";
+    /** Whether its record goes out now; a subtask seen before its spawn call waits for the call's name and prompt. */
+    record: boolean;
+    spawnItemId?: string;
+  }): ChildState {
+    const candidates = input.proof === "reference" ? new Set([...(input.owner?.tools.values() ?? [])].filter((tool) => !tool.settled).map((tool) => tool.toolCallId)) : undefined;
+    const idScope = `${input.threadId}/subagent:${input.key}`;
+    let child: ChildState | undefined;
+    const transcript: Transcript = {
+      threadId: input.threadId,
+      idScope,
+      itemTurnId: undefined,
+      messages: new Map(),
+      anonymousRun: undefined,
+      tools: new Map(),
+      plans: new Map(),
+      nextItemOrdinal: 1,
+      send: (body) => this.#children.place(child!.scope, body),
+      holds: () => child!.scope,
+    };
+    const subagentId = deriveId({ kind: "subagent", native: strong(input.key), identityVersion: ACP_IDENTITY_VERSION, scope: input.threadId });
+    const opened: Omit<ChildState, "scope"> = {
+      key: input.key,
+      ownSession: input.ownSession,
+      threadId: input.threadId,
+      subagentId,
+      owner: input.owner,
+      transcript,
+      candidates,
+      endsWithTurn: !input.ownSession,
+      status: input.status,
+      name: input.name,
+      prompt: input.prompt,
+      startedAt: new Date().toISOString(),
+      nextRequestOrdinal: 0,
+    };
+    const scope = this.#children.open({
+      parentScope: input.holds,
+      nativeChildKey: input.key,
+      ...(input.spawnItemId === undefined ? {} : { spawnItemId: input.spawnItemId }),
+      ...(input.record ? { subagent: this.#record(opened) } : {}),
+    });
+    child = { ...opened, scope };
+    this.#childByKey.set(input.key, child);
+    // No call can prove it (none was open when it was announced, or its parent runs no turn): it goes out unlinked now.
+    if (input.spawnItemId === undefined && (input.proof === "none" || input.owner === undefined || candidates?.size === 0)) this.#children.release(scope);
+    const waiting = this.#unbound.get(input.key);
+    if (waiting !== undefined) {
+      this.#unbound.delete(input.key);
+      const version = this.#current?.version ?? this.#settings.maxProtocolVersion;
+      for (const params of waiting) this.#onUpdate(version, params);
+    }
+    return child;
+  }
+
+  /** The subagent a subtask's frame belongs to; its first frame opens it when that comes before its spawn call. */
+  #subtask(thread: ThreadState, key: string): ChildState {
+    const known = this.#childByKey.get(key);
+    if (known !== undefined) return known;
+    const turn = thread.active;
+    return this.#openChild({ key, ownSession: false, threadId: thread.thread.id, owner: turn, holds: turn === undefined ? { threadId: thread.thread.id } : this.#turnEnvelope(turn), status: "running", proof: "named", record: false });
+  }
+
+  /** One frame of a subagent's own transcript. */
+  #onChildFrame(version: AcpVersion, child: ChildState, params: SessionParams): void {
+    const update = params.update as { sessionUpdate: string; _meta?: unknown; toolCallId?: unknown; messageId?: unknown };
+    const place = child.scope.place;
+    const envelope = { threadId: place.threadId, ...(place.turnId === undefined ? {} : { turnId: place.turnId }) };
+    const entity = typeof update.toolCallId === "string" ? update.toolCallId : typeof update.messageId === "string" ? update.messageId : undefined;
+    this.#passMeta(params._meta, "session/update", "params", params.sessionId, { updateKind: update.sessionUpdate, ...envelope });
+    this.#passMeta(update._meta, "session/update", "update", params.sessionId, { updateKind: update.sessionUpdate, ...(entity === undefined ? {} : { nativeEntityId: entity }), ...envelope });
+    // A frame that names the call that gave the child its work proves that call spawned it, when the flavor reads the call as a spawn.
+    const callId = this.#dialect.frameSpawnCall?.(params.update);
+    const call = callId === undefined ? undefined : child.owner?.tools.get(callId);
+    const spawn = call === undefined ? undefined : this.#spawnOf(call);
+    if (call !== undefined && spawn !== undefined) this.#link(child, call, spawn);
+    const transcript = child.transcript;
+    switch (update.sessionUpdate) {
+      case "subagent_update":
+        if (!child.ownSession) break;
+        this.#onSubagentUpdate(params.sessionId, params.update as SubagentUpdate);
+        return;
+      case "state_update":
+        if (version !== 2) break;
+        this.#childState(child, params.update as ChildStateUpdate);
+        return;
+      case "user_message_chunk":
+      case "user_message":
+        // The message that gives the child its work: the spawn call's input holds it, and it is not the user's.
+        return;
+      case "agent_message_chunk":
+      case "agent_thought_chunk": {
+        this.#childWorks(child);
+        const chunk = params.update as V1.ContentChunk | V2.ContentChunk;
+        this.#messageChunk(transcript, update.sessionUpdate === "agent_message_chunk" ? "assistant_message" : "reasoning", chunk.messageId, contentText([chunk.content]));
+        return;
+      }
+      case "agent_message":
+      case "agent_thought": {
+        this.#childWorks(child);
+        const message = params.update as V2.AgentMessage;
+        this.#wholeMessage(transcript, update.sessionUpdate === "agent_message" ? "assistant_message" : "reasoning", message.messageId, message.content);
+        return;
+      }
+      case "tool_call":
+      case "tool_call_update":
+        this.#childWorks(child);
+        this.#tool(transcript, version === 1 ? v1ToolUpdate(params.update as AcpToolCall) : (params.update as AcpToolCall));
+        return;
+      case "tool_call_content_chunk": {
+        this.#childWorks(child);
+        const chunk = params.update as V2.ToolCallContentChunk;
+        this.#tool(transcript, { toolCallId: chunk.toolCallId }, chunk.content as ToolCallContent);
+        return;
+      }
+      case "plan":
+        this.#plan(transcript, null, "todo_list", { todos: todos((params.update as V1.Plan).entries) });
+        return;
+      case "plan_update": {
+        const plan = (params.update as V1.PlanUpdate | V2.PlanUpdate).plan as { type?: string; planId?: string; entries?: V2.PlanEntry[]; content?: string };
+        if (plan.type === "markdown") this.#plan(transcript, plan.planId ?? null, "proposed_plan", { plan: plan.content ?? "" });
+        else this.#plan(transcript, plan.planId ?? null, "todo_list", { todos: todos(plan.entries ?? []) });
+        return;
+      }
+      case "plan_removed":
+        this.#plan(transcript, (params.update as { planId?: string }).planId ?? null, "todo_list", {}, true);
+        return;
+      default:
+        break;
+    }
+    this.#passUpdate(params.sessionId, params.update, envelope);
+  }
+
+  /** ACP's `subagent_update` on `ownerSessionId`: the first for a child announces it, and every one patches its label and state. */
+  #onSubagentUpdate(ownerSessionId: string, update: SubagentUpdate): void {
+    const title = typeof update.title === "string" ? update.title : undefined;
+    let child = this.#sessionChild(update.sessionId) ?? this.#revive(update.sessionId);
+    if (child === undefined) {
+      child = this.#announce(ownerSessionId, update.sessionId, { name: title, status: childStatusOf(update.state) ?? "pending", proof: "reference" });
+      if (child === undefined) return;
+    } else if (title !== undefined && title !== child.name) {
+      child.name = title;
+      if (child.scope.subagentId !== undefined) this.#emit({ type: "subagent.upsert", subagent: { id: child.subagentId, name: title } }, child.scope.place);
+    }
+    if (update.state !== undefined && update.state !== null) this.#childState(child, update.state as ChildStateUpdate);
+  }
+
+  /** A flavor's notification of a child: one its owner spawned, or one that ended. */
+  #onChildNotice(notice: AcpChildNotice): void {
+    let child = this.#childByKey.get(notice.childKey);
+    if (child === undefined) {
+      const root = this.#rootNativeOf(notice.ownerSessionId);
+      if (root !== undefined && (this.#replaying.has(root) || this.#resumed.has(root))) return;
+      child = this.#announce(notice.ownerSessionId, notice.childKey, { name: notice.kind === "spawned" ? notice.name : undefined, status: "running", proof: "named" });
+      if (child === undefined) return;
+    }
+    if (notice.kind === "ended") this.#endChild(child, notice.outcome);
+  }
+
+  /** A child's own state: running or waiting while it works, idle when its work ended. Each state comes twice on v2 (the child's and its parent's copy); the second changes nothing. */
+  #childState(child: ChildState, state: ChildStateUpdate): void {
+    const status = childStatusOf(state);
+    if (status !== undefined) {
+      this.#childStatus(child, status);
+      return;
+    }
+    if (state.state !== "idle") return;
+    // An idle child's work ended; it may get more later. ACP's `unknown` state says nothing of how its work went.
+    const outcome = stopOutcome(state.stopReason, state.error);
+    this.#endChild(child, { status: outcome.status, ...(outcome.failure === undefined ? {} : { failure: outcome.failure }) });
+  }
+
+  /** A frame of a child's own work shows it runs: one not yet running, or one that ended and got more work. */
+  #childWorks(child: ChildState): void {
+    if (child.status === "pending" || TERMINAL_ITEM_STATUSES.has(child.status)) this.#childStatus(child, "running");
+  }
+
+  #childStatus(child: ChildState, status: SubagentStatus): void {
+    if (child.status === status) return;
+    const reopened = TERMINAL_ITEM_STATUSES.has(child.status);
+    child.status = status;
+    if (child.scope.subagentId === undefined) return;
+    this.#emit({ type: "subagent.upsert", subagent: { id: child.subagentId, status, ...(reopened ? { completedAt: null, outcome: null } : {}) } }, child.scope.place);
+  }
+
+  /** A child's work ended: what it left open closes, its requests are withdrawn, and its record gets the outcome. */
+  #endChild(child: ChildState, outcome: SubagentOutcome): void {
+    if (TERMINAL_ITEM_STATUSES.has(child.status)) return;
+    child.status = outcome.status;
+    this.#closeTranscript(child.transcript, closedItemStatus(outcome.status));
+    for (const pending of [...this.#requests.values()]) if (pending.childKey === child.key && !pending.resolved) this.#abandon(pending);
+    if (child.scope.subagentId === undefined) this.#children.bind(child.scope, { subagent: this.#record(child) });
+    this.#children.settle(child.scope, outcome);
+  }
+
+  #record(child: Pick<ChildState, "key" | "subagentId" | "status" | "name" | "prompt" | "startedAt">): ChildRecord {
+    return {
+      id: child.subagentId,
+      native: strong(child.key),
+      status: child.status,
+      ...(child.name === undefined ? {} : { name: child.name }),
+      ...(child.prompt === undefined ? {} : { prompt: child.prompt }),
+      startedAt: child.startedAt,
+    };
+  }
+
+  /** The spawn a tool call is, as the flavor reads it. */
+  #spawnOf(tool: ToolState): AcpSpawn | undefined {
+    return this.#dialect.spawnOf?.(this.#toolView(tool));
+  }
+
+  /**
+   * What a tool call's update proves of subagents. A `session` reference
+   * proves the spawn of a child the call's transcript owns, when the call was
+   * open when the child was announced. A flavor's spawn names its child, which
+   * opens here when nothing announced it first, and may end it. A call that
+   * ended can prove no more.
+   */
+  #afterTool(transcript: Transcript, tool: ToolState, ended: boolean): void {
+    for (const key of sessionReferences(tool.content)) {
+      const child = this.#sessionChild(key);
+      if (child !== undefined && child.owner === transcript && child.candidates?.has(tool.toolCallId) === true) this.#link(child, tool, undefined);
+    }
+    const spawn = this.#spawnOf(tool);
+    if (spawn?.childKey !== undefined) {
+      const subtasks = this.#dialect.frameChild !== undefined;
+      const child =
+        this.#childByKey.get(spawn.childKey) ??
+        this.#openChild({
+          key: spawn.childKey,
+          ownSession: !subtasks,
+          threadId: transcript.threadId,
+          owner: transcript,
+          holds: transcript.holds(),
+          name: spawn.name,
+          prompt: spawn.prompt,
+          status: "running",
+          proof: "named",
+          record: true,
+          spawnItemId: tool.itemId,
+        });
+      if (child.owner === transcript) {
+        this.#link(child, tool, spawn);
+        if (spawn.ended !== undefined) this.#endChild(child, spawn.ended);
+      }
+    }
+    if (ended) this.#callEnded(transcript, tool.toolCallId);
+  }
+
+  /** A call proved it spawned a child: the child goes under it, unless an earlier call did already. The call's input gives a record that has none its prompt. */
+  #link(child: ChildState, tool: ToolState, spawn: AcpSpawn | undefined): void {
+    const recorded = child.scope.subagentId !== undefined;
+    if (!recorded) {
+      child.name ??= spawn?.name;
+      child.prompt ??= spawn?.prompt;
+    }
+    this.#children.bind(child.scope, { spawnItemId: tool.itemId, ...(recorded ? {} : { subagent: this.#record(child) }) });
+    if (!recorded || child.scope.spawnItemId !== tool.itemId || spawn?.prompt === undefined || child.prompt !== undefined) return;
+    child.prompt = spawn.prompt;
+    this.#emit({ type: "subagent.upsert", subagent: { id: child.subagentId, prompt: spawn.prompt } }, child.scope.place);
+  }
+
+  /** A call ended: it can no longer prove the spawn of a child announced while it ran. A child that no open call can prove goes out unlinked. */
+  #callEnded(transcript: Transcript, toolCallId: string): void {
+    for (const child of this.#childByKey.values()) {
+      if (child.owner !== transcript || child.candidates?.delete(toolCallId) !== true) continue;
+      if (child.candidates.size === 0) this.#children.release(child.scope);
+    }
+  }
+
   #onRequest(connection: AcpConnection, method: string, params: unknown, context: JsonRpcRequestContext): unknown {
     if (connection !== this.#current) throw new JsonRpcError(-32603, "The session closed this connection");
     if (method === "session/request_permission") return this.#onPermission(connection.version, params as V1.RequestPermissionRequest | V2.RequestPermissionRequest, context);
@@ -1818,9 +2399,12 @@ export class AcpSession implements Session {
 
   #onPermission(version: AcpVersion, params: V1.RequestPermissionRequest | V2.RequestPermissionRequest, context: JsonRpcRequestContext): Promise<V1.RequestPermissionResponse | V2.RequestPermissionResponse> {
     const threadId = this.#threadsByNative.get(params.sessionId);
-    const thread = threadId === undefined ? undefined : this.#threads.get(threadId);
+    // A child session's request is the child's: it names the child's tool call and goes out where the child's items do.
+    const child = threadId === undefined ? this.#sessionChild(params.sessionId) : undefined;
+    const thread = this.#threads.get(threadId ?? child?.threadId ?? "");
     if (thread === undefined) return Promise.resolve(CANCELLED_OUTCOME);
     const turn = thread.active;
+    const transcript: Transcript | undefined = child?.transcript ?? turn;
     let toolCall: AcpToolCall | undefined;
     let command: string[] | undefined;
     let cwd = thread.cwd;
@@ -1837,7 +2421,7 @@ export class AcpSession implements Session {
         if (typeof subject.toolCallId === "string") toolCall = { toolCallId: subject.toolCallId };
       }
     }
-    const known = toolCall === undefined || turn === undefined ? undefined : turn.tools.get(toolCall.toolCallId);
+    const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
     const rawCommand = (toolCall?.rawInput as { command?: unknown } | undefined)?.command;
     if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
     if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
@@ -1845,8 +2429,9 @@ export class AcpSession implements Session {
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
     const kind = toolKind === undefined && knownKind === undefined && command !== undefined ? "command" : requestKindForTool(toolKind ?? knownKind);
     const options = requestOptions(params.options);
-    const scope = turn?.id ?? thread.thread.id;
-    const ordinal = turn === undefined ? 0 : turn.nextRequestOrdinal++;
+    const scope = child?.transcript.idScope ?? turn?.id ?? thread.thread.id;
+    const ordinal = child !== undefined ? child.nextRequestOrdinal++ : turn === undefined ? 0 : turn.nextRequestOrdinal++;
+    const place: { threadId: string; turnId?: string; hostTag?: string } = child !== undefined ? child.scope.place : turn !== undefined ? this.#turnEnvelope(turn) : { threadId: thread.thread.id };
     // ACP permission requests have no id of their own; the tool call they guard and their order identify them.
     const native: NativeRef = { id: toolCall?.toolCallId ?? null, strength: "weak", ordinal };
     const paths = (toolCall?.locations ?? []).map((location) => location.path);
@@ -1854,7 +2439,12 @@ export class AcpSession implements Session {
       id: deriveId({ kind: "request", native, identityVersion: ACP_IDENTITY_VERSION, scope }),
       native,
       kind,
-      origin: { threadId: thread.thread.id, ...(turn === undefined ? {} : { turnId: turn.id }), ...(known === undefined ? {} : { itemId: known.itemId }) },
+      origin: {
+        threadId: thread.thread.id,
+        ...(place.turnId === undefined ? {} : { turnId: place.turnId }),
+        ...(known === undefined ? {} : { itemId: known.itemId }),
+        ...(child === undefined ? {} : { subagentId: child.subagentId }),
+      },
       subject: {
         cwd,
         ...(command === undefined ? {} : { command }),
@@ -1868,7 +2458,7 @@ export class AcpSession implements Session {
       survivesRestart: false,
       status: "pending",
     };
-    const envelope = turn === undefined ? { threadId: thread.thread.id } : this.#turnEnvelope(turn);
+    const envelope = place;
     this.#passMeta(params._meta, "session/request_permission", "params", params.sessionId, envelope);
     for (const option of params.options) this.#passMeta(option._meta, "session/request_permission", "option", params.sessionId, { nativeEntityId: option.optionId, ...envelope });
 
@@ -1883,7 +2473,7 @@ export class AcpSession implements Session {
     }
 
     return new Promise((resolve) => {
-      const pending: PendingRequest = { request, threadId: thread.thread.id, turnId: turn?.id, rpcId: context.id, reply: resolve, inFlight: undefined, resolved: false };
+      const pending: PendingRequest = { request, threadId: thread.thread.id, turnId: place.turnId, rpcId: context.id, reply: resolve, childKey: child?.key, inFlight: undefined, resolved: false };
       this.#requests.set(request.id, pending);
       if (context.id !== null) this.#requestsByRpcId.set(String(context.id), pending);
       context.signal.addEventListener("abort", () => this.#abandon(pending), { once: true });
@@ -1925,6 +2515,7 @@ export class AcpSession implements Session {
       {
         maxProtocolVersion: this.#settings.maxProtocolVersion,
         timeoutMs: this.#input.handshakeTimeoutMs ?? 120_000,
+        ...(this.#settings.advertiseSubagents === false ? { subagents: false } : {}),
         ...(this.#settings.onProtocolAnswer === undefined ? {} : { onAnswer: this.#settings.onProtocolAnswer }),
       },
       {
@@ -1957,6 +2548,9 @@ export class AcpSession implements Session {
       const active = thread.active;
       if (active !== undefined) this.#settle(active, "failed", { class: "transport_error", message, retryable: true }, "broken");
     }
+    // A subagent's work ended with the process; how it went is not known.
+    for (const child of this.#childByKey.values()) this.#endChild(child, { status: "interrupted" });
+    this.#passOnUnbound();
     for (const pending of [...this.#requests.values()]) if (!pending.resolved) this.#abandon(pending);
     this.#emit({ type: "notice", level: "error", code: "acp.agent_exited", text: message });
   }

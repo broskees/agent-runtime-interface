@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Subagents: a child session nests under its `spawn_subagent` call, linked by
+  the child's `_meta.taskCallId` or the call's `subagent_id`, from
+  `subagent_spawned` to `subagent_finished` (`_x.ai/session_notification`).
+  Checked against a live Grok 2.0.9 run.
+
 - Added the grok driver (`ari/drivers/grok`, `ari/meta/grok`): Grok Build's
   CLI as an ACP agent, `grok agent stdio`, with its permission mode on the
   command line.

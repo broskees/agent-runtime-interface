@@ -65,10 +65,15 @@ unlinked. A child's permission request names the child and outlives its
 parent's turn. Kiro's subtasks, which run inside their parent's session, are
 routed by `_meta.kiro.agentSubtaskId` before the parent's text, and nest
 under the `agent-subtask` call. Grok's child sessions nest under their
-`spawn_subagent` call, from `subagent_spawned` to `subagent_finished`. The
-`acp` capabilities now declare `subagents.supported`, `lifecycle` and
-`approvals.fromSubagents`. `ChildScopes.release` lets a driver say that no
-call can prove a waiting child any more.
+`spawn_subagent` call, from `subagent_spawned` to `subagent_finished`. A
+flavor describes such frames with `AcpFlavor.childTranscripts`
+(`AcpChildTranscripts`), beside the launch reader below. The `acp`
+capabilities declare `subagents.supported`, `lifecycle` and
+`approvals.fromSubagents` while the agent can expose child sessions: on v2,
+and on v1 unless the flavor keeps `subagents` out of its `initialize`, as
+Antigravity does (`advertiseSubagents: false`) because its live recordings
+pin its handshake. `ChildScopes.release` lets a driver say that no call can
+prove a waiting child any more.
 
 Cursor. A `task` call's `tool-call-delta` updates carry the subagent's own
 updates (`taskUpdate`). They now fold into the subagent's transcript, with

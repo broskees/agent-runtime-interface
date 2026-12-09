@@ -132,6 +132,7 @@ export type ClaudeQueryOptions = {
   systemPrompt?: ClaudeSystemPrompt;
   settingSources?: Array<"user" | "project" | "local">;
   includePartialMessages?: boolean;
+  forwardSubagentText?: boolean;
   includeHookEvents?: boolean;
   enableFileCheckpointing?: boolean;
   perTaskStopAffordance?: boolean;
@@ -312,6 +313,10 @@ export type ClaudeSdk = {
   readonly query: (params: { prompt: AsyncIterable<ClaudeUserMessage>; options?: ClaudeQueryOptions }) => ClaudeQuery;
   readonly getSessionInfo: (sessionId: string, options?: { dir?: string }) => Promise<ClaudeSessionInfo | undefined>;
   readonly getSessionMessages: (sessionId: string, options?: { dir?: string }) => Promise<ClaudeSessionMessage[]>;
+  /** The agent ids (task ids) of the subagents whose transcripts Claude Code keeps beside a session's. */
+  readonly listSubagents: (sessionId: string, options?: { dir?: string }) => Promise<string[]>;
+  /** A subagent's own transcript; each row's `parent_tool_use_id` is the call that spawned it. */
+  readonly getSubagentMessages: (sessionId: string, agentId: string, options?: { dir?: string }) => Promise<ClaudeSessionMessage[]>;
   readonly listSessions: (options?: { dir?: string; limit?: number; offset?: number }) => Promise<ClaudeSessionInfo[]>;
   readonly deleteSession: (sessionId: string, options?: { dir?: string }) => Promise<void>;
   readonly archiveSession: (sessionId: string, options?: { dir?: string }) => Promise<void>;

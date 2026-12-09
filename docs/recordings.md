@@ -410,6 +410,7 @@ request.
 | claude | `query` | `options.env.ANTHROPIC_API_KEY` | present only when the recorder ran with ANTHROPIC_API_KEY set; a replay has no key, and a recording holds only its placeholder |
 | claude | `query` | `options.pathToClaudeCodeExecutable` | the path of the user's claude, which differs between machines (a replay names /ari-replay/claude); recordings made before the driver ran the user's Claude Code have none |
 | claude | `query` | `options.mcpServersDelivery` | the driver sets it to initialize on every query since it runs the user's Claude Code; recordings made before then have none, and test/drivers/claude/availability.test.ts checks every query sets it |
+| claude | `query` | `options.forwardSubagentText` | the driver sets it to true on every thread query since ARI 0.3.0, so Claude Code sends a subagent's text and thinking; recordings made before then have none, and test/drivers/claude/availability.test.ts checks every thread query sets it |
 | antigravity | `stdin` | `message.params.clientInfo.version` | the driver's ACP initialize request names the ARI version, which changes with every ARI release |
 | codex | `stdin` | `message.params.clientInfo.version` | the driver's initialize request names the ARI version, which changes with every ARI release |
 

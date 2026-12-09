@@ -203,6 +203,8 @@ export function userInputText(input: readonly UserInput[]): string {
 // Items.
 
 export interface ItemContext {
+  /** The ARI thread: it scopes the ids of the subagents a spawnAgent call names. */
+  readonly threadId: string;
   readonly turnId: string;
   readonly emitDiffs: boolean;
   readonly maxToolOutputBytes?: number;
@@ -308,14 +310,18 @@ export function itemFromCodex(native: ThreadItem, context: ItemContext, status?:
         status: status ?? (native.status === "inProgress" ? "running" : native.status),
         tool: { name: native.tool, input: native.arguments, ...(native.contentItems === null || native.contentItems === undefined ? {} : { result: native.contentItems }) },
       };
-    case "collabAgentToolCall":
+    case "collabAgentToolCall": {
+      // A spawnAgent call that started one child names that child's subagent.
+      const spawned = native.tool === "spawnAgent" && native.receiverThreadIds.length === 1 ? subagentIdFor(context.threadId, native.receiverThreadIds[0]!) : undefined;
       return {
         ...base,
         ...times,
         kind: native.tool === "spawnAgent" ? "subagent_spawn" : "tool_call",
         status: status ?? (native.status === "inProgress" ? "running" : native.status),
         tool: { name: `agents.${native.tool}`, input: { receiverThreadIds: native.receiverThreadIds, ...(native.prompt === null || native.prompt === undefined ? {} : { prompt: native.prompt }) } },
+        ...(spawned === undefined ? {} : { subagentId: spawned }),
       };
+    }
     case "webSearch":
       return { ...base, ...times, kind: "web_search", status: done, query: native.query };
     case "imageView":

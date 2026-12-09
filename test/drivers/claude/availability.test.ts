@@ -121,7 +121,7 @@ const { loadClaudeSdk } = await load("src/drivers/claude/sdk.ts");
 const runtime = await loadClaudeSdk();
 const status = await instance.status();
 const advisory = await instance.maintenance.advisory();
-result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claudeCodeVersion: runtime.claudeCodeVersion, functions: ["query", "getSessionInfo", "getSessionMessages", "listSessions", "deleteSession", "archiveSession"].filter((name) => typeof runtime.sdk[name] === "function"), status: { state: status.state, installed: status.installed, version: status.version, advisory: status.advisory ?? null }, advisory, spawned: host.spawns.map((spawn) => [spawn.command, ...(spawn.args ?? [])].join(" ")) };`,
+result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claudeCodeVersion: runtime.claudeCodeVersion, functions: ["query", "getSessionInfo", "getSessionMessages", "listSubagents", "getSubagentMessages", "listSessions", "deleteSession", "archiveSession"].filter((name) => typeof runtime.sdk[name] === "function"), status: { state: status.state, installed: status.installed, version: status.version, advisory: status.advisory ?? null }, advisory, spawned: host.spawns.map((spawn) => [spawn.command, ...(spawn.args ?? [])].join(" ")) };`,
       { hideSdk: false },
     );
     assert.deepEqual(run.spawned, []);
@@ -131,7 +131,7 @@ result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claud
     assert.equal(result.version, "0.3.330");
     assert.equal(result.claudeCodeVersion, "2.1.330");
     assert.ok(result.spawned.length > 0 && result.spawned.every((line) => line === "/fake-user-bin/claude --version" || line === "/fake-user-bin/claude auth status --json"), result.spawned.join("\n"));
-    assert.deepEqual(result.functions, ["query", "getSessionInfo", "getSessionMessages", "listSessions", "deleteSession", "archiveSession"]);
+    assert.deepEqual(result.functions, ["query", "getSessionInfo", "getSessionMessages", "listSubagents", "getSubagentMessages", "listSessions", "deleteSession", "archiveSession"]);
     assert.deepEqual(result.status, { state: "ready", installed: true, version: "0.3.330", advisory: null });
     assert.equal(result.advisory, null);
   });
@@ -267,7 +267,7 @@ result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claud
     }
   });
 
-  test("every query runs the user's claude, with MCP servers delivered in the initialize request: new, resumed and forked threads, the catalog and text generation", async () => {
+  test("every query runs the user's claude, with MCP servers delivered in the initialize request, and every thread query asks for subagent text: new, resumed and forked threads, the catalog and text generation", async () => {
     const rig = await openClaudeRig();
     try {
       const thread = await rig.thread();
@@ -287,6 +287,9 @@ result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claud
       assert.ok(options.some((option) => Array.isArray(option.tools) && option.tools.length === 0), "an isolated query ran");
       for (const option of options) {
         assert.deepEqual([option.pathToClaudeCodeExecutable, option.mcpServersDelivery], ["/fake-user-bin/claude", "initialize"]);
+        // A thread's query asks for its subagents' text; an isolated query has no tools, so it starts no subagent.
+        const isolated = Array.isArray(option.tools) && option.tools.length === 0;
+        assert.equal(option.forwardSubagentText, isolated ? undefined : true);
       }
     } finally {
       await rig.cleanup();

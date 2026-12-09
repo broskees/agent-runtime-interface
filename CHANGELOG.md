@@ -2,6 +2,36 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## 0.3.0
+
+The `claude` and `codex` drivers now emit a subagent's own transcript as
+items under the call that spawned it. Before, Claude dropped a subagent's
+text and thinking, and Codex dropped every item of a child agent.
+
+Claude. Every thread query sets `forwardSubagentText: true`, so Claude Code
+sends a subagent's text and thinking as well as its tool calls. Each item of
+a subagent carries `parentItemId` (the Agent call's item) and `subagentId`,
+in the turn of that call. A subagent streams into its own items, so its text
+never reaches the parent's assistant message. Its frames no longer start a
+turn when they arrive after the parent's turn ended. The subagent's
+`parentItemId` names the Agent call, also when `task_started` arrives before
+the call. `readSnapshot` reads each subagent's transcript with the SDK's
+`listSubagents` and `getSubagentMessages`, and puts its items right after
+the Agent call. A permission prompt from a subagent's tool names that tool's
+item.
+
+Codex. A `spawnAgent` call's item names its subagent (`subagentId`), and the
+subagent's `parentItemId` names the call. A later `wait` or `sendInput` call
+changes neither. The child's items and deltas, which carry the child's own
+thread and turn ids, become items with `parentItemId` and `subagentId`, in
+the spawn call's turn. A resumed thread's replay and `readSnapshot` read each
+child's turns with `thread/turns/list` and put its items right after the
+spawn call.
+
+No schema changed: items already had `parentItemId` and `subagentId`, and
+subagents had `parentItemId`. Claude replay leaves `options.forwardSubagentText`
+out of the comparison, because recordings made before 0.3.0 do not have it.
+
 ## 0.2.0
 
 The standalone `ari-driver` includes every vendor SDK its drivers load, so

@@ -223,6 +223,25 @@ interface SubagentState {
   name: string | undefined;
   status: string;
   activeChildTurn: string | undefined;
+  /** The turn of the call that spawned it, which its items join, and that turn's host tag. */
+  parentTurnId: string | undefined;
+  hostTag: string | undefined;
+  /** The spawnAgent call's item; later collab calls that name the child never change it. */
+  parentItemId: string | undefined;
+  /** The child's items not yet settled, by `<child turn id>/<item id>`. */
+  readonly openItems: Map<string, Item>;
+}
+
+/** Where a child agent's items go: under the call that spawned it, in that call's turn. */
+interface ChildPlace {
+  readonly subagentId: string;
+  readonly turnId: string | undefined;
+  readonly parentItemId: string | undefined;
+}
+
+/** The items of a child agent's own transcript: its prompt is the spawn call's input, and its activity reports are its subagents' status. */
+function childTranscriptItem(native: ThreadItem): boolean {
+  return native.type !== "userMessage" && native.type !== "subAgentActivity";
 }
 
 /** What a server request handler knows about the request. */
@@ -505,7 +524,7 @@ export class CodexSession implements Session {
     const thread = this.#thread(threadId);
     const connection = await this.#agent();
     const turns = await this.#nativeTurns(connection, thread.nativeId);
-    return this.#snapshot(thread, turns);
+    return this.#snapshot(thread, turns, await this.#childItems(connection, thread, turns));
   }
 
   async forkThread(input: ForkThreadInput): Promise<Thread> {
@@ -567,7 +586,7 @@ export class CodexSession implements Session {
     }
     thread.turnOrder.splice(0, thread.turnOrder.length, ...remaining.map((turn) => turn.id));
     this.#emit({ type: "thread.upsert", thread: { id: thread.thread.id }, retainedNativeTurnIds: remaining.map((turn) => turn.id) }, { threadId: thread.thread.id });
-    return this.#snapshot(thread, remaining);
+    return this.#snapshot(thread, remaining, await this.#childItems(connection, thread, remaining));
   }
 
   async compactThread(threadId: string): Promise<void> {
@@ -1157,6 +1176,7 @@ export class CodexSession implements Session {
   async #replayHistory(connection: CodexConnection, thread: ThreadState, quiet: boolean): Promise<void> {
     const turns = await this.#nativeTurns(connection, thread.nativeId);
     thread.turnOrder.splice(0, thread.turnOrder.length, ...turns.map((turn) => turn.id));
+    const children = quiet ? new Map<string, Item[]>() : await this.#childItems(connection, thread, turns);
     const openQuestions: Array<{ turn: CodexTurn; item: Extract<ThreadItem, { type: "agentMessage" }> }> = [];
     for (const turn of turns) {
       const turnId = turnIdFor(thread.thread.id, turn.id);
@@ -1182,7 +1202,9 @@ export class CodexSession implements Session {
         );
         for (const item of turn.items) {
           if (item.type === "subAgentActivity") continue;
-          this.#emit({ type: "item.upsert", item: itemFromCodex(item, this.#itemContext(turnId)) }, envelope);
+          const mapped = itemFromCodex(item, this.#itemContext(thread.thread.id, turnId));
+          this.#emit({ type: "item.upsert", item: mapped }, envelope);
+          for (const child of children.get(mapped.id) ?? []) this.#emit({ type: "item.upsert", item: child }, envelope);
         }
       }
       for (const item of turn.items) {
@@ -1191,6 +1213,35 @@ export class CodexSession implements Session {
       }
     }
     for (const { turn, item } of openQuestions) this.#asyncQuestion(thread, turnIdFor(thread.thread.id, turn.id), item);
+  }
+
+  /** For each spawnAgent call in `turns`, the items of the child agents it started, read from each child's thread, by the call's item id. */
+  async #childItems(connection: CodexConnection, thread: ThreadState, turns: readonly CodexTurn[]): Promise<Map<string, Item[]>> {
+    const children = new Map<string, Item[]>();
+    for (const turn of turns) {
+      const turnId = turnIdFor(thread.thread.id, turn.id);
+      for (const native of turn.items) {
+        if (native.type !== "collabAgentToolCall" || native.tool !== "spawnAgent") continue;
+        const parentItemId = itemIdFor(turnId, native.id);
+        const items: Item[] = [];
+        for (const childNativeId of native.receiverThreadIds) {
+          const place: ChildPlace = { subagentId: subagentIdFor(thread.thread.id, childNativeId), turnId, parentItemId };
+          // A child whose thread Codex cannot list (it never started, or its rollout is gone) adds nothing; the parent's history stands without it.
+          const childTurns = await this.#nativeTurns(connection, childNativeId).catch(() => []);
+          for (const childTurn of childTurns) {
+            for (const item of childTurn.items) if (childTranscriptItem(item)) items.push(this.#childItem(thread.thread.id, place, childTurn.id, item));
+          }
+        }
+        children.set(parentItemId, items);
+      }
+    }
+    return children;
+  }
+
+  /** A child agent's item: ids scoped by its subagent and native turn, placed under the call that spawned it. */
+  #childItem(threadId: string, place: ChildPlace, childTurnId: string, native: ThreadItem, status?: Item["status"]): Item {
+    const { turnId: _scope, ...item } = itemFromCodex(native, this.#itemContext(threadId, `${place.subagentId}/${childTurnId}`), status);
+    return { ...item, ...(place.turnId === undefined ? {} : { turnId: place.turnId }), ...(place.parentItemId === undefined ? {} : { parentItemId: place.parentItemId }), subagentId: place.subagentId };
   }
 
   // Internals: threads and turns.
@@ -1276,9 +1327,10 @@ export class CodexSession implements Session {
     return done;
   }
 
-  #itemContext(turnId: string): { turnId: string; emitDiffs: boolean; maxToolOutputBytes?: number; maxDiffBytes?: number } {
+  #itemContext(threadId: string, turnId: string): { threadId: string; turnId: string; emitDiffs: boolean; maxToolOutputBytes?: number; maxDiffBytes?: number } {
     const limits = this.#input.payloadLimits;
     return {
+      threadId,
       turnId,
       emitDiffs: this.#emitDiffs,
       ...(limits?.maxToolOutputBytes === undefined ? {} : { maxToolOutputBytes: limits.maxToolOutputBytes }),
@@ -1423,6 +1475,8 @@ export class CodexSession implements Session {
         if (thread === undefined) {
           const subagent = threadKey === undefined ? undefined : this.#subagentsByChild.get(threadKey);
           if (subagent !== undefined) {
+            for (const item of native.items) this.#childItemEvent(subagent, native.id, item, false);
+            this.#closeChildItems(subagent, native.id, turnStatusFromCodex(native.status));
             subagent.activeChildTurn = undefined;
             this.#subagentStatus(subagent, native.status === "inProgress" ? "running" : native.status);
           }
@@ -1441,6 +1495,12 @@ export class CodexSession implements Session {
       case "item/completed": {
         const turn = this.#turnsByNative.get(params["turnId"] as string);
         const item = params["item"] as ThreadItem;
+        // A child agent's item: its frames carry the child's thread and turn ids.
+        const child = thread === undefined && threadKey !== undefined ? this.#subagentsByChild.get(threadKey) : undefined;
+        if (child !== undefined) {
+          this.#childItemEvent(child, params["turnId"] as string, item, method === "item/started");
+          return;
+        }
         if (item.type === "subAgentActivity" || item.type === "collabAgentToolCall") this.#subagentItem(thread, turn, item);
         if (turn === undefined || turn.settled || item.type === "subAgentActivity") return;
         if (method === "item/started") this.#itemStarted(turn, item);
@@ -1583,7 +1643,15 @@ export class CodexSession implements Session {
 
   #delta(params: { [key: string]: unknown }, field: "text" | "reasoning" | "plan" | "output"): void {
     const turn = this.#turnsByNative.get(params["turnId"] as string);
-    if (turn === undefined || turn.settled) return;
+    if (turn === undefined) {
+      // A child agent's delta goes to its item under the call that spawned it.
+      const subagent = typeof params["threadId"] === "string" ? this.#subagentsByChild.get(params["threadId"]) : undefined;
+      const item = subagent?.openItems.get(`${String(params["turnId"])}/${String(params["itemId"])}`);
+      if (subagent === undefined || item === undefined || typeof params["delta"] !== "string") return;
+      this.#emit({ type: "item.delta", itemId: item.id, field, chunk: params["delta"], ...(field === "output" ? { stream: "stdout" as const } : {}) }, this.#childEnvelope(subagent));
+      return;
+    }
+    if (turn.settled) return;
     const item = turn.openItems.get(params["itemId"] as string);
     if (item === undefined || typeof params["delta"] !== "string") return;
     this.#emit({ type: "item.delta", itemId: item.id, field, chunk: params["delta"], ...(field === "output" ? { stream: "stdout" as const } : {}) }, this.#envelope(turn));
@@ -1592,7 +1660,7 @@ export class CodexSession implements Session {
   #itemStarted(turn: TurnState, native: ThreadItem): void {
     if (native.type === "fileChange") turn.fileChanges.set(native.id, native.changes);
     if (turn.openItems.has(native.id)) return;
-    const item = itemFromCodex(native, this.#itemContext(turn.id), "running");
+    const item = itemFromCodex(native, this.#itemContext(turn.threadId, turn.id), "running");
     turn.openItems.set(native.id, item);
     this.#emit({ type: "item.upsert", item }, this.#envelope(turn));
   }
@@ -1600,7 +1668,7 @@ export class CodexSession implements Session {
   #itemCompleted(turn: TurnState, native: ThreadItem): void {
     if (native.type === "subAgentActivity") return;
     if (native.type === "fileChange") turn.fileChanges.set(native.id, native.changes);
-    const item = itemFromCodex(native, this.#itemContext(turn.id));
+    const item = itemFromCodex(native, this.#itemContext(turn.threadId, turn.id));
     const wasOpen = turn.openItems.delete(native.id);
     // turn/completed repeats a summary of items already settled; settle each item once.
     if (!wasOpen && this.#settledItems.has(item.id)) return;
@@ -1612,6 +1680,42 @@ export class CodexSession implements Session {
   }
 
   readonly #settledItems = new Set<string>();
+
+  /** An item of a child agent's turn opens or settles under the call that spawned the child, as the parent's items do in their turn. */
+  #childItemEvent(subagent: SubagentState, childTurnId: string, native: ThreadItem, started: boolean): void {
+    if (!childTranscriptItem(native)) return;
+    const place: ChildPlace = { subagentId: subagent.id, turnId: subagent.parentTurnId, parentItemId: subagent.parentItemId };
+    const key = `${childTurnId}/${native.id}`;
+    if (started) {
+      if (subagent.openItems.has(key)) return;
+      const item = this.#childItem(subagent.parentThreadId, place, childTurnId, native, "running");
+      subagent.openItems.set(key, item);
+      this.#emit({ type: "item.upsert", item }, this.#childEnvelope(subagent));
+      return;
+    }
+    const item = this.#childItem(subagent.parentThreadId, place, childTurnId, native);
+    const wasOpen = subagent.openItems.delete(key);
+    if (!wasOpen && this.#settledItems.has(item.id)) return;
+    this.#settledItems.add(item.id);
+    const status = SETTLED_ITEM_STATUSES.has(String(item.status)) ? item.status : "completed";
+    this.#emit({ type: "item.upsert", item: { ...item, status } }, this.#childEnvelope(subagent));
+  }
+
+  /** Settles what a child's turn left open, as a turn of the parent does. */
+  #closeChildItems(subagent: SubagentState, childTurnId: string, status: string): void {
+    const itemStatus = status === "completed" ? "completed" : status;
+    for (const [key, item] of subagent.openItems) {
+      if (!key.startsWith(`${childTurnId}/`)) continue;
+      subagent.openItems.delete(key);
+      this.#settledItems.add(item.id);
+      this.#emit({ type: "item.upsert", item: { id: item.id, status: itemStatus } }, this.#childEnvelope(subagent));
+    }
+  }
+
+  /** A child's events go out under the turn of the call that spawned it. */
+  #childEnvelope(subagent: SubagentState): { threadId: string; turnId?: string; hostTag?: string } {
+    return { threadId: subagent.parentThreadId, ...(subagent.parentTurnId === undefined ? {} : { turnId: subagent.parentTurnId }), ...(subagent.hostTag === undefined ? {} : { hostTag: subagent.hostTag }) };
+  }
 
   /** An async question: a message-mode request the host answers with a normal user message. It outlives its turn and the process. */
   #asyncQuestion(thread: ThreadState, turnId: string, item: Extract<ThreadItem, { type: "agentMessage" }>): void {
@@ -1651,18 +1755,31 @@ export class CodexSession implements Session {
       return;
     }
     if (item.type !== "collabAgentToolCall") return;
+    // Only the spawnAgent call is a child's parent; wait, sendInput and the other collab calls only name it.
+    const spawnItemId = item.tool === "spawnAgent" && turn !== undefined ? itemIdFor(turn.id, item.id) : undefined;
     for (const child of item.receiverThreadIds) {
       if (item.tool !== "spawnAgent" && !this.#subagentsByChild.has(child)) continue;
-      const subagent = this.#subagentFor(thread, turn, child, undefined);
+      const subagent = this.#subagentFor(thread, turn, child, undefined, spawnItemId);
       const state = item.agentsStates[child];
       if (state !== undefined) this.#subagentStatus(subagent, state.status === "pendingInit" ? "pending" : state.status === "running" ? "running" : String(state.status));
     }
   }
 
-  #subagentFor(thread: ThreadState, turn: TurnState | undefined, childNativeId: string, name: string | undefined): SubagentState {
+  #subagentFor(thread: ThreadState, turn: TurnState | undefined, childNativeId: string, name: string | undefined, parentItemId?: string): SubagentState {
     let subagent = this.#subagentsByChild.get(childNativeId);
     if (subagent === undefined) {
-      subagent = { id: subagentIdFor(thread.thread.id, childNativeId), childNativeId, parentThreadId: thread.thread.id, name, status: "pending", activeChildTurn: undefined };
+      subagent = {
+        id: subagentIdFor(thread.thread.id, childNativeId),
+        childNativeId,
+        parentThreadId: thread.thread.id,
+        name,
+        status: "pending",
+        activeChildTurn: undefined,
+        parentTurnId: turn?.id,
+        hostTag: turn?.hostTag,
+        parentItemId,
+        openItems: new Map(),
+      };
       this.#subagentsByChild.set(childNativeId, subagent);
       this.#subagents.set(subagent.id, subagent);
       this.#emit(
@@ -1674,6 +1791,7 @@ export class CodexSession implements Session {
             parentThreadId: thread.thread.id,
             status: "running",
             ...(turn === undefined ? {} : { parentTurnId: turn.id }),
+            ...(parentItemId === undefined ? {} : { parentItemId }),
             ...(name === undefined ? {} : { name }),
             startedAt: new Date().toISOString(),
           },
@@ -1681,7 +1799,14 @@ export class CodexSession implements Session {
         turn === undefined ? { threadId: thread.thread.id } : this.#envelope(turn),
       );
       subagent.status = "running";
-    } else if (name !== undefined && subagent.name === undefined) subagent.name = name;
+      return subagent;
+    }
+    if (name !== undefined && subagent.name === undefined) subagent.name = name;
+    // A subagent first seen in an activity item gets its parent when the spawnAgent call names it.
+    if (parentItemId !== undefined && subagent.parentItemId === undefined) {
+      subagent.parentItemId = parentItemId;
+      this.#emit({ type: "subagent.upsert", subagent: { id: subagent.id, parentItemId } }, turn === undefined ? { threadId: thread.thread.id } : this.#envelope(turn));
+    }
     return subagent;
   }
 
@@ -2098,7 +2223,8 @@ export class CodexSession implements Session {
     return { threadId: thread.thread.id, readState: mapped };
   }
 
-  #snapshot(thread: ThreadState, turns: readonly CodexTurn[]): ThreadSnapshot {
+  /** `children`: the items of child agents, by the item id of the spawnAgent call each goes after. */
+  #snapshot(thread: ThreadState, turns: readonly CodexTurn[], children: ReadonlyMap<string, Item[]>): ThreadSnapshot {
     const ariTurns: Turn[] = [];
     const items: Item[] = [];
     for (const native of turns) {
@@ -2118,7 +2244,11 @@ export class CodexSession implements Session {
         ...(completedAt === undefined ? {} : { completedAt }),
         ...(native.status === "failed" ? { failure: failureFromCodex(native.error, undefined) } : {}),
       });
-      for (const item of native.items) if (item.type !== "subAgentActivity") items.push(itemFromCodex(item, this.#itemContext(turnId)));
+      for (const item of native.items) {
+        if (item.type === "subAgentActivity") continue;
+        const mapped = itemFromCodex(item, this.#itemContext(thread.thread.id, turnId));
+        items.push(mapped, ...(children.get(mapped.id) ?? []));
+      }
     }
     const requests = [...this.#requests.values()].filter((pending) => pending.threadId === thread.thread.id && !pending.resolved).map((pending) => pending.request);
     return { thread: thread.thread, turns: ariTurns, items, requests, nativePayload: { turnCount: turns.length } };

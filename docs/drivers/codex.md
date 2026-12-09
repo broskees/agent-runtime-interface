@@ -308,6 +308,15 @@ supported member against the fake app-server.
   `web_search`, `imageView` `file_read`, review mode items `review`,
   `contextCompaction` `compaction`, `hookPrompt` `system_notice`; any other
   type is `x:codex.<type>` with a fallback.
+- **Subagents.** A `spawnAgent` call's item names the subagent of the child
+  it started (`subagentId`), and the subagent's `parentItemId` names the call.
+  A later `wait` or `sendInput` call that names the child changes neither.
+  The child runs on its own native thread. Its items and deltas, routed by
+  that thread's and turn's ids, become items whose `parentItemId` is the
+  spawn call and whose `subagentId` is the subagent, in the spawn call's
+  turn. The child's prompt is the spawn call's input, not an item of its own.
+  A resumed thread's replay and `readSnapshot` read each child's turns with
+  `thread/turns/list` and put its items right after the spawn call.
 
 ## Extensions
 

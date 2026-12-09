@@ -470,7 +470,7 @@ function escape(text: string): string {
 test("replay leaves out exactly the ignored fields: a change to one passes, a change to its neighbour fails", async () => {
   assert.deepEqual(
     CLAUDE_IGNORED_FIELDS.map((entry) => `${entry.kind} ${entry.field}`),
-    ["query options.env.CLAUDE_AGENT_SDK_CLIENT_APP", "query options.env.ANTHROPIC_API_KEY", "query options.pathToClaudeCodeExecutable", "query options.mcpServersDelivery"],
+    ["query options.env.CLAUDE_AGENT_SDK_CLIENT_APP", "query options.env.ANTHROPIC_API_KEY", "query options.pathToClaudeCodeExecutable", "query options.mcpServersDelivery", "query options.forwardSubagentText"],
   );
   const recording = await recordingOf("simple");
   const index = recording.frames.findIndex((entry) => entry.frame.kind === "query");
@@ -481,6 +481,7 @@ test("replay leaves out exactly the ignored fields: a change to one passes, a ch
     env(frames)["ANTHROPIC_API_KEY"] = "<ANTHROPIC_API_KEY>";
     options(frames)["pathToClaudeCodeExecutable"] = "<HOME>/.local/bin/claude";
     options(frames)["mcpServersDelivery"] = "argv";
+    options(frames)["forwardSubagentText"] = false;
   });
   await replayClaude(ignored.file);
   const neighbour = editedCopy(recording, "auto-memory", (frames) => {

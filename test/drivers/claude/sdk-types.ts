@@ -89,7 +89,7 @@ type Covers<View, Real> = [Exclude<keyof View, AnyKey<Real>>] extends [never] ? 
 
 // Sent: the SDK module is what the driver calls.
 
-type SdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSessions" | "deleteSession" | "archiveSession">;
+type SdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSubagents" | "getSubagentMessages" | "listSessions" | "deleteSession" | "archiveSession">;
 export const sdkModuleIsDriverSdk = (sdk: SdkModule): ClaudeSdk => sdk;
 export const fakeIsDriverSdk = (sdk: FakeSdkModule): ClaudeSdk => sdk;
 export type PromptsTheSdkAccepts = Assert<Extends<ClaudeUserMessage, SDKUserMessage>>;

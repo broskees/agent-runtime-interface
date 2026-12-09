@@ -138,6 +138,8 @@ describe("claude driver: ari.goal from what Claude Code confirms", () => {
       },
       getSessionInfo: real.getSessionInfo,
       getSessionMessages: real.getSessionMessages,
+      listSubagents: real.listSubagents,
+      getSubagentMessages: real.getSubagentMessages,
       listSessions: real.listSessions,
       deleteSession: real.deleteSession,
       archiveSession: real.archiveSession,

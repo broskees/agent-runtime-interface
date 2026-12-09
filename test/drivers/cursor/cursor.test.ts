@@ -12,6 +12,7 @@ import "./auth.suite.ts";
 import "./launch-context.suite.ts";
 import "./host-tools.suite.ts";
 import "./quirks.suite.ts";
+import "./subagents.suite.ts";
 import "./resume.suite.ts";
 import "./real-sdk.suite.ts";
 import "./conformance.suite.ts";

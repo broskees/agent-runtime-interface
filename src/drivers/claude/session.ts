@@ -28,6 +28,8 @@ import { realpath } from "node:fs/promises";
 import { callErrors } from "../../errors.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
+import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
+import type { ChildRecord, ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
@@ -249,15 +251,13 @@ interface ActiveTurn {
 
 /**
  * A subagent's own transcript, under the tool call that spawned it: the
- * `parent_tool_use_id` of each of its frames. Its items carry that call's
- * item as `parentItemId` and join the call's turn, even after that turn
- * settled; its stream is its own, apart from the parent's.
+ * `parent_tool_use_id` of each of its frames. Its child scope places its
+ * items under that call, in the call's turn, even after that turn settled;
+ * its stream is its own, apart from the parent's.
  */
 interface ChildTranscript {
   readonly toolUseId: string;
-  readonly parentItemId: string;
-  readonly turnId: string | undefined;
-  readonly hostTag: string | undefined;
+  readonly scope: ChildScope;
   /** Items by native key, as a turn keeps them. */
   readonly items: Map<string, ItemState>;
   readonly blocksSeen: Map<string, number>;
@@ -287,6 +287,8 @@ interface TaskState {
   awaited: boolean;
   summary: string | undefined;
   readonly settled: Set<() => void>;
+  /** A subagent's transcript scope, which carries its record. */
+  scope: ChildScope | undefined;
 }
 
 interface ClaudeThread {
@@ -441,6 +443,8 @@ export class ClaudeSession implements Session {
   readonly #events: EventSequencer;
   readonly #threads = new Map<string, ClaudeThread>();
   readonly #requests = new Map<string, PendingRequest>();
+  /** Every subagent's transcript, nested under the Agent call that spawned it. */
+  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   readonly #responses = new Map<string, Promise<RespondResult | void>>();
   readonly #turnKeys = new Map<string, Promise<StartTurnResult>>();
   #closed = false;
@@ -476,10 +480,15 @@ export class ClaudeSession implements Session {
     this.#emit(body, { threadId: thread.thread.id, turnId: turn.id, hostTag: turn.hostTag });
   }
 
-  /** Emits an event about a scope's items: a subagent's go out under the turn of the call that spawned it. */
-  #emitIn(thread: ClaudeThread, scope: ItemScope, body: AriEventBody): void {
-    if ("parentItemId" in scope) this.#emit(body, { threadId: thread.thread.id, turnId: scope.turnId, hostTag: scope.hostTag });
+  /** Emits an item event of a scope: a subagent's goes through its child scope, which places it under the call that spawned the subagent. */
+  #emitIn(thread: ClaudeThread, scope: ItemScope, body: Extract<AriEventBody, { type: "item.upsert" | "item.delta" }>): void {
+    if ("scope" in scope) this.#children.place(scope.scope, body);
     else this.#emitTurn(thread, scope, body);
+  }
+
+  /** Where the events of a turn go: a subagent spawned in it goes there too. */
+  #turnPlace(thread: ClaudeThread, turn: ActiveTurn | undefined): TurnPlace {
+    return { threadId: thread.thread.id, ...(turn === undefined ? {} : { turnId: turn.id }), ...(turn?.hostTag === undefined ? {} : { hostTag: turn.hostTag }) };
   }
 
   #live(): void {
@@ -1096,7 +1105,7 @@ export class ClaudeSession implements Session {
     if (existing === undefined) {
       const kind = patch.kind ?? "tool_call";
       scope.items.set(nativeKey, { id, kind, open: patch.status === "running" || patch.status === "pending" || patch.status === "waiting" });
-      const item = { id, native: strongRef(nativeKey), ...this.#placeIn(thread, scope), startedAt: nowIso(), ...patch, kind, status: patch.status ?? "running" } as Item;
+      const item = { id, native: strongRef(nativeKey), ...("scope" in scope ? {} : { turnId: scope.id }), startedAt: nowIso(), ...patch, kind, status: patch.status ?? "running" } as Item;
       this.#emitIn(thread, scope, { type: "item.upsert", item });
       return id;
     }
@@ -1104,13 +1113,6 @@ export class ClaudeSession implements Session {
     const { kind: _kind, ...rest } = patch;
     this.#emitIn(thread, scope, { type: "item.upsert", item: { id, ...rest } });
     return id;
-  }
-
-  /** Where a new item of a scope sits: its turn, and for a subagent's item the call that spawned the subagent and the subagent once known. */
-  #placeIn(thread: ClaudeThread, scope: ItemScope): Pick<Item, "turnId" | "parentItemId" | "subagentId"> {
-    if (!("parentItemId" in scope)) return { turnId: scope.id };
-    const subagent = this.#spawnedBy(thread, scope.toolUseId);
-    return { ...(scope.turnId === undefined ? {} : { turnId: scope.turnId }), parentItemId: scope.parentItemId, ...(subagent === undefined ? {} : { subagentId: subagent.id }) };
   }
 
   #closeItems(thread: ClaudeThread, scope: ItemScope, status: "completed" | "interrupted" | "failed" | "cancelled"): void {
@@ -1132,16 +1134,20 @@ export class ClaudeSession implements Session {
     return undefined;
   }
 
-  /** The transcript of the subagent a tool call spawned, opened at the subagent's first frame. */
+  /**
+   * The transcript of the subagent a tool call spawned, opened by whichever
+   * comes first: its task_started or its first frame. It sits under the
+   * scope holding the call (a subagent's transcript, for a nested spawn),
+   * else under the running turn; it links to the call once the call's item
+   * exists, now or when it arrives (#onAssistant).
+   */
   #child(thread: ClaudeThread, toolUseId: string): ChildTranscript {
     const known = thread.children.get(toolUseId);
     if (known !== undefined) return known;
-    // The subagent's items join the turn of its spawning call: the scope holding that call, else the turn its task started in, else the running turn.
     const holder = this.#scopeOf(thread, toolUseId);
-    const holderTurn = holder === undefined ? undefined : "parentItemId" in holder ? { id: holder.turnId, hostTag: holder.hostTag } : { id: holder.id, hostTag: holder.hostTag };
-    const turnId = holderTurn?.id ?? this.#spawnedBy(thread, toolUseId)?.turnId ?? thread.turn?.id;
-    const hostTag = holderTurn?.hostTag ?? (thread.turn !== undefined && thread.turn.id === turnId ? thread.turn.hostTag : undefined);
-    const child: ChildTranscript = { toolUseId, parentItemId: itemIdFor(thread.thread.id, toolUseId), turnId, hostTag, items: new Map(), blocksSeen: new Map(), streamMessageId: undefined };
+    const parentScope = holder === undefined ? this.#turnPlace(thread, thread.turn) : "scope" in holder ? holder.scope : this.#turnPlace(thread, holder);
+    const scope = this.#children.open({ parentScope, nativeChildKey: toolUseId, ...(holder === undefined ? {} : { spawnItemId: itemIdFor(thread.thread.id, toolUseId) }) });
+    const child: ChildTranscript = { toolUseId, scope, items: new Map(), blocksSeen: new Map(), streamMessageId: undefined };
     thread.children.set(toolUseId, child);
     return child;
   }
@@ -1199,14 +1205,10 @@ export class ClaudeSession implements Session {
         this.#upsertItem(thread, scope, key, { kind: "reasoning", status: "completed", reasoning: (block as { thinking: string }).thinking, completedAt: nowIso() });
       } else if (block.type === "tool_use") {
         const tool = block as { id: string; name: string; input: unknown };
-        // A subagent whose task_started came before this call: the call names it, and the subagent now points to the call.
-        const spawned = scope.items.has(tool.id) ? undefined : this.#spawnedBy(thread, tool.id);
-        const itemId = this.#upsertItem(thread, scope, tool.id, {
-          ...toolItemFields(tool.name, tool.input, thread.cwd),
-          status: "running",
-          ...(spawned === undefined ? {} : { subagentId: spawned.id }),
-        });
-        if (spawned !== undefined) this.#emitIn(thread, scope, { type: "subagent.upsert", subagent: { id: spawned.id, parentItemId: itemId } });
+        const itemId = this.#upsertItem(thread, scope, tool.id, { ...toolItemFields(tool.name, tool.input, thread.cwd), status: "running" });
+        // A subagent whose task_started or first frame came before this call links to it now; the call itself names no subagent.
+        const spawned = thread.children.get(tool.id);
+        if (spawned !== undefined) this.#children.bind(spawned.scope, { spawnItemId: itemId });
         // A SetGoal call alone sets nothing: its result says whether Claude Code set the goal or only proposed it.
         if (tool.name === "SetGoal" && turn !== undefined) turn.goalMayChange = true;
       }
@@ -1270,7 +1272,12 @@ export class ClaudeSession implements Session {
     this.#closeItems(thread, turn, itemStatus);
     // A subagent's items close with the turn of its call, unless it runs on in the background: then they close when it ends.
     for (const child of thread.children.values()) {
-      if (child.turnId === turn.id && this.#spawnedBy(thread, child.toolUseId)?.status !== "running") this.#closeItems(thread, child, itemStatus);
+      if (child.scope.place.turnId !== turn.id) continue;
+      const task = this.#spawnedBy(thread, child.toolUseId);
+      if (task?.status === "running") continue;
+      this.#closeItems(thread, child, itemStatus);
+      // Frames of a subagent that no task_started ever named stop waiting for one.
+      if (task === undefined && child.scope.waiting) this.#children.settle(child.scope, { status: itemStatus });
     }
     for (const requestId of turn.requests) {
       const pending = this.#requests.get(requestId);
@@ -1330,26 +1337,25 @@ export class ClaudeSession implements Session {
       awaited: false,
       summary: undefined,
       settled: new Set(),
+      scope: undefined,
     };
     thread.tasks.set(started.task_id, task);
     if (subagent) {
-      // The spawning call may not have arrived yet; it then names the subagent when it does (#onAssistant).
-      const toolUseId = started.tool_use_id;
-      const holder = toolUseId === undefined ? undefined : this.#scopeOf(thread, toolUseId);
-      const parentItem = toolUseId === undefined ? undefined : holder?.items.get(toolUseId);
-      const record: Subagent = {
+      // The subagent's scope carries its record: linked to its call when the call's item exists, now or when it arrives (#onAssistant).
+      const record: ChildRecord = {
         id: task.id,
         native: strongRef(started.task_id),
-        parentThreadId: thread.thread.id,
         status: "running",
         name: started.subagent_type ?? started.description,
         ...(started.prompt === undefined ? {} : { prompt: started.prompt }),
-        ...(turn === undefined ? {} : { parentTurnId: turn.id }),
-        ...(parentItem === undefined ? {} : { parentItemId: parentItem.id }),
         startedAt: task.startedAt,
       };
-      this.#emit({ type: "subagent.upsert", subagent: record }, { threadId: thread.thread.id, turnId: turn?.id, hostTag: turn?.hostTag });
-      if (holder !== undefined && toolUseId !== undefined) this.#upsertItem(thread, holder, toolUseId, { subagentId: task.id });
+      const toolUseId = started.tool_use_id;
+      if (toolUseId === undefined) task.scope = this.#children.open({ parentScope: this.#turnPlace(thread, turn), subagent: record });
+      else {
+        task.scope = this.#child(thread, toolUseId).scope;
+        this.#children.bind(task.scope, { subagent: record });
+      }
     }
     this.#emitBackground(thread);
   }
@@ -1359,11 +1365,11 @@ export class ClaudeSession implements Session {
     task.status = status;
     task.summary = summary;
     if (task.kind === "subagent") {
-      const child = task.toolUseId === undefined ? undefined : thread.children.get(task.toolUseId);
-      if (child !== undefined) this.#closeItems(thread, child, status === "stopped" ? "cancelled" : status);
       const subagentStatus = status === "stopped" ? "cancelled" : status;
+      const child = task.toolUseId === undefined ? undefined : thread.children.get(task.toolUseId);
+      if (child !== undefined) this.#closeItems(thread, child, subagentStatus);
       const outcome: SubagentOutcome = { status: subagentStatus, ...(summary === undefined || summary === "" ? {} : { summary }) };
-      this.#emit({ type: "subagent.upsert", subagent: { id: task.id, status: subagentStatus, completedAt: nowIso(), outcome } }, { threadId: thread.thread.id });
+      if (task.scope !== undefined) this.#children.settle(task.scope, outcome);
     }
     this.#emitBackground(thread);
     for (const wake of task.settled) wake();
@@ -1805,32 +1811,43 @@ export class ClaudeSession implements Session {
       if (current === undefined || entry.parent_tool_use_id !== null) continue;
       items.push(...this.#historyItems(thread, entry, { turnId: current.id }, blocksSeen, toolItems));
     }
-    // Claude Code keeps each subagent's transcript apart from the session's: its items go right after the call that spawned it.
-    const children = new Map<string, Item[]>(); // by the spawning call's item id
+    // Claude Code keeps each subagent's transcript apart from the session's; child scopes place it under the call that spawned it, as live events do.
+    const placed = new Map<string, Item>();
+    const history = new ChildScopes({ emit: (body) => body.type === "item.upsert" && placed.set(body.item.id, { ...placed.get(body.item.id), ...body.item } as Item) });
     if ([...toolItems.values()].some((item) => item.kind === "subagent_spawn")) {
-      for (const agentId of await this.#context.sdk.listSubagents(thread.nativeId, { dir: thread.cwd })) {
-        const subagentId = subagentIdFor(thread.thread.id, agentId);
-        const childBlocks = new Map<string, number>();
-        for (const entry of await this.#context.sdk.getSubagentMessages(thread.nativeId, agentId, { dir: thread.cwd })) {
-          const spawn = entry.parent_tool_use_id === null ? undefined : toolItems.get(entry.parent_tool_use_id);
-          if (spawn === undefined) continue;
-          spawn.subagentId = subagentId;
-          const place = { ...(spawn.turnId === undefined ? {} : { turnId: spawn.turnId }), parentItemId: spawn.id, subagentId };
-          children.set(spawn.id, [...(children.get(spawn.id) ?? []), ...this.#historyItems(thread, entry, place, childBlocks, toolItems)]);
+      /** The scope of the subagent transcript that holds a tool call: where a nested spawn's subagent goes. */
+      const scopeOfCall = new Map<string, ChildScope>();
+      let unread = await Promise.all(
+        (await this.#context.sdk.listSubagents(thread.nativeId, { dir: thread.cwd })).map(async (agentId) => ({ agentId, entries: await this.#context.sdk.getSubagentMessages(thread.nativeId, agentId, { dir: thread.cwd }) })),
+      );
+      // A nested subagent's call is in its parent subagent's transcript: each transcript is read once the one holding its call is.
+      while (unread.length > 0) {
+        const ready = unread.filter(({ entries }) => entries.some((entry) => entry.parent_tool_use_id !== null && toolItems.has(entry.parent_tool_use_id)));
+        if (ready.length === 0) break;
+        unread = unread.filter((transcript) => !ready.includes(transcript));
+        for (const { agentId, entries } of ready) {
+          const toolUseId = entries.find((entry) => entry.parent_tool_use_id !== null && toolItems.has(entry.parent_tool_use_id))!.parent_tool_use_id!;
+          const spawn = toolItems.get(toolUseId)!;
+          const parentScope = scopeOfCall.get(toolUseId) ?? { threadId: thread.thread.id, ...(spawn.turnId === undefined ? {} : { turnId: spawn.turnId }) };
+          const scope = history.open({ parentScope, spawnItemId: spawn.id, nativeChildKey: toolUseId, subagent: { id: subagentIdFor(thread.thread.id, agentId), native: strongRef(agentId), status: "running" } });
+          // The whole transcript first: a tool's result, a later row, completes the item its call opened.
+          const childBlocks = new Map<string, number>();
+          const childItems = entries.filter((entry) => entry.parent_tool_use_id === toolUseId).flatMap((entry) => this.#historyItems(thread, entry, {}, childBlocks, toolItems));
+          for (const item of childItems) {
+            history.place(scope, { type: "item.upsert", item });
+            if (toolItems.get(item.native.id ?? "") === item) scopeOfCall.set(item.native.id!, scope);
+          }
         }
       }
     }
-    const tree: Item[] = [];
-    const add = (item: Item): void => {
-      tree.push(item);
-      for (const child of children.get(item.id) ?? []) add(child);
-    };
-    for (const item of items) add(item);
+    const tree = treeOrder([...items, ...placed.values()]);
+    const placedById = new Map(tree.map((item) => [item.id, item]));
     const requests = [...this.#requests.values()].filter((pending) => pending.thread === thread && pending.request.status === "pending").map((pending) => pending.request);
     const subagents: Subagent[] = [...thread.tasks.values()]
       .filter((task) => task.kind === "subagent")
       .map((task) => {
-        const spawn = task.toolUseId === undefined ? undefined : toolItems.get(task.toolUseId);
+        const call = task.toolUseId === undefined ? undefined : toolItems.get(task.toolUseId);
+        const spawn = call === undefined ? undefined : placedById.get(call.id);
         const parentTurnId = spawn?.turnId ?? task.turnId;
         return {
           id: task.id,

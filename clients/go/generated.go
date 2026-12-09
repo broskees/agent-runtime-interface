@@ -3682,17 +3682,18 @@ type ItemError struct {
 	Code    *string `json:"code,omitzero"`
 }
 
-// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` uses `subagentId`; `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
+// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
 type Item struct {
-	ID           string     `json:"id"`
-	Kind         ItemKind   `json:"kind"`
-	Native       NativeRef  `json:"native"`
-	Status       ItemStatus `json:"status"`
-	TurnID       *string    `json:"turnId,omitzero"`
-	ParentItemID *string    `json:"parentItemId,omitzero"`
-	Title        *string    `json:"title,omitzero"`
-	StartedAt    *string    `json:"startedAt,omitzero"`
-	CompletedAt  *string    `json:"completedAt,omitzero"`
+	ID     string     `json:"id"`
+	Kind   ItemKind   `json:"kind"`
+	Native NativeRef  `json:"native"`
+	Status ItemStatus `json:"status"`
+	TurnID *string    `json:"turnId,omitzero"`
+	// The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent.
+	ParentItemID *string `json:"parentItemId,omitzero"`
+	Title        *string `json:"title,omitzero"`
+	StartedAt    *string `json:"startedAt,omitzero"`
+	CompletedAt  *string `json:"completedAt,omitzero"`
 	// True when tool output or a diff hit the session's payload limits.
 	Truncated *bool `json:"truncated,omitzero"`
 	// Host metadata echoed back on user messages.
@@ -3713,7 +3714,8 @@ type Item struct {
 	Tool       *ToolInvocation `json:"tool,omitzero"`
 	Todos      []TodoEntry     `json:"todos,omitzero"`
 	Image      *ImageContent   `json:"image,omitzero"`
-	SubagentID *string         `json:"subagentId,omitzero"`
+	// The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`.
+	SubagentID *string `json:"subagentId,omitzero"`
 	// The request this item waits on, if any.
 	RequestID *string    `json:"requestId,omitzero"`
 	Error     *ItemError `json:"error,omitzero"`
@@ -3723,11 +3725,12 @@ type Item struct {
 
 // Patch form of Item. Only `id` is required; the upsert that opens an item carries every field Item requires.
 type ItemPatch struct {
-	ID           string                   `json:"id"`
-	Kind         *ItemKind                `json:"kind,omitzero"`
-	Native       *NativeRef               `json:"native,omitzero"`
-	Status       *ItemStatus              `json:"status,omitzero"`
-	TurnID       Nullable[string]         `json:"turnId,omitzero"`
+	ID     string           `json:"id"`
+	Kind   *ItemKind        `json:"kind,omitzero"`
+	Native *NativeRef       `json:"native,omitzero"`
+	Status *ItemStatus      `json:"status,omitzero"`
+	TurnID Nullable[string] `json:"turnId,omitzero"`
+	// The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent.
 	ParentItemID Nullable[string]         `json:"parentItemId,omitzero"`
 	Title        Nullable[string]         `json:"title,omitzero"`
 	StartedAt    Nullable[string]         `json:"startedAt,omitzero"`
@@ -3750,11 +3753,12 @@ type ItemPatch struct {
 	Tool         Nullable[ToolInvocation] `json:"tool,omitzero"`
 	Todos        Nullable[[]TodoEntry]    `json:"todos,omitzero"`
 	Image        Nullable[ImageContent]   `json:"image,omitzero"`
-	SubagentID   Nullable[string]         `json:"subagentId,omitzero"`
-	RequestID    Nullable[string]         `json:"requestId,omitzero"`
-	Error        Nullable[ItemError]      `json:"error,omitzero"`
-	Data         AnyValue                 `json:"data,omitzero"`
-	Fallback     Nullable[Fallback]       `json:"fallback,omitzero"`
+	// The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`.
+	SubagentID Nullable[string]    `json:"subagentId,omitzero"`
+	RequestID  Nullable[string]    `json:"requestId,omitzero"`
+	Error      Nullable[ItemError] `json:"error,omitzero"`
+	Data       AnyValue            `json:"data,omitzero"`
+	Fallback   Nullable[Fallback]  `json:"fallback,omitzero"`
 }
 
 // A reference to a schema definition, relative to spec/v1, for example `session.schema.json#/$defs/StartTurnInput`.
@@ -5358,8 +5362,9 @@ type Subagent struct {
 	ParentThreadID string         `json:"parentThreadId"`
 	Status         SubagentStatus `json:"status"`
 	// The subagent's own thread, when the provider exposes it.
-	ThreadID     *string          `json:"threadId,omitzero"`
-	ParentTurnID *string          `json:"parentTurnId,omitzero"`
+	ThreadID     *string `json:"threadId,omitzero"`
+	ParentTurnID *string `json:"parentTurnId,omitzero"`
+	// The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it.
 	ParentItemID *string          `json:"parentItemId,omitzero"`
 	Name         *string          `json:"name,omitzero"`
 	Prompt       *string          `json:"prompt,omitzero"`
@@ -5370,18 +5375,19 @@ type Subagent struct {
 
 // Patch form of Subagent. Only `id` is required; the upsert that opens a subagent carries every field Subagent requires.
 type SubagentPatch struct {
-	ID             string                    `json:"id"`
-	Native         *NativeRef                `json:"native,omitzero"`
-	ParentThreadID *string                   `json:"parentThreadId,omitzero"`
-	Status         *SubagentStatus           `json:"status,omitzero"`
-	ThreadID       Nullable[string]          `json:"threadId,omitzero"`
-	ParentTurnID   Nullable[string]          `json:"parentTurnId,omitzero"`
-	ParentItemID   Nullable[string]          `json:"parentItemId,omitzero"`
-	Name           Nullable[string]          `json:"name,omitzero"`
-	Prompt         Nullable[string]          `json:"prompt,omitzero"`
-	StartedAt      Nullable[string]          `json:"startedAt,omitzero"`
-	CompletedAt    Nullable[string]          `json:"completedAt,omitzero"`
-	Outcome        Nullable[SubagentOutcome] `json:"outcome,omitzero"`
+	ID             string           `json:"id"`
+	Native         *NativeRef       `json:"native,omitzero"`
+	ParentThreadID *string          `json:"parentThreadId,omitzero"`
+	Status         *SubagentStatus  `json:"status,omitzero"`
+	ThreadID       Nullable[string] `json:"threadId,omitzero"`
+	ParentTurnID   Nullable[string] `json:"parentTurnId,omitzero"`
+	// The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it.
+	ParentItemID Nullable[string]          `json:"parentItemId,omitzero"`
+	Name         Nullable[string]          `json:"name,omitzero"`
+	Prompt       Nullable[string]          `json:"prompt,omitzero"`
+	StartedAt    Nullable[string]          `json:"startedAt,omitzero"`
+	CompletedAt  Nullable[string]          `json:"completedAt,omitzero"`
+	Outcome      Nullable[SubagentOutcome] `json:"outcome,omitzero"`
 }
 
 // Open: any string is kept; Recognized reports whether this client knows it.

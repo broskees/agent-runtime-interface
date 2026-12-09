@@ -77,7 +77,7 @@ export const ItemErrorSchema: Effect.Schema.Codec<Wire.ItemError> = Schema.Struc
   [kit.OtherFields],
 ).annotate({ identifier: "ItemError" });
 
-/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` uses `subagentId`; `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
+/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
 export const ItemSchema: Effect.Schema.Codec<Wire.Item> = Schema.StructWithRest(
   Schema.Struct({
     id: Schema.String,
@@ -85,6 +85,7 @@ export const ItemSchema: Effect.Schema.Codec<Wire.Item> = Schema.StructWithRest(
     native: Schema.suspend(() => NativeRefSchema),
     status: Schema.suspend(() => ItemStatusSchema),
     turnId: Schema.optional(Schema.String),
+    /** The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent. */
     parentItemId: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
     startedAt: Schema.optional(Schema.String),
@@ -109,6 +110,7 @@ export const ItemSchema: Effect.Schema.Codec<Wire.Item> = Schema.StructWithRest(
     tool: Schema.optional(Schema.suspend(() => ToolInvocationSchema)),
     todos: Schema.optional(Schema.mutable(Schema.Array(Schema.suspend(() => TodoEntrySchema)))),
     image: Schema.optional(Schema.suspend(() => ImageContentSchema)),
+    /** The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`. */
     subagentId: Schema.optional(Schema.String),
     /** The request this item waits on, if any. */
     requestId: Schema.optional(Schema.String),
@@ -127,6 +129,7 @@ export const ItemPatchSchema: Effect.Schema.Codec<Wire.ItemPatch> = Schema.Struc
     native: Schema.optional(Schema.suspend(() => NativeRefSchema)),
     status: Schema.optional(Schema.suspend(() => ItemStatusSchema)),
     turnId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
+    /** The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent. */
     parentItemId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     title: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     startedAt: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
@@ -158,6 +161,7 @@ export const ItemPatchSchema: Effect.Schema.Codec<Wire.ItemPatch> = Schema.Struc
     tool: Schema.optional(Schema.Union([Schema.suspend(() => ToolInvocationSchema), Schema.Null])),
     todos: Schema.optional(Schema.Union([Schema.mutable(Schema.Array(Schema.suspend(() => TodoEntrySchema))), Schema.Null])),
     image: Schema.optional(Schema.Union([Schema.suspend(() => ImageContentSchema), Schema.Null])),
+    /** The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`. */
     subagentId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     requestId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     error: Schema.optional(Schema.Union([Schema.suspend(() => ItemErrorSchema), Schema.Null])),

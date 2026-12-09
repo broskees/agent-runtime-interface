@@ -6150,13 +6150,14 @@ class ItemError:
 
 @dataclass(kw_only=True)
 class Item:
-    """One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` uses `subagentId`; `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`."""
+    """One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`."""
     id: str
     kind: ItemKind
     native: NativeRef
     status: ItemStatus
     turn_id: str | None = None
     parent_item_id: str | None = None
+    """The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent."""
     title: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
@@ -6181,6 +6182,7 @@ class Item:
     todos: list[TodoEntry] | None = None
     image: ImageContent | None = None
     subagent_id: str | None = None
+    """The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`."""
     request_id: str | None = None
     """The request this item waits on, if any."""
     error: ItemError | None = None
@@ -6299,6 +6301,7 @@ class ItemPatch:
     status: ItemStatus | None = None
     turn_id: str | None | Unset = UNSET
     parent_item_id: str | None | Unset = UNSET
+    """The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent."""
     title: str | None | Unset = UNSET
     started_at: str | None | Unset = UNSET
     completed_at: str | None | Unset = UNSET
@@ -6321,6 +6324,7 @@ class ItemPatch:
     todos: list[TodoEntry] | None | Unset = UNSET
     image: ImageContent | None | Unset = UNSET
     subagent_id: str | None | Unset = UNSET
+    """The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`."""
     request_id: str | None | Unset = UNSET
     error: ItemError | None | Unset = UNSET
     data: AnyValue | Unset = UNSET
@@ -10338,6 +10342,7 @@ class Subagent:
     """The subagent's own thread, when the provider exposes it."""
     parent_turn_id: str | None = None
     parent_item_id: str | None = None
+    """The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."""
     name: str | None = None
     prompt: str | None = None
     started_at: str | None = None
@@ -10397,6 +10402,7 @@ class SubagentPatch:
     thread_id: str | None | Unset = UNSET
     parent_turn_id: str | None | Unset = UNSET
     parent_item_id: str | None | Unset = UNSET
+    """The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."""
     name: str | None | Unset = UNSET
     prompt: str | None | Unset = UNSET
     started_at: str | None | Unset = UNSET

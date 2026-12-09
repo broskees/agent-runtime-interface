@@ -164,14 +164,21 @@ Claude Code.
 - **Subagents.** Every thread query sets `forwardSubagentText: true`, so
   Claude Code sends a subagent's text and thinking as well as its tool calls.
   Each such frame carries the spawning Agent call's id
-  (`parent_tool_use_id`). The driver emits it as an item whose `parentItemId`
-  is the Agent call's item and whose `subagentId` is the subagent, in the
-  turn of that call. A subagent streams into its own items, so its text never
-  reaches the parent's message, and its frames never start a turn. The
-  subagent's `parentItemId` names the Agent call, also when `task_started`
-  arrives before the call. `readSnapshot` reads each subagent's transcript
-  (`listSubagents`, `getSubagentMessages`) and puts its items right after the
-  call that spawned it.
+  (`parent_tool_use_id`). A child scope (see
+  [`../subagents.md`](../subagents.md)) places the frame as an item whose
+  `parentItemId` is the Agent call's item and whose `subagentId` is the
+  subagent, in the turn of that call. A subagent streams into its own items,
+  so its text never reaches the parent's message, and its frames never start
+  a turn. The Agent call's own item names no subagent: `subagentId` is the
+  owner of an item, and the subagent's record points to the call through
+  `parentItemId`. That holds also when `task_started` arrives before the
+  call. Frames that come before the subagent's `task_started` wait for it. An
+  Agent call made inside a subagent (`spawn_depth` 2) nests: the call is that
+  subagent's item, and the nested subagent's record and items point to it.
+  `readSnapshot` reads each subagent's transcript (`listSubagents`,
+  `getSubagentMessages`). It reads a nested one after the transcript that
+  holds its call, and puts each subagent's items right after the call that
+  spawned it.
 - **Environment.** `Options.env` replaces Claude Code's whole environment.
   It is the instance's `environment` as the host gives it, credentials such
   as `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`

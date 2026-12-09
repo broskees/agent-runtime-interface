@@ -229,10 +229,24 @@ would a `full_access` one. A host's mode is reported with `source: "host"`.
   field `plan`. `updateTodos` is a `todo_list` item, and the thread's plan
   (`plan.upsert`, one per thread) gets the same entries.
 - **Subagents.** A `task` tool call is a `subagent_spawn` item and a
-  `subagent.upsert`: `running` from its first update, `completed` or `failed`
-  when the call returns. A background subagent (`isBackground: true`) keeps
-  running; Cursor's run waits for it, and it settles with the turn. Its
-  activity inside (`tool-call-delta`) is not mapped.
+  `subagent.upsert` whose `parentItemId` is the call. The call item names no
+  subagent: `subagentId` is the owner of an item (see
+  [`../subagents.md`](../subagents.md)). The subagent's own work arrives as
+  `tool-call-delta` updates under the call's `callId`. Each one carries one
+  of the subagent's updates (`taskUpdate`: text, thinking, a tool, a step's
+  end). The driver folds them into the subagent's own transcript, placed by
+  a child scope: items with `parentItemId` set to the call and `subagentId`
+  set to the subagent, in the run's turn. Those items have their own
+  ordinals, so they never take the run's item positions, and their ids are
+  scoped by the task call's id. Two subagents that run at once keep their
+  own segments. A subagent's updates that come before its call started wait
+  for the call. A task call inside a subagent nests: it is that subagent's
+  item, and its own subagent's record points to it. Cursor sends no updates
+  for that nested subagent. A subagent's todos are its own item and never
+  the thread's plan. The record is `running` from the call's first update,
+  and `completed` or `failed` when the call returns. A background subagent
+  (`isBackground: true`) keeps its transcript open after the call's
+  acknowledgement. Cursor's run waits for it, and it settles with the turn.
 - **Usage.** Each `turn-ended` update with usage becomes `usage.updated`
   (scope `turn`), with Cursor's own total: input plus output tokens.
 - **Failures.** A run that ends `error` carries `{ message, code }`. Codes of
@@ -442,5 +456,24 @@ which imports each `*.suite.ts` file of `test/drivers/cursor/`:
 - `real-sdk.suite.ts`: the driver against the real SDK, offline: threads
   created, resumed and replaced, with every outbound connection refused.
 - `sdk-types.suite.ts`: the driver's SDK types against `@cursor/sdk` 1.4.2.
+- `subagents.suite.ts`: subagent transcripts. It folds a captured run of
+  composer-2.5 that spawned two subagents at once
+  (`fixtures/parallel-subagents.updates.ndjson`: the run's 346 interaction
+  updates, 186 of them a subagent's). It also covers a background subagent,
+  updates that come before their call, a nested task call and the path
+  through the session and the fake SDK.
 - `capabilities.suite.ts`, `availability.suite.ts`, `launch-context.suite.ts`,
   `auth.suite.ts`, `quirks.suite.ts` and `meta.suite.ts` cover the driver rules.
+
+## Sources
+
+- The captured run in `test/drivers/cursor/fixtures/parallel-subagents.updates.ndjson`
+  holds the `update` of each `interaction.update` frame of T3 Code's public
+  Cursor transcript, at commit `bb6bb947bfc2c2f33641594666f116bde3c4a83d`:
+  https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/apps/server/src/orchestration-v2/testkit/fixtures/subagent/cursor_transcript.ndjson
+  (MIT License, Copyright (c) 2026 T3 Tools Inc.). The updates are
+  `@cursor/sdk`'s own, from a local run of composer-2.5.
+- `@cursor/sdk` 1.4.2, `dist/esm/977.js` (`toolCallDelta`): a
+  `tool-call-delta` carries a `taskToolCallDelta`'s interaction update, and
+  only the kinds `NestedTaskUpdate` lists, which never include
+  `tool-call-delta` itself.

@@ -167,13 +167,15 @@ test("subagents, plan streaming, todo lists and usage are mapped", async () => {
   ]);
   assert.equal(plans[0]!.turnId, turnId);
 
-  // A task call is a subagent: spawned running, completed when the call returns.
+  // A task call is a subagent: spawned running, completed when the call returns. The call names no subagent (an item's subagentId is its owner); the record points to the call.
   const spawn = items.find((item) => item.kind === "subagent_spawn")!;
   const subagents = [...state.subagents.values()];
   assert.equal(subagents.length, 1);
+  assert.equal(spawn.subagentId, undefined);
+  assert.match(subagents[0]!.id, /^subagent_[0-9a-f]{32}$/);
   assert.deepEqual(
-    { id: subagents[0]!.id, status: subagents[0]!.status, name: subagents[0]!.name, prompt: subagents[0]!.prompt, parentItemId: subagents[0]!.parentItemId, parentTurnId: subagents[0]!.parentTurnId },
-    { id: spawn.subagentId, status: "completed", name: "Check the tests", prompt: "Run the test suite and report.", parentItemId: spawn.id, parentTurnId: turnId },
+    { status: subagents[0]!.status, name: subagents[0]!.name, prompt: subagents[0]!.prompt, parentItemId: subagents[0]!.parentItemId, parentTurnId: subagents[0]!.parentTurnId },
+    { status: "completed", name: "Check the tests", prompt: "Run the test suite and report.", parentItemId: spawn.id, parentTurnId: turnId },
   );
   assert.deepEqual(
     events.flatMap((event) => (event.body.type === "subagent.upsert" && event.body.subagent.status !== undefined ? [event.body.subagent.status] : [])),

@@ -117,7 +117,7 @@ export type CursorInteractionUpdate =
   | { type: "tool-call-started"; callId: string; toolCall: CursorToolCall }
   | { type: "partial-tool-call"; callId: string; toolCall: CursorToolCall }
   | { type: "tool-call-completed"; callId: string; toolCall: CursorToolCall }
-  | { type: "tool-call-delta"; callId: string }
+  | { type: "tool-call-delta"; callId: string; taskUpdate: CursorNestedTaskUpdate }
   | { type: "user-message-appended"; userMessage: { text: string } }
   | { type: "token-delta" }
   | { type: "summary" }
@@ -126,6 +126,23 @@ export type CursorInteractionUpdate =
   | { type: "shell-output-delta" }
   | { type: "turn-ended"; usage?: CursorTurnUsage }
   | { type: "model-call-completed" }
+  | { type: "step-started" }
+  | { type: "step-completed" }
+  | { type: "tool-requests-listed" };
+
+/**
+ * `NestedTaskUpdate`: one of a subagent's own updates. A `tool-call-delta`
+ * carries it as `taskUpdate`, under the `callId` of the `task` call that
+ * spawned the subagent. It is never itself a `tool-call-delta`, so a
+ * subagent's own subagents send nothing (dist/esm/977.js, `toolCallDelta`).
+ */
+export type CursorNestedTaskUpdate =
+  | { type: "text-delta"; text: string }
+  | { type: "thinking-delta"; text: string }
+  | { type: "thinking-completed"; thinkingDurationMs: number }
+  | { type: "tool-call-started"; callId: string; toolCall: CursorToolCall }
+  | { type: "partial-tool-call"; callId: string; toolCall: CursorToolCall }
+  | { type: "tool-call-completed"; callId: string; toolCall: CursorToolCall }
   | { type: "step-started" }
   | { type: "step-completed" }
   | { type: "tool-requests-listed" };

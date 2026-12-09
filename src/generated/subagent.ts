@@ -33,6 +33,7 @@ export type Subagent = {
   /** The subagent's own thread, when the provider exposes it. */
   threadId?: string;
   parentTurnId?: string;
+  /** The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it. */
   parentItemId?: string;
   name?: string;
   prompt?: string;
@@ -49,6 +50,7 @@ export type SubagentPatch = {
   status?: SubagentStatus;
   threadId?: string | null;
   parentTurnId?: string | null;
+  /** The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it. */
   parentItemId?: string | null;
   name?: string | null;
   prompt?: string | null;
@@ -122,7 +124,8 @@ export const subagentDocument: SchemaDocument = {
           "type": "string"
         },
         "parentItemId": {
-          "type": "string"
+          "type": "string",
+          "description": "The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."
         },
         "name": {
           "type": "string"
@@ -179,7 +182,8 @@ export const subagentDocument: SchemaDocument = {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."
         },
         "name": {
           "type": [

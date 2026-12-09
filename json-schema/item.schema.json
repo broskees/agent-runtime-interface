@@ -182,7 +182,7 @@
       ]
     },
     "Item": {
-      "description": "One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` uses `subagentId`; `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.",
+      "description": "One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.",
       "type": "object",
       "properties": {
         "id": {
@@ -201,7 +201,8 @@
           "type": "string"
         },
         "parentItemId": {
-          "type": "string"
+          "type": "string",
+          "description": "The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent."
         },
         "title": {
           "type": "string"
@@ -288,7 +289,8 @@
           "$ref": "common.schema.json#/$defs/ImageContent"
         },
         "subagentId": {
-          "type": "string"
+          "type": "string",
+          "description": "The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`."
         },
         "requestId": {
           "type": "string",
@@ -337,7 +339,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent."
         },
         "title": {
           "type": [
@@ -517,7 +520,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`."
         },
         "requestId": {
           "type": [

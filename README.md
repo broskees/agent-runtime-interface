@@ -48,7 +48,7 @@ vendor SDK in it, so there only the CLIs are needed:
 |---|---|---|
 | `ari` | The contract: generated wire types, zero-dependency validators that implement Standard Schema v1, call errors and failure classes, the patch and capability helpers, and the `Driver`, `Instance`, `Session` and `HostServices` interfaces | any runtime |
 | `ari/host` | Host toolkit: the event grammar validator (`strict`, `warn`, `repair`), the event reducer, the request ledger, the capability guard and fallback planner, the approval reviewer hook, the replay recorder | any runtime |
-| `ari/driver-kit` | For driver authors: the event sequencer, deterministic IDs, an NDJSON framer, a JSON-RPC 2.0 peer, UTF-8 truncation | any runtime |
+| `ari/driver-kit` | For driver authors: the event sequencer, deterministic IDs, an NDJSON framer, a JSON-RPC 2.0 peer, UTF-8 truncation, child scopes for subagent transcripts | any runtime |
 | `ari/node` | Host services for Node: process spawning with environment rules, file-backed secrets, per-instance paths, coordination leases, diagnostics, sign-in callbacks, and `createNodeHostServices` to combine them | Node |
 | `ari/wire` | ARI over newline-delimited JSON-RPC 2.0 on stdio: `startAriDriver` and `connectDriver` for hosts, `serveDriver` for drivers | Node |
 | `ari/conformance` | The conformance kit: 15 scenarios, a fake host that records every call, a `node:test` adapter, replay fixtures, and an in-memory reference driver that passes every scenario | any runtime |

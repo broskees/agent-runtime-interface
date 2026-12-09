@@ -139,6 +139,8 @@ export function tapClaudeSdk(sdk: ClaudeSdkModule, record: (frame: Frame) => voi
     },
     getSessionInfo: (...args) => call(null, "getSessionInfo", args, () => sdk.getSessionInfo(...args)),
     getSessionMessages: (...args) => call(null, "getSessionMessages", args, () => sdk.getSessionMessages(...args)),
+    listSubagents: (...args) => call(null, "listSubagents", args, () => sdk.listSubagents(...args)),
+    getSubagentMessages: (...args) => call(null, "getSubagentMessages", args, () => sdk.getSubagentMessages(...args)),
     listSessions: (...args) => call(null, "listSessions", args, () => sdk.listSessions(...args)),
     deleteSession: (...args) => call(null, "deleteSession", args, () => sdk.deleteSession(...args)),
     archiveSession: (...args) => call(null, "archiveSession", args, () => sdk.archiveSession(...args)),

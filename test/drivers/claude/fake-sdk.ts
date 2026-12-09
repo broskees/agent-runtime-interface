@@ -1,7 +1,8 @@
 // A fake Claude Agent SDK: the same module surface as
 // `@anthropic-ai/claude-agent-sdk` 0.3.330 for the functions the driver
-// loads (`query`, `getSessionInfo`, `getSessionMessages`, `listSessions`,
-// `deleteSession`, `archiveSession`), typed against the pinned SDK's own
+// loads (`query`, `getSessionInfo`, `getSessionMessages`, `listSubagents`,
+// `getSubagentMessages`, `listSessions`, `deleteSession`, `archiveSession`),
+// typed against the pinned SDK's own
 // declarations, so every message it yields and every option, prompt and
 // permission result it receives is type-checked against the vendor's types.
 // It imports no driver code.
@@ -22,7 +23,11 @@
 // process runs. Claude Code's goal command and tool follow its 2.1.330
 // code: `/goal` records the tagged command and its tagged output in the
 // transcript, and SetGoal's result says whether the goal was set or only
-// proposed.
+// proposed. A subagent's frames carry the spawning call's id
+// (`parent_tool_use_id`); its text, thinking and stream events reach the
+// driver only with `forwardSubagentText`, and its rows go to its own
+// transcript, which `getSessionMessages` leaves out and `getSubagentMessages`
+// returns.
 //
 // The fake does nothing on its own: each turn waits for the conformance
 // kit's puppet calls (`NativeTurn`), and each step resolves once its frames
@@ -50,7 +55,7 @@ import type { BetaMessage, BetaRawMessageStreamEvent, BetaUsage } from "@anthrop
 import type { NativeApproval, NativeApprovalHandle, NativeFailure, NativeSessionState, NativeTool, NativeTurn } from "../../../src/conformance/index.ts";
 
 /** The part of the SDK module the driver loads. */
-export type FakeSdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSessions" | "deleteSession" | "archiveSession">;
+export type FakeSdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSubagents" | "getSubagentMessages" | "listSessions" | "deleteSession" | "archiveSession">;
 
 /** How the fake's `claude auth status --json` answers. */
 export type FakeAmbientAuth = "authenticated" | "unauthenticated" | "unknown" | "unavailable";
@@ -87,6 +92,69 @@ export interface FakeTurn extends NativeTurn {
    * permission result, or undefined when Claude Code did not ask.
    */
   runBash(command: string, output: string): Promise<PermissionResult | undefined>;
+  /**
+   * Claude starts a subagent with its Agent tool: the call, then
+   * `task_started` (before the call's frame when `startedFirst`). A
+   * foreground subagent's call ends when the handle finishes it; a background
+   * one's call answers at once. The handle drives the subagent's own frames.
+   */
+  startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean }): Promise<FakeSubagent>;
+  /** Streams a message like `say`, running `during` after the message starts and before its text does. */
+  sayAround(text: string, during: () => Promise<void>): Promise<void>;
+}
+
+/** A subagent Claude runs under one Agent call: every frame of its own carries the call's id. */
+export class FakeSubagent {
+  readonly #query: FakeQuery;
+  readonly toolUseId: string;
+  readonly taskId: string;
+  readonly background: boolean;
+
+  constructor(query: FakeQuery, toolUseId: string, taskId: string, background: boolean) {
+    this.#query = query;
+    this.toolUseId = toolUseId;
+    this.taskId = taskId;
+    this.background = background;
+  }
+
+  /** Streams one message of the subagent: its thinking, when given, then its text, each block streamed and then completed. */
+  async say(text: string, thinking?: string): Promise<void> {
+    const query = this.#query;
+    const parent = this.toolUseId;
+    const messageId = `msg_${query.world.uuid()}`;
+    query.stream({ type: "message_start", message: betaMessage(messageId, [], null) }, parent);
+    let index = 0;
+    if (thinking !== undefined) {
+      query.stream({ type: "content_block_start", index, content_block: { type: "thinking", thinking: "", signature: "" } }, parent);
+      query.stream({ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking, estimated_tokens: null } }, parent);
+      query.stream({ type: "content_block_stop", index }, parent);
+      query.assistant(betaMessage(messageId, [{ type: "thinking", thinking, signature: "fake-signature" }], null), { parent });
+      index += 1;
+    }
+    const middle = Math.ceil(text.length / 2);
+    query.stream({ type: "content_block_start", index, content_block: { type: "text", text: "", citations: null } }, parent);
+    for (const chunk of [text.slice(0, middle), text.slice(middle)]) if (chunk !== "") query.stream({ type: "content_block_delta", index, delta: { type: "text_delta", text: chunk } }, parent);
+    query.stream({ type: "content_block_stop", index }, parent);
+    query.assistant(betaMessage(messageId, [{ type: "text", text, citations: null }], null), { parent });
+    query.stream({ type: "message_stop" }, parent);
+  }
+
+  /** The subagent calls a tool, which Claude Code runs without asking; returns the call's id. */
+  async runTool(name: string, input: Record<string, unknown>, output: string): Promise<string> {
+    const query = this.#query;
+    const id = query.toolUse(name, input, this.toolUseId);
+    query.toolResult(id, output, false, this.toolUseId);
+    return id;
+  }
+
+  /** The subagent ends: `task_notification`, then (in the foreground) the Agent call's result, its report. */
+  async finish(summary: string): Promise<void> {
+    const query = this.#query;
+    const task = query.session!.tasks.get(this.taskId)!;
+    task.running = false;
+    query.emit({ type: "system", subtype: "task_notification", task_id: this.taskId, tool_use_id: this.toolUseId, status: "completed", output_file: "", summary, uuid: query.world.uuid(), session_id: query.sessionId! });
+    if (!this.background) query.toolResult(this.toolUseId, summary, false, null);
+  }
 }
 
 /** Every call the driver made into the fake, oldest first. */
@@ -107,6 +175,8 @@ interface StoredTask {
   readonly id: string;
   readonly title: string;
   readonly type: "local_bash" | "local_agent";
+  /** The tool call that started it. */
+  readonly toolUseId: string;
   running: boolean;
 }
 
@@ -114,6 +184,8 @@ interface StoredSession {
   readonly id: string;
   readonly cwd: string;
   readonly entries: SessionMessage[];
+  /** Each subagent's own transcript, by agent id (its task id): Claude Code's `<session>/subagents/agent-<id>.jsonl`. */
+  readonly subagentEntries: Map<string, SessionMessage[]>;
   /** The prompts that began a turn the puppet drove; a steer or a folded prompt joins its turn instead. */
   readonly turnPrompts: Set<string>;
   readonly tasks: Map<string, StoredTask>;
@@ -240,6 +312,16 @@ export class FakeClaudeWorld {
         const session = this.sessions.get(sessionId);
         if (session === undefined || (options?.dir !== undefined && options.dir !== session.cwd)) return [];
         return session.entries.map((entry) => structuredClone(entry));
+      },
+      listSubagents: async (sessionId, options) => {
+        const session = this.sessions.get(sessionId);
+        if (session === undefined || (options?.dir !== undefined && options.dir !== session.cwd)) return [];
+        return [...session.subagentEntries.keys()];
+      },
+      getSubagentMessages: async (sessionId, agentId, options) => {
+        const session = this.sessions.get(sessionId);
+        if (session === undefined || (options?.dir !== undefined && options.dir !== session.cwd)) return [];
+        return (session.subagentEntries.get(agentId) ?? []).map((entry) => structuredClone(entry));
       },
       listSessions: async (options) => {
         const listed = [...this.sessions.values()]
@@ -541,7 +623,7 @@ class FakeNativeTurn implements FakeTurn {
     const toolUseId = query.toolUse("Bash", { command: task.title, run_in_background: true }, null);
     const taskId = `bash_${query.world.uuid()}`;
     query.toolResult(toolUseId, `Command running in background with ID: ${taskId}`, false, null);
-    query.session!.tasks.set(taskId, { id: taskId, title: task.title, type: "local_bash", running: true });
+    query.session!.tasks.set(taskId, { id: taskId, title: task.title, type: "local_bash", toolUseId, running: true });
     query.emit({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUseId, description: task.title, task_type: "local_bash", is_backgrounded: true, uuid: query.world.uuid(), session_id: this.sessionId });
   }
 
@@ -550,7 +632,7 @@ class FakeNativeTurn implements FakeTurn {
     const query = this.#query;
     const toolUseId = query.toolUse("Agent", { description: subagent.name, subagent_type: subagent.name, prompt: `Work on ${subagent.name}`, run_in_background: true }, null);
     const taskId = `agent_${query.world.uuid()}`;
-    query.session!.tasks.set(taskId, { id: taskId, title: subagent.name, type: "local_agent", running: true });
+    query.session!.tasks.set(taskId, { id: taskId, title: subagent.name, type: "local_agent", toolUseId, running: true });
     query.emit({
       type: "system",
       subtype: "task_started",
@@ -566,6 +648,37 @@ class FakeNativeTurn implements FakeTurn {
       session_id: this.sessionId,
     });
     query.toolResult(toolUseId, `Agent ${subagent.name} started in the background (task ${taskId}).`, false, null);
+  }
+
+  async startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean }): Promise<FakeSubagent> {
+    this.#live();
+    const query = this.#query;
+    const background = subagent.background === true;
+    const toolUseId = `toolu_${query.world.uuid()}`;
+    const taskId = `agent_${query.world.uuid()}`;
+    const prompt = `Work on ${subagent.name}`;
+    query.session!.tasks.set(taskId, { id: taskId, title: subagent.name, type: "local_agent", toolUseId, running: true });
+    const started = (): void =>
+      query.emit({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUseId, description: subagent.name, task_type: "local_agent", subagent_type: subagent.name, is_backgrounded: background, spawn_depth: 1, prompt, uuid: query.world.uuid(), session_id: this.sessionId });
+    if (subagent.startedFirst === true) started();
+    query.toolUse("Agent", { description: subagent.name, subagent_type: subagent.name, prompt, ...(background ? { run_in_background: true } : {}) }, null, toolUseId);
+    if (subagent.startedFirst !== true) started();
+    if (background) query.toolResult(toolUseId, `Agent ${subagent.name} started in the background (task ${taskId}).`, false, null);
+    return new FakeSubagent(query, toolUseId, taskId, background);
+  }
+
+  async sayAround(text: string, during: () => Promise<void>): Promise<void> {
+    this.#live();
+    const query = this.#query;
+    const messageId = `msg_${query.world.uuid()}`;
+    query.stream({ type: "message_start", message: betaMessage(messageId, [], null) });
+    await during();
+    query.stream({ type: "content_block_start", index: 0, content_block: { type: "text", text: "", citations: null } });
+    query.stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+    query.stream({ type: "content_block_stop", index: 0 });
+    query.assistant(betaMessage(messageId, [{ type: "text", text, citations: null }], null));
+    query.stream({ type: "message_stop" });
+    this.lastText = text;
   }
 
   nextSteer(): Promise<string> {
@@ -777,7 +890,7 @@ export class FakeQuery implements Query {
         if (end < 0) return this.#refuse(`No message found with uuid ${String(options.resumeSessionAt)}`);
         const copied = source.entries.slice(0, end + 1).map((entry) => ({ ...structuredClone(entry), session_id: id }));
         const turnPrompts = new Set(copied.filter((entry) => source.turnPrompts.has(entry.uuid)).map((entry) => entry.uuid));
-        const session: StoredSession = { id, cwd: this.cwd, entries: copied, turnPrompts, tasks: new Map(), title: undefined, archived: false, createdAt: Date.now(), lastModified: Date.now() };
+        const session: StoredSession = { id, cwd: this.cwd, entries: copied, subagentEntries: new Map(), turnPrompts, tasks: new Map(), title: undefined, archived: false, createdAt: Date.now(), lastModified: Date.now() };
         this.world.sessions.set(id, session);
         this.#attach(session);
         this.world.persist(session, options, this.#recordedPrompt());
@@ -797,7 +910,7 @@ export class FakeQuery implements Query {
     const existing = this.world.sessions.get(id);
     const held = this.world.queries.some((query) => query !== this && query.alive && query.sessionId === id);
     if ((existing !== undefined && existing.entries.length > 0) || held) return this.#refuse(`Session ID ${id} is already in use`);
-    const session: StoredSession = { id, cwd: this.cwd, entries: [], turnPrompts: new Set(), tasks: new Map(), title: options.title, archived: false, createdAt: Date.now(), lastModified: Date.now() };
+    const session: StoredSession = { id, cwd: this.cwd, entries: [], subagentEntries: new Map(), turnPrompts: new Set(), tasks: new Map(), title: options.title, archived: false, createdAt: Date.now(), lastModified: Date.now() };
     if (options.persistSession !== false) this.world.sessions.set(id, session);
     this.#attach(session);
   }
@@ -990,22 +1103,31 @@ export class FakeQuery implements Query {
     } else this.#out.push(message);
   }
 
-  /** @internal */
-  stream(event: BetaRawMessageStreamEvent): void {
-    this.emit({ type: "stream_event", event, parent_tool_use_id: null, uuid: this.world.uuid(), session_id: this.sessionId! });
+  /**
+   * @internal A stream event. A subagent's (`parent` set) reaches the driver
+   * only with `forwardSubagentText`, like its text and thinking.
+   */
+  stream(event: BetaRawMessageStreamEvent, parent: string | null = null): void {
+    if (parent !== null && this.options.forwardSubagentText !== true) return;
+    this.emit({ type: "stream_event", event, parent_tool_use_id: parent, uuid: this.world.uuid(), session_id: this.sessionId! });
   }
 
-  /** @internal An assistant message: on the stream and in the transcript. */
+  /**
+   * @internal An assistant message: on the stream and in the transcript.
+   * Without `forwardSubagentText` Claude Code emits only a subagent's
+   * tool_use blocks (sdk.d.ts, `Options.forwardSubagentText`).
+   */
   assistant(message: BetaMessage, extra: { error?: NonNullable<SDKAssistantMessage["error"]>; parent?: string | null } = {}): void {
     const uuid = this.world.uuid();
-    const frame: SDKAssistantMessage = { type: "assistant", message, parent_tool_use_id: extra.parent ?? null, uuid, session_id: this.sessionId!, ...(extra.error === undefined ? {} : { error: extra.error }) };
-    this.emit(frame);
-    this.world.append(this.session!, { type: "assistant", uuid, session_id: this.sessionId!, message: structuredClone(message), parent_tool_use_id: extra.parent ?? null, parent_agent_id: null }, this.options);
+    const parent = extra.parent ?? null;
+    const frame: SDKAssistantMessage = { type: "assistant", message, parent_tool_use_id: parent, uuid, session_id: this.sessionId!, ...(extra.error === undefined ? {} : { error: extra.error }) };
+    const forwarded = parent === null || this.options.forwardSubagentText === true || message.content.every((block) => block.type === "tool_use");
+    if (forwarded) this.emit(frame);
+    this.#record({ type: "assistant", uuid, session_id: this.sessionId!, message: structuredClone(message), parent_tool_use_id: parent, parent_agent_id: null });
   }
 
   /** @internal A tool call; returns its id. */
-  toolUse(name: string, input: Record<string, unknown>, parent: string | null): string {
-    const id = `toolu_${this.world.uuid()}`;
+  toolUse(name: string, input: Record<string, unknown>, parent: string | null, id = `toolu_${this.world.uuid()}`): string {
     this.assistant(betaMessage(`msg_${this.world.uuid()}`, [{ type: "tool_use", id, name, input }], "tool_use"), { parent });
     return id;
   }
@@ -1015,7 +1137,18 @@ export class FakeQuery implements Query {
     const uuid = this.world.uuid();
     const message: SDKUserMessage["message"] = { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: output, is_error: isError }] };
     this.emit({ type: "user", message, parent_tool_use_id: parent, uuid, session_id: this.sessionId!, tool_use_result: { stdout: output, stderr: "", interrupted: false } });
-    this.world.append(this.session!, { type: "user", uuid, session_id: this.sessionId!, message: structuredClone(message), parent_tool_use_id: parent, parent_agent_id: null }, this.options);
+    this.#record({ type: "user", uuid, session_id: this.sessionId!, message: structuredClone(message), parent_tool_use_id: parent, parent_agent_id: null });
+  }
+
+  /** A transcript row: the session's, or for a subagent's frame (`parent_tool_use_id` set) the transcript of the subagent the call started. */
+  #record(entry: SessionMessage): void {
+    const parent = entry.parent_tool_use_id;
+    if (parent === null) return this.world.append(this.session!, entry, this.options);
+    const task = [...this.session!.tasks.values()].find((candidate) => candidate.type === "local_agent" && candidate.toolUseId === parent);
+    if (task === undefined) throw new Error(`the fake has no subagent started by tool call ${parent}`);
+    const rows = this.session!.subagentEntries.get(task.id) ?? [];
+    rows.push(entry);
+    this.session!.subagentEntries.set(task.id, rows);
   }
 
   /** @internal The process dies. */

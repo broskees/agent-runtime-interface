@@ -22,7 +22,7 @@ import type { NativeAnswer } from "../scenarios.ts";
 import type { IgnoredField } from "../sequencer.ts";
 
 /** The part of the SDK module the driver loads, typed by the pinned SDK. */
-export type ClaudeSdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSessions" | "deleteSession" | "archiveSession">;
+export type ClaudeSdkModule = Pick<typeof ClaudeAgentSdk, "query" | "getSessionInfo" | "getSessionMessages" | "listSubagents" | "getSubagentMessages" | "listSessions" | "deleteSession" | "archiveSession">;
 
 /** A loaded SDK as the driver's `loadSdk` returns it. */
 export interface ClaudeRuntime {
@@ -49,7 +49,7 @@ export const CLAUDE_FRAME_KINDS: ReadonlyArray<{ readonly kind: string; readonly
 export const CLAUDE_QUERY_CALLS = ["interrupt", "setPermissionMode", "setModel", "setMcpServers", "applyFlagSettings", "stopTask", "rewindFiles", "initializationResult", "supportedModels"] as const satisfies ReadonlyArray<keyof Query>;
 
 /** The SDK functions the driver calls. */
-export const CLAUDE_MODULE_CALLS = ["getSessionInfo", "getSessionMessages", "listSessions", "deleteSession", "archiveSession"] as const satisfies ReadonlyArray<keyof ClaudeSdkModule>;
+export const CLAUDE_MODULE_CALLS = ["getSessionInfo", "getSessionMessages", "listSubagents", "getSubagentMessages", "listSessions", "deleteSession", "archiveSession"] as const satisfies ReadonlyArray<keyof ClaudeSdkModule>;
 
 /** The fields Claude replay leaves out of the comparison. docs/recordings.md lists the same, with the same reasons. */
 export const CLAUDE_IGNORED_FIELDS: readonly IgnoredField[] = [
@@ -76,6 +76,12 @@ export const CLAUDE_IGNORED_FIELDS: readonly IgnoredField[] = [
     kind: "query",
     field: "options.mcpServersDelivery",
     reason: "the driver sets it to initialize on every query since it runs the user's Claude Code; recordings made before then have none, and test/drivers/claude/availability.test.ts checks every query sets it",
+  },
+  {
+    driver: "claude",
+    kind: "query",
+    field: "options.forwardSubagentText",
+    reason: "the driver sets it to true on every thread query since ARI 0.3.0, so Claude Code sends a subagent's text and thinking; recordings made before then have none, and test/drivers/claude/availability.test.ts checks every thread query sets it",
   },
 ];
 

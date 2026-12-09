@@ -138,6 +138,8 @@ export function query({ prompt, options = {} }) {
 
 export const getSessionInfo = async () => undefined;
 export const getSessionMessages = async () => [];
+export const listSubagents = async () => [];
+export const getSubagentMessages = async () => [];
 export const listSessions = async () => [];
 export const deleteSession = async () => undefined;
 export const archiveSession = async () => undefined;

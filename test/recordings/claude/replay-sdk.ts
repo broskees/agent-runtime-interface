@@ -384,6 +384,8 @@ export function createClaudeReplaySdk(recording: Recording, options: { readonly 
     },
     getSessionInfo: (...args) => state.call(null, "getSessionInfo", args) as Promise<SDKSessionInfo | undefined>,
     getSessionMessages: (...args) => state.call(null, "getSessionMessages", args) as Promise<SessionMessage[]>,
+    listSubagents: (...args) => state.call(null, "listSubagents", args) as Promise<string[]>,
+    getSubagentMessages: (...args) => state.call(null, "getSubagentMessages", args) as Promise<SessionMessage[]>,
     listSessions: (...args) => state.call(null, "listSessions", args) as Promise<SDKSessionInfo[]>,
     deleteSession: (...args) => state.call(null, "deleteSession", args) as Promise<void>,
     archiveSession: (...args) => state.call(null, "archiveSession", args) as Promise<void>,

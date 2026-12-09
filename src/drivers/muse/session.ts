@@ -42,6 +42,8 @@
 //   the host's own text as `displayText`.
 
 import { callErrors } from "../../errors.ts";
+import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
+import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
@@ -67,7 +69,7 @@ import type {
   StartTurnInput,
   StartTurnResult,
 } from "../../generated/session.ts";
-import type { Subagent } from "../../generated/subagent.ts";
+import type { Subagent, SubagentOutcome } from "../../generated/subagent.ts";
 import type { Thread, ThreadSnapshot, Turn } from "../../generated/thread.ts";
 import type { LimitStatus, UsageSnapshot } from "../../generated/usage.ts";
 import type { HostServices, Session } from "../../runtime.ts";
@@ -81,6 +83,7 @@ import {
   failureFromMuse,
   itemFromMuse,
   itemIdFor,
+  itemStatus,
   limitsFromMuse,
   musePolicy,
   planIdFor,
@@ -187,6 +190,35 @@ interface ThreadState {
   active: TurnState | undefined;
   readonly queued: Map<string, TurnState>;
   readonly items: Map<string, ItemRecord>;
+}
+
+/** A Muse subagent: where its transcript goes, and how far the driver got with it. */
+interface MuseChild {
+  readonly scope: ChildScope;
+  /** Its own session, which `session/read` reads; Muse names it once the child started. */
+  childSessionId: string | undefined;
+  /** How it ended, from its `subagent` item's terminal revision; undefined while it runs. */
+  outcome: SubagentOutcome | undefined;
+  /** Its transcript was read and its scope settled. */
+  settled: boolean;
+  reading: boolean;
+}
+
+/** The subagents of one destination: the session's live events, or one snapshot. */
+interface ChildTree {
+  readonly scopes: ChildScopes;
+  /** By ARI subagent id. */
+  readonly children: Map<string, MuseChild>;
+}
+
+/** How a subagent ended, from its `subagent` item at a terminal revision. */
+function subagentOutcome(item: MuseItem): SubagentOutcome {
+  const status = itemStatus(item.status) as Subagent["status"];
+  return {
+    status,
+    ...(item.result?.summary === undefined ? {} : { summary: item.result.summary }),
+    ...(status === "failed" ? { failure: { class: "provider_error", message: item.failureReason ?? item.result?.errorKind ?? "The Muse subagent failed.", retryable: false } } : {}),
+  };
 }
 
 interface PendingRequest {
@@ -332,7 +364,8 @@ export class MuseSession implements Session {
   readonly #requests = new Map<string, PendingRequest>();
   readonly #responses = new Map<string, Promise<RespondResult | void>>();
   readonly #turnKeys = new Map<string, Promise<StartTurnResult>>();
-  readonly #subagents = new Map<string, Subagent>();
+  /** Every subagent's transcript as live events, nested under the `subagent` item that spawned it. */
+  readonly #live: ChildTree = { scopes: new ChildScopes({ emit: (body, place) => this.#emit(body, place) }), children: new Map() };
   #modelsRead = false;
   #closed = false;
 
@@ -584,6 +617,18 @@ export class MuseSession implements Session {
       const turns: Turn[] = [];
       const seen = new Set<string>();
       const mapped: Item[] = [];
+      // The subagents' side: read from their child sessions and placed as live events place them.
+      const childItems = new Map<string, Item>();
+      const subagents = new Map<string, Subagent>();
+      const tree: ChildTree = {
+        scopes: new ChildScopes({
+          emit: (body) => {
+            if (body.type === "item.upsert") childItems.set(body.item.id, { ...childItems.get(body.item.id), ...body.item } as Item);
+            else if (body.type === "subagent.upsert") subagents.set(body.subagent.id, { ...subagents.get(body.subagent.id), ...body.subagent } as Subagent);
+          },
+        }),
+        children: new Map(),
+      };
       for (const item of items) {
         const nativeTurn = item.turnId ?? undefined;
         const turnId = nativeTurn === undefined ? undefined : turnIdFor(thread.thread.id, nativeTurn);
@@ -600,11 +645,19 @@ export class MuseSession implements Session {
             ...(ended?.failure === undefined ? {} : { failure: ended.failure }),
           });
         }
-        mapped.push(this.#mapItem(thread, item, turnId));
+        if (this.#nestedRow(tree, thread, item)) {
+          await this.#nestedSubagent(tree, thread, host, item, { threadId: thread.thread.id, ...(turnId === undefined ? {} : { turnId }) });
+          continue;
+        }
+        const own = this.#mapItem(thread, item, turnId);
+        mapped.push(own);
+        if (item.kind === "subagent" && item.subagentId !== undefined) {
+          const child = this.#childOf(tree, thread, item, { threadId: thread.thread.id, ...(turnId === undefined ? {} : { turnId }) }, own.id);
+          await this.#progress(tree, thread, host, child, item);
+        }
       }
       const requests = [...this.#requests.values()].filter((pending) => pending.threadId === thread.thread.id && !pending.resolved).map((pending) => pending.request);
-      const subagents = [...this.#subagents.values()].filter((subagent) => subagent.parentThreadId === thread.thread.id);
-      return { thread: thread.thread, turns, items: mapped, requests, ...(subagents.length === 0 ? {} : { subagents }) };
+      return { thread: thread.thread, turns, items: treeOrder([...mapped, ...childItems.values()]), requests, ...(subagents.size === 0 ? {} : { subagents: [...subagents.values()] }) };
     } finally {
       if (borrowed) await host.close();
     }
@@ -1173,7 +1226,8 @@ export class MuseSession implements Session {
           turnId = turn.id;
         }
       }
-      this.#upsertItem(thread, item, turnId);
+      if (this.#nestedRow(this.#live, thread, item)) this.#watch(this.#nestedSubagent(this.#live, thread, thread.host, item, this.#placeOf(thread, turnId)));
+      else this.#upsertItem(thread, item, turnId);
     }
   }
 
@@ -1354,6 +1408,10 @@ export class MuseSession implements Session {
         const turn = item.turnId === undefined || item.turnId === null ? undefined : this.#turnsByNative.get(item.turnId);
         if (turn !== undefined && item.kind === "userMessage" && item.steered === true && typeof item.commandId === "string") turn.steers.add(item.commandId);
         if (turn !== undefined && turn.phase !== "running" && !turn.settled) this.#begin(turn);
+        if (this.#nestedRow(this.#live, thread, item)) {
+          this.#watch(this.#nestedSubagent(this.#live, thread, thread.host, item, this.#placeOf(thread, turn?.id)));
+          return;
+        }
         this.#upsertItem(thread, item, turn?.id);
         return;
       }
@@ -1444,7 +1502,7 @@ export class MuseSession implements Session {
   }
 
   #mapItem(thread: ThreadState, item: MuseItem, turnId: string | undefined): Item {
-    const mapped = itemFromMuse(item, { threadId: thread.thread.id, turnId, cwd: thread.cwd, subagentId: (native) => subagentIdFor(thread.thread.id, native) });
+    const mapped = itemFromMuse(item, { threadId: thread.thread.id, turnId, cwd: thread.cwd });
     // The user's own words: the driver sent host instructions before them and the host's text as `displayText`.
     if (item.kind === "userMessage" && item.displayText !== undefined) return { ...mapped, text: item.displayText };
     return mapped;
@@ -1472,31 +1530,105 @@ export class MuseSession implements Session {
     }
     if (open && turn !== undefined && !turn.settled) turn.openItems.add(mapped.id);
     else turn?.openItems.delete(mapped.id);
-    if (item.kind === "subagent" && item.subagentId !== undefined) this.#subagent(thread, item, turnId, mapped.id);
+    // A spawn of the thread's own: its subagent nests under it, and its transcript is read once it ended.
+    if (item.kind === "subagent" && item.subagentId !== undefined) {
+      const child = this.#childOf(this.#live, thread, item, this.#placeOf(thread, turnId), mapped.id);
+      this.#watch(this.#progress(this.#live, thread, thread.host, child, item));
+    }
   }
 
-  #subagent(thread: ThreadState, item: MuseItem, turnId: string | undefined, itemId: string): void {
+  /** Where a spawn in `turnId` nests its subagent: the turn's place, with its host tag. */
+  #placeOf(thread: ThreadState, turnId: string | undefined): TurnPlace {
+    const turn = turnId === undefined ? undefined : this.#turnsById.get(turnId);
+    if (turn !== undefined) return this.#envelope(turn);
+    return { threadId: thread.thread.id, ...(turnId === undefined ? {} : { turnId }) };
+  }
+
+  /**
+   * Whether a `subagent` row of the thread's view is a spawn inside one of its
+   * subagents, not the thread's own: Muse names the spawning subagent
+   * (`parentSubagentId`), or the child already nests under one (a later
+   * revision drops `parentSubagentId` once no open row owns the spawning
+   * session).
+   */
+  #nestedRow(tree: ChildTree, thread: ThreadState, item: MuseItem): boolean {
+    if (item.kind !== "subagent" || item.subagentId === undefined) return false;
+    if (item.parentSubagentId !== undefined) return true;
+    return tree.children.get(subagentIdFor(thread.thread.id, item.subagentId))?.scope.parent !== undefined;
+  }
+
+  /**
+   * The view's row for a spawn inside a subagent: the child nests under the
+   * subagent that spawned it, and waits there until that subagent's
+   * transcript, which holds the spawn, proves the call (`#placeTranscript`).
+   * A spawning subagent the driver does not know leaves the child under the
+   * turn, unlinked.
+   */
+  async #nestedSubagent(tree: ChildTree, thread: ThreadState, host: MuseHost | undefined, item: MuseItem, place: TurnPlace): Promise<void> {
+    const parent = item.parentSubagentId === undefined ? undefined : tree.children.get(subagentIdFor(thread.thread.id, item.parentSubagentId));
+    const child = this.#childOf(tree, thread, item, parent?.scope ?? place, undefined);
+    await this.#progress(tree, thread, host, child, item);
+  }
+
+  /** The subagent a `subagent` item names: the first sight opens its scope under `parentScope` and sends its record; `spawnItemId` links it, once. */
+  #childOf(tree: ChildTree, thread: ThreadState, item: MuseItem, parentScope: TurnPlace | ChildScope, spawnItemId: string | undefined): MuseChild {
     const id = subagentIdFor(thread.thread.id, item.subagentId!);
-    const status: Subagent["status"] = item.status === "inProgress" ? "running" : (itemFromMuse(item, { threadId: thread.thread.id, turnId, cwd: thread.cwd, subagentId: () => id }).status as Subagent["status"]);
-    const settled = status !== "running";
-    const outcome = settled
-      ? { status, ...(item.result?.summary === undefined ? {} : { summary: item.result.summary }), ...(status === "failed" ? { failure: { class: "provider_error", message: item.failureReason ?? item.result?.errorKind ?? "The Muse subagent failed.", retryable: false } } : {}) }
-      : undefined;
-    const known = this.#subagents.get(id);
-    const subagent: Subagent = {
-      id,
-      native: strongRef(item.subagentId!),
-      parentThreadId: thread.thread.id,
-      status,
-      ...(turnId === undefined ? {} : { parentTurnId: turnId }),
-      parentItemId: itemId,
-      ...(item.role === undefined && item.agentPath === undefined ? {} : { name: item.role ?? item.agentPath! }),
-      ...(item.objective === undefined ? {} : { prompt: item.objective }),
-      ...(outcome === undefined ? {} : { outcome: outcome as NonNullable<Subagent["outcome"]> }),
-    };
-    if (known !== undefined && known.status !== "running" && known.status === subagent.status) return;
-    this.#subagents.set(id, subagent);
-    this.#emit({ type: "subagent.upsert", subagent }, { threadId: thread.thread.id, ...(turnId === undefined ? {} : { turnId }) });
+    const known = tree.children.get(id);
+    if (known !== undefined) {
+      if (spawnItemId !== undefined) tree.scopes.bind(known.scope, { spawnItemId });
+      known.childSessionId ??= item.childSessionId;
+      return known;
+    }
+    const name = item.role ?? item.agentPath;
+    const scope = tree.scopes.open({
+      parentScope,
+      nativeChildKey: id,
+      ...(spawnItemId === undefined ? {} : { spawnItemId }),
+      subagent: { id, native: strongRef(item.subagentId!), status: "running", ...(name === undefined ? {} : { name }), ...(item.objective === undefined ? {} : { prompt: item.objective }) },
+    });
+    const child: MuseChild = { scope, childSessionId: item.childSessionId, outcome: undefined, settled: false, reading: false };
+    tree.children.set(id, child);
+    return child;
+  }
+
+  /** A revision of a subagent's `subagent` item: once it ended and a spawn proved it, its transcript is read and its scope settles. */
+  async #progress(tree: ChildTree, thread: ThreadState, host: MuseHost | undefined, child: MuseChild, item: MuseItem): Promise<void> {
+    if (item.status !== "inProgress" && child.outcome === undefined) child.outcome = subagentOutcome(item);
+    if (child.settled || child.reading || child.outcome === undefined || child.scope.spawnItemId === undefined) return;
+    child.reading = true;
+    try {
+      if (child.childSessionId !== undefined && host !== undefined && !host.exited) await this.#placeTranscript(tree, thread, host, child.scope, child.childSessionId);
+    } finally {
+      child.reading = false;
+    }
+    child.settled = true;
+    tree.scopes.settle(child.scope, child.outcome);
+  }
+
+  /**
+   * Places a subagent's transcript in its scope, read from its child session
+   * with `session/read`, which takes no lease and attaches nothing. A
+   * `subagent` item in it is a spawn of the subagent's own: its item, under
+   * which its child nests, read the same way once it ended. Item ids derive
+   * from the child session's thread id, apart from the parent's.
+   */
+  async #placeTranscript(tree: ChildTree, thread: ThreadState, host: MuseHost, scope: ChildScope, childSessionId: string): Promise<void> {
+    // A child session Muse cannot serve adds nothing; the subagent still ends.
+    const read = await host.request("session/read", { sessionId: childSessionId, excludeItems: false }).catch(() => undefined);
+    const items = read === undefined ? [] : (read.history.items ?? read.history.snapshot?.state.items ?? []);
+    const itemScope = threadIdFor(childSessionId);
+    for (const item of items) {
+      // The child's prompt is its spawn's objective, not an item of its own.
+      if (item.kind === "userMessage") continue;
+      const mapped = itemFromMuse(item, { threadId: itemScope, turnId: undefined, cwd: thread.cwd });
+      tree.scopes.place(scope, { type: "item.upsert", item: mapped });
+      if (item.kind === "subagent" && item.subagentId !== undefined) await this.#progress(tree, thread, host, this.#childOf(tree, thread, item, scope, mapped.id), item);
+    }
+  }
+
+  /** Runs a subagent read in the background; a failure is logged, never thrown into the event loop. */
+  #watch(work: Promise<void>): void {
+    work.catch((error: unknown) => this.#runtime.host.diagnostics.log({ level: "error", msg: `The Muse driver could not place a subagent's transcript: ${error instanceof Error ? error.message : String(error)}` }));
   }
 
   #onApproval(thread: ThreadState, approval: MuseApprovalRequest): void {

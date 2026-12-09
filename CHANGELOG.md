@@ -4,10 +4,12 @@ Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
 ## 0.3.0
 
-The `claude`, `codex` and `cursor` drivers now emit a subagent's own
-transcript as items under the call that spawned it. Before, Claude dropped a
-subagent's text and thinking, Codex dropped every item of a child agent, and
-Cursor dropped every update of a `task` subagent. All three place those items
+The `claude`, `codex`, `cursor`, `opencode` and `muse` drivers now emit a
+subagent's own transcript as items under the call that spawned it. Before,
+Claude dropped a subagent's text and thinking, Codex dropped every item of a
+child agent, Cursor dropped every update of a `task` subagent, OpenCode
+dropped a child session's parts and tools, and Muse never read a child
+session. All five place those items
 the same way, through the new child scopes of `ari/driver-kit`. A driver
 author's guide is [`docs/subagents.md`](docs/subagents.md).
 
@@ -74,6 +76,29 @@ ordinals of its own, so the run's item ids do not change. Subagents that run
 at once keep their own segments. A background subagent's transcript stays
 open after its call's acknowledgement and settles with the run. The `task`
 item no longer carries the spawned subagent's id.
+
+OpenCode. A subagent's own text, reasoning and tool calls are items under
+the spawn call, through child scopes. Before, a child session's parts and
+tools were dropped, every subagent was flattened to the root thread, and its
+record had no `parentItemId`. `session.created` with a `parentID` announces a
+child under its immediate parent, and only the spawn call whose metadata
+names it links it: 1.x `task` (`sessionId` on its running part), 2.x
+`subagent` (`session.tool.progress` and the result's `sessionID`, which the
+driver did not read before). A child session no call names stays unlinked,
+and a later call that continues a child never moves it. A spawn call inside a
+subagent nests. `readSnapshot` reads each named child session, every level
+deep, gives snapshots their `subagents`, and puts each transcript right after
+its call. The spawn item no longer carries the spawned subagent's id.
+
+Muse. A subagent's transcript is read from its child session with
+`session/read`, which takes no lease, once its `subagent` item ended, and its
+items go under the spawn. Before, the driver never read it. A `subagent` item
+inside a child's transcript nests one level down. The parent view's row for a
+nested spawn (`parentSubagentId`) is no longer taken for the thread's own
+spawn: its subagent nests under the subagent it names and links to the spawn
+that subagent's transcript holds. `readSnapshot` and a resumed thread's replay
+read the children the same way. The `subagent_spawn` item no longer carries
+the spawned subagent's id.
 
 Claude replay leaves `options.forwardSubagentText` out of the comparison,
 because recordings made before 0.3.0 do not have it.

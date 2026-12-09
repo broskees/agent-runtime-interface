@@ -103,7 +103,9 @@ no items.
 Antigravity. A completed `invoke_subagent` call, and a `swarm` call with
 `action: "add"`, show each subagent or worker they launched as a subagent
 under the call, a fan-out included. `agy` runs them detached and says
-nothing more of them over ACP, so their records stay `running`, and
+nothing more of them over ACP, so each record settles when its launch call
+completes, `completed` with the summary "Launched; Antigravity runs it in
+the background and doesn't report when it ends.", and
 `subagents.lifecycle` is `false`. A worker whose conversation the call's
 output names keeps it as its native id. Checked live with `agy` 1.5.24.
 

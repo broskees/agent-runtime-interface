@@ -42,7 +42,8 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
 - `subagents.suite.ts`: the `invoke_subagent` and `swarm` `add` frames are
   those `agy` 1.5.24 sent in a live run on 2026-12-08 (`name`, `title`,
   `kind: "other"`, `rawInput`, `in_progress` then `completed` with no
-  output; `docs/drivers/antigravity.md`, "Subagents"). The batch form
+  output; `docs/drivers/antigravity.md`, "Subagents"). The launch outcome
+  the records settle with is the driver's own text, not `agy`'s. The batch form
   (`{ "Subagents": [...] }`), a `swarm` `add` output with
   `conversation_id` and the `is_mcp_tool_call` mark come from the same
   open-source ACP client, at the commit cited in

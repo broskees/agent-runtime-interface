@@ -229,12 +229,16 @@ What the driver shows, and why:
   conversation (`rawOutput.conversation_id`), that is the record's native
   id. The driver does not offer it as a thread, because it never checked
   that the conversation can be opened as one (`exposesThreadIds: false`).
-- **Status `running`, and nothing more.** `agy` 1.5.24 completes the
-  launch call at once, with no output, and runs the subagents detached:
-  their replies reach the parent later, in the parent's own words. Nothing
-  on ACP names the subagent again or says it ended. So a record stays
-  `running`, also after its turn ends, and `subagents.lifecycle` is
-  `false`. The call's own item keeps whatever result the call had.
+- **Settled with its launch.** `agy` 1.5.24 completes the launch call at
+  once, with no output, and runs the subagents detached: their replies
+  reach the parent later, in the parent's own words. Nothing on ACP names
+  the subagent again or says it ended. So each record settles when its
+  launch call completes, `completed` with the outcome summary "Launched;
+  Antigravity runs it in the background and doesn't report when it ends."
+  That `completed` is the launch's, not the subagent's own end, which no
+  frame reports; without it, the record would read `running` for good.
+  `subagents.lifecycle` is `false`, because the record does not follow the
+  subagent's life. The call's own item keeps whatever result the call had.
 - **Not launches.** Other `swarm` actions (status, messages to workers,
   stopping one) and an MCP tool that shares a name (`_meta.is_mcp_tool_call`)
   start no subagent.
@@ -279,7 +283,7 @@ with the differences in the last rows.
 | Session model | (not in §1.2) | `process_per_session` | One agent process per ARI session, shared by its threads ([acp.md](acp.md#capabilities)) |
 | Roll back thread | Y | present, rejects `unsupported` | Antigravity cannot roll back its conversation |
 | Custom answers to prompts | (not in §1.2) | – | Antigravity's permission prompts take fixed choices |
-| Subagents / lifecycle | –/– | Y/– | Launches only: `invoke_subagent` and a swarm `add` ([Subagents](#subagents)) |
+| Subagents / lifecycle | –/– | Y/– | Launches only, each record settled with its launch: `invoke_subagent` and a swarm `add` ([Subagents](#subagents)) |
 
 ## Optional members
 
@@ -324,8 +328,9 @@ consumer plan, a host must not automate account rotation
   `bb6bb947bfc2c2f33641594666f116bde3c4a83d`:
   https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/apps/server/src/provider/acp/AntigravityProtocol.ts#L1079-L1114 and
   https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/apps/server/src/provider/acp/AntigravityChildWork.ts#L52-L141.
-  That client keeps a launch's record running too; it reads the
-  subagents' transcripts from `agy`'s files, which this driver does not.
+  That client keeps a launch's record running and reads the subagents'
+  transcripts from `agy`'s files; this driver reads no files, so it
+  settles the record with the launch instead.
 - `agy`'s modes: their ids and descriptions from the committed live
   recordings (`agy` 1.5.17); that `default` asks only as `agy`'s own
   `toolPermission` setting says, from HAPI's guide to the agents it runs

@@ -2,11 +2,12 @@
 // `invoke_subagent` and a team of workers with `swarm` (`action: "add"`); the
 // call completes once they are launched, and they run on detached. Over ACP
 // `agy` sends nothing of a subagent's own after that, so the driver shows each
-// confirmed launch as a subagent under its call, running, and no more.
+// confirmed launch as a subagent under its call, settled with the launch.
 //
 // The `invoke_subagent` and `swarm add` frames are those `agy` 1.5.24 sent in
 // a live run (SOURCES.md): `name`, `title`, `kind: "other"`, `rawInput`, and
-// the call completed at once with no output. The batch form
+// the call completed at once with no output. So each record settles with its
+// launch, with an outcome that says it runs on unreported. The batch form
 // (`{ "Subagents": [...] }`) and a `swarm add` output that names the worker's
 // conversation (`conversation_id`) come from a public client of `agy`
 // (docs/drivers/antigravity.md, Sources).
@@ -41,7 +42,7 @@ function toolItem(events: readonly AriEvent[], callId: string): Partial<Item> {
 const INVOKE = { name: "invoke_subagent", title: "Run invoke_subagent", kind: "other" } as const;
 const SWARM = { name: "swarm", title: "Run swarm", kind: "other" } as const;
 
-test("antigravity: each confirmed launch is a subagent under its call, a swarm's workers each their own; the records stay running", async () => {
+test("antigravity: each confirmed launch is a subagent under its call, a swarm's workers each their own, settled with the launch", async () => {
   const config: AntigravityConfig = { ...ANTIGRAVITY_DEFAULT_CONFIG };
   const rig = await openRig({ name: "antigravity-subagents", driver: antigravityDriver, config, executable: "agy", protocol: 1, agentArgs: ["--print-version", "1.5.24"] });
   try {
@@ -81,17 +82,19 @@ test("antigravity: each confirmed launch is a subagent under its call, a swarm's
     await waitFor((event) => event.body.type === "turn.terminal", "the turn's end");
 
     const call = (id: string): string | undefined => toolItem(events, id).id;
+    const launchOutcome = { status: "completed", summary: "Launched; Antigravity runs it in the background and doesn't report when it ends." };
     assert.deepEqual(
       subagentRecords(events).map((record) => [record.parentItemId, record.parentTurnId, record.name, record.prompt, record.native, record.status, record.outcome]),
       [
-        [call("call_1"), turnId, "Alpha Responder", alpha.Prompt, { id: null, strength: "none", ordinal: 0 }, "running", undefined],
-        [call("call_2"), turnId, "worker-1", "Follow your assigned task exactly.\n\nreply with gamma", { id: null, strength: "none", ordinal: 0 }, "running", undefined],
-        [call("call_2"), turnId, "worker-2", "Follow your assigned task exactly.\n\nreply with delta", { id: null, strength: "none", ordinal: 1 }, "running", undefined],
-        [call("call_3"), turnId, "scout", "Map the repository.", { id: "conv-scout", strength: "strong" }, "running", undefined],
-        [call("call_4"), turnId, "Reader", "Read the docs.", { id: null, strength: "none", ordinal: 0 }, "running", undefined],
-        [call("call_4"), turnId, "Writer", "Draft the summary.", { id: null, strength: "none", ordinal: 1 }, "running", undefined],
+        [call("call_1"), turnId, "Alpha Responder", alpha.Prompt, { id: null, strength: "none", ordinal: 0 }, "completed", launchOutcome],
+        [call("call_2"), turnId, "worker-1", "Follow your assigned task exactly.\n\nreply with gamma", { id: null, strength: "none", ordinal: 0 }, "completed", launchOutcome],
+        [call("call_2"), turnId, "worker-2", "Follow your assigned task exactly.\n\nreply with delta", { id: null, strength: "none", ordinal: 1 }, "completed", launchOutcome],
+        [call("call_3"), turnId, "scout", "Map the repository.", { id: "conv-scout", strength: "strong" }, "completed", launchOutcome],
+        [call("call_4"), turnId, "Reader", "Read the docs.", { id: null, strength: "none", ordinal: 0 }, "completed", launchOutcome],
+        [call("call_4"), turnId, "Writer", "Draft the summary.", { id: null, strength: "none", ordinal: 1 }, "completed", launchOutcome],
       ],
     );
+    for (const record of subagentRecords(events)) assert.ok(record.completedAt !== undefined, "a record settles when its launch completes");
     for (const id of ["call_1", "call_2", "call_3", "call_4", "call_5", "call_6", "call_7"]) assert.equal(toolItem(events, id).subagentId, undefined, `${id} names no subagent`);
     assert.equal(new Set(subagentRecords(events).map((record) => record.id)).size, 6, "every launch has its own id");
   } finally {

@@ -124,7 +124,7 @@ same tree.
 | `opencode` | the child session's own parts and tools (`sessionID`); `session.created` with a `parentID` announces it under its parent session | the spawn tool (1.x `task`, 2.x `subagent`) whose metadata names the child (1.x `sessionId`, 2.x `sessionID`), in the parent session's transcript | announced with the child session | the child session's run ends (1.x `session.idle`, 2.x `session.execution.*`); a later run under the same call |
 | `muse` | the child session's items, read with `session/read` once the child ended | the `subagent` item naming the child (`subagentId`), in the parent's view or in a child's transcript; a view row with `parentSubagentId` announces a nested child | with the `subagent` item | the `subagent` item's terminal revision |
 | `fx` | none: fx sends nothing of a child's own over ACP | a `run` call of the `subagent` tool; a `message` call proves no new child and stays a tool call | when the call runs | the call's outcome; a `pending` result runs on |
-| `antigravity` | none: `agy` sends nothing of a child's own over ACP | a completed `invoke_subagent` call, or a `swarm` call with `action: "add"`; one record per subagent or worker it launched | when the call completes | never here: `agy` runs it detached, so the record stays `running` |
+| `antigravity` | none: `agy` sends nothing of a child's own over ACP | a completed `invoke_subagent` call, or a `swarm` call with `action: "add"`; one record per subagent or worker it launched | when the call completes | at once, with its launch: `agy` runs it detached and never reports its end |
 | `pi` | the `messages` of each result in the `subagent` call's `details` (Pi's example subagent extension, with `subagentExtension` on) | the `subagent` call whose `details` have the extension's shape | with the result | the result's `status`, or the call's end |
 
 ### A transport without the child's own frames
@@ -139,5 +139,5 @@ settles it with its outcome. When the turn ends while the call is still
 open, the launch ends with the turn. No item is placed in such a scope,
 because there is no transcript to place. Declare
 `subagents.lifecycle: true` only when the reader follows a subagent to its
-end, as fx's does. Antigravity's launches never end here, so it declares
-`false`.
+end, as fx's does. Antigravity's records settle with the launch, with an
+outcome that says the subagent runs on unreported, so it declares `false`.

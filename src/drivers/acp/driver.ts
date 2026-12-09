@@ -24,7 +24,7 @@ import { ACP_TESTED_PROTOCOL_RANGE, ACP_TESTED_PROTOCOL_VERSIONS, ACP_TESTED_SCH
 import type { AcpBaseConfig } from "../../meta/acp.ts";
 import type { AcpLaunch } from "./connection.ts";
 import { AcpSession } from "./session.ts";
-import type { AcpAgentModes, AcpSubagents } from "./session.ts";
+import type { AcpAgentModes, AcpChildTranscripts, AcpSubagentReader } from "./session.ts";
 import { ACP_IDENTITY_VERSION } from "./capabilities.ts";
 
 /** What a flavor sees of one instance. */
@@ -87,8 +87,10 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
    * mode id named after an ARI runtime mode is that mode (`ARI_NAMED_MODES`).
    */
   agentModes?(config: Config): AcpAgentModes;
-  /** How the flavor's agent shows subagents beyond ACP's own child sessions (`subagent_update`). */
-  readonly subagents?: AcpSubagents;
+  /** Reads the subagents the agent launches with a tool (`AcpSubagentReader`). A flavor with one declares `subagents` in `adjustCapabilities`. */
+  readonly subagents?: AcpSubagentReader;
+  /** How the flavor's agent streams its subagents' own frames beyond ACP's own child sessions (`subagent_update`). */
+  readonly childTranscripts?: AcpChildTranscripts;
   /** False keeps `clientCapabilities.subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. Defaults to true. */
   readonly advertiseSubagents?: boolean;
   /** Adds or replaces session members the flavor handles differently. */
@@ -304,6 +306,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
         ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities) => adjust(capabilities, config) }),
         ...(agentModes === undefined ? {} : { agentModes }),
         ...(this.#flavor.subagents === undefined ? {} : { subagents: this.#flavor.subagents }),
+        ...(this.#flavor.childTranscripts === undefined ? {} : { childTranscripts: this.#flavor.childTranscripts }),
         ...(this.#flavor.advertiseSubagents === undefined ? {} : { advertiseSubagents: this.#flavor.advertiseSubagents }),
       },
       input,

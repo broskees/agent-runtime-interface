@@ -19,10 +19,10 @@
 // - Grok runs each subagent in a child session of its own, without ACP's
 //   `subagent_update`: `_x.ai/session_notification` reports
 //   `subagent_spawned` and `subagent_finished`, and the spawn call and the
-//   child's first frame name each other (`GROK_SUBAGENTS`).
+//   child's first frame name each other (`GROK_CHILD_TRANSCRIPTS`).
 
 import { createAcpDriver } from "../acp/driver.ts";
-import type { AcpAgentModes, AcpChildNotice, AcpSpawn, AcpSubagents, AcpToolView } from "../acp/session.ts";
+import type { AcpAgentModes, AcpChildNotice, AcpChildTranscripts, AcpSpawn, AcpToolCallView } from "../acp/session.ts";
 import { GROK_CLI_MANIFEST, GROK_CONFIG_SCHEMA, GROK_DEFAULT_CONFIG, GROK_UPDATE_STEP, meta } from "../../meta/grok.ts";
 import type { GrokConfig } from "../../meta/grok.ts";
 import type { Driver } from "../../runtime.ts";
@@ -67,7 +67,7 @@ const GROK_SESSION_NOTIFICATIONS: ReadonlySet<string> = new Set(["_x.ai/session_
 const ACKNOWLEDGED_CHILD = /(?:^|\n)\s*(?:subagent_id|Agent ID):\s*([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/i;
 
 /** Whether a call is Grok's spawn: its `x.ai/tool` meta (Grok 2.0.9), else the tool's name in its title or input. */
-function grokSpawns(call: AcpToolView, input: { readonly [key: string]: unknown } | undefined): boolean {
+function grokSpawns(call: AcpToolCallView, input: { readonly [key: string]: unknown } | undefined): boolean {
   const tool = fields(fields(call.meta)?.["x.ai/tool"]);
   if (tool !== undefined) return tool["name"] === "spawn_subagent";
   const title = call.title.trim().toLowerCase();
@@ -83,10 +83,10 @@ function grokSpawns(call: AcpToolView, input: { readonly [key: string]: unknown 
  * child (`subagent_id`), and `subagent_finished` ends it. A call with
  * `resume_from` gives a child more work: it spawned nothing.
  */
-export const GROK_SUBAGENTS: AcpSubagents = {
+export const GROK_CHILD_TRANSCRIPTS: AcpChildTranscripts = {
   lateChildSessions: true,
   spawnOf: (call): AcpSpawn | undefined => {
-    const input = fields(call.rawInput);
+    const input = fields(call.input);
     if (!grokSpawns(call, input) || text(input?.["resume_from"]) !== undefined) return undefined;
     const output = fields(call.rawOutput);
     const childKey = text(output?.["subagent_id"]) ?? ACKNOWLEDGED_CHILD.exec(call.text)?.[1];
@@ -132,7 +132,7 @@ export const grokDriver: Driver<GrokConfig> = createAcpDriver<GrokConfig>({
   probeTarget: async ({ config }) => ({ kind: "command", command: config.command, versionArgs: ["--version"], env: { GROK_DISABLE_AUTOUPDATER: "1" } }),
   launch: async ({ config }, _input, mode) => ({ command: config.command, args: [...grokArgs(mode)], env: {} }),
   agentModes: () => GROK_MODES,
-  subagents: GROK_SUBAGENTS,
+  childTranscripts: GROK_CHILD_TRANSCRIPTS,
 });
 
 export default grokDriver;

@@ -10,10 +10,17 @@
   items of its own transcript, its `idle` state ends it, and its permission
   requests name it and outlive the parent's turn. A `session/load` replay of
   a child is history. Capabilities: `subagents.supported` and `lifecycle`,
-  `approvals.fromSubagents`. Flavors describe their own subagents with
-  `AcpFlavor.subagents` (`AcpSubagents`), and `AcpFlavor.advertiseSubagents:
-  false` keeps `subagents` out of a v1 `initialize`.
-
+  `approvals.fromSubagents`, while the agent can expose child sessions.
+  A flavor whose agent streams a subagent's frames its own way describes it
+  with `AcpFlavor.childTranscripts` (`AcpChildTranscripts`: Kiro and Grok),
+  and `AcpFlavor.advertiseSubagents: false` keeps `subagents` out of a v1
+  `initialize` (Antigravity).
+- A flavor can read the subagents its agent launches with a tool
+  (`AcpFlavor.subagents`, an `AcpSubagentReader`). The session shows each
+  launch as a subagent under the call, through the child scopes of
+  `ari/driver-kit`, once the call runs or completes, and settles it with the
+  outcome the reader gives, or with the turn when the call is cut off. The
+  `acp` driver itself has no reader; `fx` and `antigravity` do.
 - Added the ACP base driver (`ari/drivers/acp`, `ari/meta/acp`): runs any
   Agent Client Protocol agent on stdio, speaking ACP v1 or v2 as the agent
   negotiates (`maxProtocolVersion`, default 1).

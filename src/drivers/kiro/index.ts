@@ -13,10 +13,10 @@
 //   `kiro-cli` older than 3.0.0 is refused, naming `kiro-cli update`;
 // - Kiro runs a subagent inside its parent's session: the spawn call's
 //   `_meta.kiro` has kind `agent-subtask` and the subtask's id, and each frame
-//   of the subtask carries that id (`KIRO_SUBAGENTS`).
+//   of the subtask carries that id (`KIRO_CHILD_TRANSCRIPTS`).
 
 import { createAcpDriver } from "../acp/driver.ts";
-import type { AcpAgentModes, AcpSubagents } from "../acp/session.ts";
+import type { AcpAgentModes, AcpChildTranscripts } from "../acp/session.ts";
 import { KIRO_CLI_MANIFEST, KIRO_CONFIG_SCHEMA, KIRO_DEFAULT_CONFIG, KIRO_UPDATE_STEP, meta } from "../../meta/kiro.ts";
 import type { KiroConfig } from "../../meta/kiro.ts";
 import type { Driver } from "../../runtime.ts";
@@ -66,7 +66,7 @@ function kiroSubtask(meta: unknown): { readonly id: string; readonly spawns: boo
  * kind `agent-subtask` and the subtask's id, each of its frames carries that
  * id, and the call ends with the subtask, its result the subtask's answer.
  */
-export const KIRO_SUBAGENTS: AcpSubagents = {
+export const KIRO_CHILD_TRANSCRIPTS: AcpChildTranscripts = {
   frameChild: (update) => {
     const subtask = kiroSubtask(fields(update)?.["_meta"]);
     return subtask === undefined || subtask.spawns ? undefined : subtask.id;
@@ -74,7 +74,7 @@ export const KIRO_SUBAGENTS: AcpSubagents = {
   spawnOf: (call) => {
     const subtask = kiroSubtask(call.meta);
     if (subtask === undefined || !subtask.spawns) return undefined;
-    const input = fields(call.rawInput);
+    const input = fields(call.input);
     const answer = text(call.rawOutput) ?? text(call.text);
     const ended =
       call.status === "completed"
@@ -99,7 +99,7 @@ export const kiroDriver: Driver<KiroConfig> = createAcpDriver<KiroConfig>({
   probeTarget: async ({ config }) => ({ kind: "command", command: config.command, versionArgs: ["--version"] }),
   launch: async ({ config }) => ({ command: config.command, args: [...KIRO_ACP_ARGS], env: {} }),
   agentModes: () => KIRO_MODES,
-  subagents: KIRO_SUBAGENTS,
+  childTranscripts: KIRO_CHILD_TRANSCRIPTS,
 });
 
 export default kiroDriver;

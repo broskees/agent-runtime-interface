@@ -206,9 +206,11 @@ const instance = await acpDriver.create(host, {
     driver shows none of it, and remembers which session owns the child. A
     child that works on after the load goes under its owner, unlinked, with
     the same subagent id.
-  - A flavor whose agent shows subagents its own way says how
-    (`AcpFlavor.subagents`, `AcpSubagents`): [`kiro`](kiro.md#subagents)
-    and [`grok`](grok.md#subagents).
+  - A flavor whose agent streams a subagent's own frames its own way says
+    how (`AcpFlavor.childTranscripts`, `AcpChildTranscripts`):
+    [`kiro`](kiro.md#subagents) and [`grok`](grok.md#subagents). One whose
+    agent shows only the launch reads its calls instead (`AcpFlavor.subagents`,
+    `AcpSubagentReader`): [`fx`](fx.md) and [`antigravity`](antigravity.md).
 - **Extension `acp`.** Vendor `_meta` objects (on `initialize`, `session/new`,
   prompt results, updates, tool calls, permission requests and their options)
   reach the host as `x:acp.meta` events; session updates the driver does not
@@ -267,10 +269,10 @@ declares. "Agent" means it depends on what the agent advertises in
 | Dynamic tool callbacks | – | – | |
 | Command / file-change approval | Y | Y | |
 | File-read approval | Y | Y | |
-| Approvals from subagents | – | Y | A child session's `session/request_permission` carries the child's session id ([v2 subagents](https://agentclientprotocol.com/protocol/v2/subagents.md), "Child session updates"); the request names the child ([Subagents](#how-acp-maps-onto-ari)) |
+| Approvals from subagents | – | Y | While the agent can expose child sessions (v2, or v1 with `subagents` advertised: every flavor but `antigravity`). A child session's `session/request_permission` carries the child's session id ([v2 subagents](https://agentclientprotocol.com/protocol/v2/subagents.md), "Child session updates"); the request names the child ([Subagents](#how-acp-maps-onto-ari)) |
 | Structured questions | Y | – | ACP elicitation needs the client's `elicitation` capability ([v2 elicitation](https://agentclientprotocol.com/protocol/v2/elicitation.md)); this driver does not advertise it |
 | Todo list / proposed plan | Y/– | Y/v2 | v2 `plan_update` markdown plans ([v2 agent plan](https://agentclientprotocol.com/protocol/v2/agent-plan.md)) |
-| Subagents / exposes child thread IDs | –/– | Y/– | Child sessions (`subagent_update`) nest under their spawn call with their state (`lifecycle`); a child session is no ARI thread |
+| Subagents / exposes child thread IDs | –/– | Y/– | While the agent can expose child sessions, as above. Child sessions (`subagent_update`) nest under their spawn call with their state (`lifecycle`); a child session is no ARI thread. A flavor whose agent launches subagents with a tool and shows nothing more of them can read its calls (`AcpFlavor.subagents`, [subagents.md](../subagents.md#a-transport-without-the-childs-own-frames)): `fx` and `antigravity` do |
 | Wait for / close subagents | –/– | –/– | ACP lets a client only cancel a child that advertises `cancel`; the driver sends nothing to a child |
 | Accepts system / developer context | –/– | agent/first message | v1 `sessionCapabilities.systemPrompt` and v2 `session.systemPrompt` (schema `SessionSystemPromptCapabilities`) |
 | Can generate summaries | Y | – | Neither version's method list has a summary request ([v1 overview](https://agentclientprotocol.com/protocol/v1/overview.md), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview.md), "Agent"); a compaction summary comes only when the agent compacts on its own ([v1 prompt turn, "Session compaction"](https://agentclientprotocol.com/protocol/v1/prompt-turn.md#session-compaction)) |

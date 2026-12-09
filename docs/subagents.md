@@ -131,3 +131,27 @@ same tree.
 | `acp` | `session/update` with the child's session id, announced by a `subagent_update` on the session that owns it (the root or another child) | a call of the owner that was open when the child was announced and whose content has a `session` reference to it; no such call, no link | announced with the child | an `idle` state: the parent's `subagent_update.state`, or on v2 the child's own `state_update` |
 | `kiro` | a frame of the parent's session whose `_meta.kiro.agentSubtaskId` names the subtask | the call whose `_meta.kiro` has kind `agent-subtask` and that id | with the call | the call ends, or at the latest its turn |
 | `grok` | `session/update` with the child's session id | the `spawn_subagent` call that the child's first frame names (`_meta.taskCallId`), or whose result names the child (`subagent_id`) | `subagent_spawned` (`_x.ai/session_notification`), or the call | `subagent_finished` |
+| `fx` | none: fx sends nothing of a child's own over ACP | a `run` call of the `subagent` tool; a `message` call proves no new child and stays a tool call | when the call runs | the call's outcome; a `pending` result runs on |
+| `antigravity` | none: `agy` sends nothing of a child's own over ACP | a completed `invoke_subagent` call, or a `swarm` call with `action: "add"`; one record per subagent or worker it launched | when the call completes | at once, with its launch: `agy` runs it detached and never reports its end |
+| `pi` | the `messages` of each result in the `subagent` call's `details` (Pi's example subagent extension, with `subagentExtension` on) | the `subagent` call whose `details` have the extension's shape | with the result | the result's `status`, or the call's end |
+
+### A transport without the child's own frames
+
+Some providers say only that a call started a subagent, and how the call
+ended. The ACP base driver takes a flavor's `subagents` reader
+(`AcpSubagentReader` in `src/drivers/acp/session.ts`) for that. The reader
+looks at a tool call after each update and lists the subagents it launched,
+each with its outcome once the call shows one. The session opens a child
+scope per launch under the call, once the call runs or completes, and
+settles it with its outcome. When the turn ends while the call is still
+open, the launch ends with the turn. No item is placed in such a scope,
+because there is no transcript to place. Declare
+`subagents.lifecycle: true` only when the reader follows a subagent to its
+end, as fx's does. Antigravity's records settle with the launch, with an
+outcome that says the subagent runs on unreported, so it declares `false`.
+
+A flavor whose agent does stream a child's own frames, in a way ACP's child
+sessions (`subagent_update`) do not cover, says how with `childTranscripts`
+(`AcpChildTranscripts`): Kiro's subtasks and Grok's child sessions. Their
+frames go through child scopes like any transcript, under the call that
+spawned them.

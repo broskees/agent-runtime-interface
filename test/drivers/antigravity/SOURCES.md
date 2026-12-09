@@ -39,3 +39,13 @@ the file digests, and `test/drivers/acp/vendor.suite.ts` checks them.
   CLI's issue 1610, and the issue and pull requests of the same open-source
   ACP client (the repository rule on host names keeps its name out of
   `test/`), checked against 1.5.16 with a live macOS Keychain.
+- `subagents.suite.ts`: the `invoke_subagent` and `swarm` `add` frames are
+  those `agy` 1.5.24 sent in a live run on 2026-12-08 (`name`, `title`,
+  `kind: "other"`, `rawInput`, `in_progress` then `completed` with no
+  output; `docs/drivers/antigravity.md`, "Subagents"). The launch outcome
+  the records settle with is the driver's own text, not `agy`'s. The batch form
+  (`{ "Subagents": [...] }`), a `swarm` `add` output with
+  `conversation_id` and the `is_mcp_tool_call` mark come from the same
+  open-source ACP client, at the commit cited in
+  `docs/drivers/antigravity.md` (the repository rule on host names keeps its
+  name out of `test/`); they did not appear live.

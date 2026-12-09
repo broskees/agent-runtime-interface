@@ -18,6 +18,13 @@ export interface PiConfig {
   readonly model?: string;
   /** The thinking level new threads start with, as Pi's `--thinking` takes it. */
   readonly thinking?: string;
+  /**
+   * Shows the children of Pi's example subagent extension
+   * (`examples/extensions/subagent`) as subagents, from its `subagent` tool's
+   * results. Off by default: Pi has no subagents of its own, and the driver
+   * reads only that extension's payload (docs/drivers/pi.md, "Subagents").
+   */
+  readonly subagentExtension?: boolean;
 }
 
 export const PI_DRIVER_KIND = "pi";
@@ -48,6 +55,7 @@ export const PI_CONFIG_SCHEMA: JsonSchema = {
     provider: { type: "string", minLength: 1, description: "The provider whose sign-in `pi auth check` reports, for example anthropic." },
     model: { type: "string", minLength: 1, description: "The model new threads start with, as `provider/id`. Pi's default when left out." },
     thinking: { enum: [...PI_THINKING_LEVELS], description: "The thinking level new threads start with." },
+    subagentExtension: { type: "boolean", description: "Show the children of Pi's example subagent extension (examples/extensions/subagent) as subagents. Off by default." },
   },
   required: ["binary"],
   additionalProperties: false,

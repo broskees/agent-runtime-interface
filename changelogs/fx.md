@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A `run` call of fx's `subagent` tool is a subagent under the call, with
+  the task as its prompt and the call's outcome as its own: the reply (cut
+  where fx clipped it, marked "…"), fx's error, or still `running` when the
+  result is `pending`. A `message` call stays a tool call. Declares
+  `subagents: { supported: true, lifecycle: true }`.
 - Added the fx driver (`ari/drivers/fx`, `ari/meta/fx`): the fx agent as an
   ACP agent, `fx acp`.
 - As an ACP flavor, it takes the base driver's resume and fork changes: a

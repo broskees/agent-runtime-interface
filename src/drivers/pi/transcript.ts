@@ -63,6 +63,8 @@ export interface PiMessage {
   readonly usage?: unknown;
   readonly model?: unknown;
   readonly provider?: unknown;
+  /** A tool result's tool-specific data, which Pi keeps but never sends the model (Pi docs message-types.md). */
+  readonly details?: unknown;
 }
 
 export interface PiEntry {
@@ -233,34 +235,49 @@ export function transcriptTurns(transcript: Transcript, steerOrdinals: ReadonlyS
 export function snapshotTurn(threadId: string, cwd: string, rebuilt: TranscriptTurn): { turn: Turn; items: Item[] } {
   const native = turnNative(rebuilt.ordinal);
   const turnId = turnIdFor(threadId, native);
+  const messages = rebuilt.entries.flatMap((entry) => (entry.type === "message" && entry.message !== undefined ? [entry.message] : []));
+  const items = messageItems(messages, turnId, cwd, { turnId, openToolStatus: "completed" });
+  const last = messages.findLast((message) => message.role === "assistant");
+  const status: Turn["status"] = last?.stopReason === "aborted" ? "interrupted" : last?.stopReason === "error" ? "failed" : "completed";
+  const failure = status === "failed" ? failureFromError(typeof last?.errorMessage === "string" ? last.errorMessage : "Pi reported an error") : undefined;
+  const turn: Turn = { id: turnId, threadId, native, origin: "user", status, ...(failure === undefined ? {} : { failure }) };
+  return { turn, items };
+}
+
+/**
+ * The items of Pi messages, with ids derived in `idScope`: user and assistant
+ * messages by their position among them (an assistant's reasoning beside its
+ * text), and tool calls by Pi's tool call id, each with its result folded in.
+ * A call with no result yet has `openToolStatus`. A turn's messages give the
+ * turn's items (`turnId` set); a subagent's give its own, in a scope of its
+ * own, and its child scope sets their turn.
+ */
+export function messageItems(messages: readonly PiMessage[], idScope: string, cwd: string, options: { readonly turnId?: string; readonly openToolStatus: Item["status"] }): Item[] {
+  const turn = options.turnId === undefined ? {} : { turnId: options.turnId };
   const items: Item[] = [];
   const tools = new Map<string, Item>();
   let messageOrdinal = 0;
-  let last: PiMessage | undefined;
-  for (const entry of rebuilt.entries) {
-    const message = entry.message;
-    if (entry.type !== "message" || message === undefined) continue;
+  for (const message of messages) {
     if (message.role === "user") {
       const itemNative = messageNative(messageOrdinal);
       messageOrdinal += 1;
-      items.push({ id: itemIdFor(turnId, itemNative), kind: "user_message", native: itemNative, status: "completed", turnId, text: messageText(message.content) });
+      items.push({ id: itemIdFor(idScope, itemNative), kind: "user_message", native: itemNative, status: "completed", ...turn, text: messageText(message.content) });
     } else if (message.role === "assistant") {
       const ordinal = messageOrdinal;
       messageOrdinal += 1;
-      last = message;
       const thinking = messageThinking(message.content);
       if (thinking !== "") {
         const itemNative = messageNative(ordinal, "thinking");
-        items.push({ id: itemIdFor(turnId, itemNative), kind: "reasoning", native: itemNative, status: "completed", turnId, reasoning: thinking });
+        items.push({ id: itemIdFor(idScope, itemNative), kind: "reasoning", native: itemNative, status: "completed", ...turn, reasoning: thinking });
       }
       const text = messageText(message.content);
       if (text !== "") {
         const itemNative = messageNative(ordinal);
-        items.push({ id: itemIdFor(turnId, itemNative), kind: "assistant_message", native: itemNative, status: "completed", turnId, text });
+        items.push({ id: itemIdFor(idScope, itemNative), kind: "assistant_message", native: itemNative, status: "completed", ...turn, text });
       }
       for (const call of messageToolCalls(message.content)) {
         const itemNative = toolNative(call.id);
-        const item: Item = { id: itemIdFor(turnId, itemNative), native: itemNative, status: "completed", turnId, ...toolItemFields(call.name, call.arguments, cwd) };
+        const item: Item = { id: itemIdFor(idScope, itemNative), native: itemNative, status: options.openToolStatus, ...turn, ...toolItemFields(call.name, call.arguments, cwd) };
         tools.set(call.id, item);
         items.push(item);
       }
@@ -272,8 +289,5 @@ export function snapshotTurn(threadId: string, cwd: string, rebuilt: TranscriptT
       }
     }
   }
-  const status: Turn["status"] = last?.stopReason === "aborted" ? "interrupted" : last?.stopReason === "error" ? "failed" : "completed";
-  const failure = status === "failed" ? failureFromError(typeof last?.errorMessage === "string" ? last.errorMessage : "Pi reported an error") : undefined;
-  const turn: Turn = { id: turnId, threadId, native, origin: "user", status, ...(failure === undefined ? {} : { failure }) };
-  return { turn, items };
+  return items;
 }

@@ -21,7 +21,11 @@
 // to a child only when the call was open when the child was announced, since a
 // call that waits on or sends to a child names one that exists already. A
 // flavor whose agent shows subagents its own way (Kiro, Grok) says how through
-// `AcpSubagents`.
+// `AcpChildTranscripts`.
+//
+// A flavor whose agent launches subagents with a tool and shows nothing more
+// of them over ACP reads its calls (`AcpSubagentReader`), and the session
+// shows each launch as a subagent under its call.
 
 import { callErrors, toCallError } from "../../errors.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
@@ -241,20 +245,45 @@ function threadMode(policy: RuntimePolicy, found: ModeSwitch | undefined, agentM
   return { ...(reported.mode === undefined ? { mode: policy.mode } : {}), ...reported, source: "host" };
 }
 
-/** A tool call as its updates left it, which a flavor reads for a spawn. */
-export interface AcpToolView {
+/** A tool call as a flavor sees it after each update: a subagent reader (`AcpSubagentReader`), or a spawn's (`AcpChildTranscripts`). */
+export interface AcpToolCallView {
+  /** The call's ACP id, unique in its session. */
   readonly toolCallId: string;
+  /** The tool's programmatic name (ACP `name`), as the agent last sent it. */
+  readonly name: string | undefined;
   /** Its latest title. */
   readonly title: string;
-  /** The ACP status it last reported, such as `in_progress` or `completed`. */
-  readonly status: string | undefined;
-  readonly rawInput: unknown;
+  readonly status: ItemStatus;
+  readonly input: unknown;
   readonly rawOutput: unknown;
-  /** The text of its content. */
+  /** The call's whole output: its raw output (JSON text unless a string), else the text of its content. Never truncated. */
+  readonly output: string;
+  /** The text of its content, whatever its raw output. */
   readonly text: string;
-  /** The `_meta` of its latest update that carried one. */
+  /** The `_meta` of the frame that opened the call. */
   readonly meta: unknown;
 }
+
+/** One subagent a call launched, as the flavor reads it. */
+export interface AcpSubagentLaunch {
+  /** The subagent's native reference, unique among the call's launches. Its id is derived from it and the call's item. */
+  readonly native: NativeRef;
+  readonly name?: string;
+  readonly prompt?: string;
+  /** How it ended, once the call shows that: its record settles with it. */
+  readonly outcome?: SubagentOutcome;
+}
+
+/**
+ * Reads the subagents a tool call launched, from the call as it is now: the
+ * same list, in the same order, on every update, each launch with its
+ * outcome once it has one; undefined (or empty) for a call that launches
+ * none. A launch shows once its call runs or completes, never for a call
+ * still pending (waiting for approval) or one that failed before it ran.
+ * Each is a subagent whose record points to the call; it settles with its
+ * outcome, or with the turn when the turn ends while its call is still open.
+ */
+export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
 
 /** A call that a flavor knows spawned a subagent, and what it says of the child. */
 export interface AcpSpawn {
@@ -272,17 +301,18 @@ export type AcpChildNotice =
   | { readonly kind: "ended"; readonly ownerSessionId: string; readonly childKey: string; readonly outcome: SubagentOutcome };
 
 /**
- * How a flavor's agent shows its subagents where ACP's own child sessions
- * (`subagent_update`) do not: Kiro runs a subtask inside its parent's
+ * How a flavor's agent streams its subagents' own frames where ACP's own child
+ * sessions (`subagent_update`) do not: Kiro runs a subtask inside its parent's
  * session, and Grok reports its child sessions in notifications of its own.
  * A call that a flavor reads as a spawn proves the child it names, in any
- * order; the first such call is the child's parent for good.
+ * order; the first such call is the child's parent for good. (An agent that
+ * shows only the launch has an `AcpSubagentReader` instead.)
  */
-export interface AcpSubagents {
+export interface AcpChildTranscripts {
   /** The subtask a frame of a held session belongs to, for an agent whose subagents run inside their parent's session; undefined for the session's own frames. */
   readonly frameChild?: (update: unknown) => string | undefined;
   /** The spawn a tool call is; undefined for any other call, and for one that only names a child again (a resume). */
-  readonly spawnOf?: (call: AcpToolView) => AcpSpawn | undefined;
+  readonly spawnOf?: (call: AcpToolCallView) => AcpSpawn | undefined;
   /** The call that a child's frame names as the one that gave it its work. */
   readonly frameSpawnCall?: (update: unknown) => string | undefined;
   /** What an agent notification says of a child. */
@@ -308,8 +338,10 @@ export interface AcpSessionSettings {
   readonly onConfigOptions?: (options: readonly ConfigOption[]) => void;
   /** Told the protocol version an agent answered `initialize` with, including one the driver refuses. */
   readonly onProtocolAnswer?: (protocolVersion: unknown) => void;
-  /** How the flavor's agent shows subagents beyond ACP's own child sessions. */
-  readonly subagents?: AcpSubagents;
+  /** Reads the subagents the flavor's agent launches with a tool; without it, every tool call is only a tool call. */
+  readonly subagents?: AcpSubagentReader;
+  /** How the flavor's agent streams its subagents' own frames beyond ACP's own child sessions. */
+  readonly childTranscripts?: AcpChildTranscripts;
   /** False keeps `subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. */
   readonly advertiseSubagents?: boolean;
 }
@@ -342,10 +374,11 @@ interface ToolState {
   readonly itemId: string;
   kind: ItemKind;
   name: string;
-  /** The ACP status it last reported. */
-  acpStatus: string | undefined;
-  /** The `_meta` of its latest update that carried one. */
-  meta: unknown;
+  /** The agent's programmatic name for the tool (ACP `name`). */
+  nativeName: string | undefined;
+  /** The `_meta` of the frame that opened the call. */
+  readonly meta: unknown;
+  status: ItemStatus;
   input: unknown;
   /** The agent's `rawOutput`; undefined when it sent none or cleared it. */
   rawOutput: unknown;
@@ -354,6 +387,8 @@ interface ToolState {
   content: ToolCallContent[];
   changes: FileChanges;
   settled: boolean;
+  /** The subagents the call launched (`AcpSubagentReader`), by their place in the reader's list. */
+  readonly launches: Array<{ readonly scope: ChildScope; settled: boolean }>;
 }
 
 interface UserMessageState {
@@ -420,7 +455,7 @@ interface TurnState extends Transcript {
 
 /**
  * A subagent: a child session the agent announced (`subagent_update`), or one
- * its flavor names (`AcpSubagents`). Its transcript goes out through its
+ * its flavor names (`AcpChildTranscripts`). Its transcript goes out through its
  * child scope, under the call that spawned it once a call proves that.
  */
 interface ChildState {
@@ -602,13 +637,13 @@ export class AcpSession implements Session {
   #launchMode: string | undefined;
   /** For such an agent: whether the session's first thread has decided the launch mode. */
   #launchDecided = false;
-  /** Places each subagent's transcript under the call that spawned it. */
+  /** Places each subagent under the call that spawned or launched it: a child's transcript, or a launch's record (`AcpSessionSettings.subagents`). */
   readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   /** Every subagent, by the key its frames carry. */
   readonly #childByKey = new Map<string, ChildState>();
   /** Child sessions a replay announced, by session id: their owner session and label. A replayed frame of theirs is history; a live one finds its parent. */
   readonly #replayedChildren = new Map<string, { readonly ownerSessionId: string; readonly name: string | undefined }>();
-  /** Frames of sessions nobody announced, waiting for the spawn call that names them (`AcpSubagents.lateChildSessions`). */
+  /** Frames of sessions nobody announced, waiting for the spawn call that names them (`AcpChildTranscripts.lateChildSessions`). */
   readonly #unbound = new Map<string, SessionParams[]>();
   /** Sessions whose waiting frames passed MAX_PENDING_CHILD_EVENTS: their frames pass on as they come. */
   readonly #unboundPassed = new Set<string>();
@@ -987,7 +1022,8 @@ export class AcpSession implements Session {
     if (this.#current === undefined) return;
     const offersModel = [...this.#threads.values()].some((thread) => [...thread.options.values()].some((entry) => entry.ari.category === "model"));
     const runtimeModes = this.#declaredModes();
-    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
+    const childSessions = this.#current.version === 2 || this.#settings.advertiseSubagents !== false;
+    const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, childSessions, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
     const next = this.#settings.adjustCapabilities?.(base) ?? base;
     const changed = this.#capabilities !== undefined && JSON.stringify(next) !== JSON.stringify(this.#capabilities);
     this.#capabilities = next;
@@ -1452,7 +1488,10 @@ export class AcpSession implements Session {
     for (const tool of transcript.tools.values()) {
       if (tool.settled) continue;
       tool.settled = true;
+      tool.status = status;
       transcript.send({ type: "item.upsert", item: { id: tool.itemId, status } });
+      // A subagent the call launched ends with it when its transcript ends with the call still open.
+      for (const launch of tool.launches) this.#settleLaunch(launch, { status });
       this.#callEnded(transcript, tool.toolCallId);
     }
     for (const plan of transcript.plans.values()) {
@@ -1535,29 +1574,29 @@ export class AcpSession implements Session {
     const output = limit === undefined ? { text: outputText, truncated: false } : truncateUtf8(outputText, limit);
     const changes = toolFileChanges(content, withDiffs);
     const paths = update.locations === undefined ? undefined : (update.locations ?? []).map((location) => location.path);
-    const meta = (update as { _meta?: unknown })._meta;
     if (tool === undefined) {
       const native = strong(update.toolCallId);
+      const status = toolItemStatus(update.status);
       tool = {
         toolCallId: update.toolCallId,
         itemId: this.#itemId(transcript, native),
         kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
-        acpStatus: update.status ?? undefined,
-        meta: meta ?? undefined,
+        nativeName: update.name ?? undefined,
+        meta: update._meta ?? undefined,
+        status,
         input: update.rawInput ?? undefined,
         rawOutput,
         output: output.text,
         truncated: output.truncated,
         content: [...content],
         changes,
-        settled: false,
+        settled: TERMINAL_ITEM_STATUSES.has(status),
+        launches: [],
       };
       // A call the flavor knows spawns a subagent is a spawn item.
       if (this.#spawnOf(tool) !== undefined) tool.kind = "subagent_spawn";
       transcript.tools.set(update.toolCallId, tool);
-      const status = toolItemStatus(update.status);
-      tool.settled = TERMINAL_ITEM_STATUSES.has(status);
       transcript.send({
           type: "item.upsert",
           item: {
@@ -1574,11 +1613,10 @@ export class AcpSession implements Session {
             ...(changes.length === 0 ? {} : { changes }),
           },
         });
+      this.#launches(transcript, tool);
       this.#afterTool(transcript, tool, tool.settled);
       return;
     }
-    if (meta !== undefined && meta !== null) tool.meta = meta;
-    if (update.status !== undefined && update.status !== null) tool.acpStatus = update.status;
     const wasSettled = tool.settled;
     const patch: ItemPatch = { id: tool.itemId };
     let toolChanged = false;
@@ -1590,6 +1628,7 @@ export class AcpSession implements Session {
         toolChanged = true;
       }
     }
+    if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
     if (update.rawInput !== undefined) {
       tool.input = update.rawInput ?? undefined;
       toolChanged = true;
@@ -1616,10 +1655,54 @@ export class AcpSession implements Session {
     if (update.status !== undefined && update.status !== null && !tool.settled) {
       const status = toolItemStatus(update.status);
       patch.status = status;
+      tool.status = status;
       tool.settled = TERMINAL_ITEM_STATUSES.has(status);
     }
     if (Object.keys(patch).length > 1) transcript.send({ type: "item.upsert", item: patch });
+    this.#launches(transcript, tool);
     this.#afterTool(transcript, tool, tool.settled && !wasSettled);
+  }
+
+  /** A tool call as a flavor reads it. */
+  #toolView(tool: ToolState): AcpToolCallView {
+    const text = toolContentText(tool.content);
+    const output = tool.rawOutput === undefined ? text : typeof tool.rawOutput === "string" ? tool.rawOutput : JSON.stringify(tool.rawOutput);
+    return { toolCallId: tool.toolCallId, name: tool.nativeName, title: tool.name, status: tool.status, input: tool.input, rawOutput: tool.rawOutput, output, text, meta: tool.meta };
+  }
+
+  /**
+   * The subagents a tool call launched, as the flavor reads them (`AcpSubagentReader`). A launch opens under the
+   * call once the call runs or completes, and settles once the reader gives its outcome.
+   */
+  #launches(transcript: Transcript, tool: ToolState): void {
+    const read = this.#settings.subagents;
+    if (read === undefined) return;
+    const launches = read(this.#toolView(tool)) ?? [];
+    const launched = tool.status === "running" || tool.status === "waiting" || tool.status === "completed";
+    for (const [index, launch] of launches.entries()) {
+      let opened = tool.launches[index];
+      if (opened === undefined) {
+        // Launches open in order: a later one never opens before an earlier one.
+        if (!launched || index !== tool.launches.length) continue;
+        const subagent = {
+          id: deriveId({ kind: "subagent", native: launch.native, identityVersion: ACP_IDENTITY_VERSION, scope: tool.itemId }),
+          native: launch.native,
+          status: "running",
+          ...(launch.name === undefined ? {} : { name: launch.name }),
+          ...(launch.prompt === undefined ? {} : { prompt: launch.prompt }),
+          startedAt: new Date().toISOString(),
+        };
+        opened = { scope: this.#children.open({ parentScope: transcript.holds(), spawnItemId: tool.itemId, subagent }), settled: false };
+        tool.launches.push(opened);
+      }
+      if (launch.outcome !== undefined) this.#settleLaunch(opened, launch.outcome);
+    }
+  }
+
+  #settleLaunch(launch: { readonly scope: ChildScope; settled: boolean }, outcome: SubagentOutcome): void {
+    if (launch.settled) return;
+    launch.settled = true;
+    this.#children.settle(launch.scope, outcome);
   }
 
   /**
@@ -1907,8 +1990,8 @@ export class AcpSession implements Session {
 
   // Subagents.
 
-  get #dialect(): AcpSubagents {
-    return this.#settings.subagents ?? {};
+  get #dialect(): AcpChildTranscripts {
+    return this.#settings.childTranscripts ?? {};
   }
 
   /** A frame of a session this ARI session does not hold: a subagent's, one waiting for the spawn call that names it, or one passed on as it came. */
@@ -2245,15 +2328,7 @@ export class AcpSession implements Session {
 
   /** The spawn a tool call is, as the flavor reads it. */
   #spawnOf(tool: ToolState): AcpSpawn | undefined {
-    return this.#dialect.spawnOf?.({
-      toolCallId: tool.toolCallId,
-      title: tool.name,
-      status: tool.acpStatus,
-      rawInput: tool.input,
-      rawOutput: tool.rawOutput,
-      text: toolContentText(tool.content),
-      meta: tool.meta,
-    });
+    return this.#dialect.spawnOf?.(this.#toolView(tool));
   }
 
   /**

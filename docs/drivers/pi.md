@@ -27,6 +27,7 @@ const thread = await session.createThread({ cwd: "/work", policy: { mode: "appro
 | `provider` | The provider whose sign-in `pi auth check` reports, for example `anthropic`. |
 | `model` | The model new threads start with, as `provider/id` (Pi's `--model`). Pi's default when left out. |
 | `thinking` | The thinking level new threads start with (Pi's `--thinking`). |
+| `subagentExtension` | `true` shows the children of Pi's example subagent extension as subagents ([Subagents](#subagents)). Default off. |
 
 `ari/meta/pi` exports the label, icon, this schema and form hints without
 loading the driver.
@@ -290,6 +291,65 @@ and `driver_unavailable` below 1.6.0. Without `pi`, `status()` is `unavailable` 
 `driver_unavailable` error naming the binary, and `openSession` rejects with
 it.
 
+## Subagents
+
+Pi has no subagents of its own, and its RPC protocol has no subagent
+events or commands (Pi docs json.md, rpc-commands.md). Pi ships an example
+extension that adds them: `examples/extensions/subagent/index.ts` of
+`@earendil-works/pi-coding-agent` 1.6.0. Its tool, `subagent`, runs one
+child `pi` (`--mode json -p --no-session`) per task, in one of three modes:
+`single`, `parallel` or `chain`. It reports the children in its result's
+`details`: `{ mode, results, isError }`. Each result is one child, with its
+`agent`, `task`, `status` (`pending`, `running`, `completed`, `failed` or
+`aborted`), the Pi messages it has produced so far (`messages`), its
+`errorMessage` and `stderr` and, in a chain, its `step`. The extension sends
+the whole list again with each partial result (`tool_execution_update`) and
+with its final one (`tool_execution_end`). Pi keeps the final `details` in
+the session file's tool result message.
+
+With `subagentExtension: true`, the driver reads exactly that shape:
+
+- Only a call named `subagent` whose `details` have `mode`, `results` and
+  `isError`, with each result having every field the extension's
+  `SingleResult` always has (`agent`, `agentSource`, `task`, `status`,
+  `exitCode`, `messages`, `stderr`, `usage`). Any other payload, under any
+  tool name, leaves the call a tool call. Another extension that names its
+  tool `subagent` shows no subagents unless it reports this exact shape.
+- Each result is a subagent under the call, in the list's order: a chain's
+  steps, or a parallel run's tasks. Its record has the agent as `name`, the
+  task as `prompt`, and the status each partial result reports (`pending`,
+  `running`). Its messages are its own items, through the
+  [child scopes](../subagents.md): the user message (`Task: ...`), its
+  reasoning, its answers and its tool calls with their results. Their ids
+  come from the subagent's id and each message's place in the child's own
+  list.
+- A child that ended settles: `completed` with its last answer as the
+  summary, `failed` with its error (`errorMessage`, else the failed answer's,
+  else `stderr`), or `interrupted` for `aborted`. A child the call's end, or
+  the turn's end, leaves running ends with it.
+- `readSnapshot` rebuilds the same subagents and items from the tool results
+  in the session file, with the same ids, each subagent's items right after
+  the call.
+
+Without `subagentExtension` the declared `subagents` are all `false`, as
+the table below shows. With it, `subagents.supported` and
+`subagents.lifecycle` are `true`. Turn it on only when the extension is
+installed. The child `pi` keeps no session (`--no-session`), so a subagent
+has no thread of its own.
+
+The extension's source is in the package the driver is tested against, and
+is the same file as the extension at commit
+`faac585884ae2c013a6b1400f3e9e77f10b34bac` of
+https://github.com/earendil-works/pi
+(`packages/coding-agent/examples/extensions/subagent/index.ts`, lines
+152–174 for `ChildStatus`, `SingleResult` and `SubagentDetails`). T3 Code's Pi provider
+reads the same results
+(https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/packages/provider-pi/src/server/adapter.ts#L1551-L1592)
+from any tool named `subagent`; this driver reads only the extension's own
+shape, and only when the host turns it on. No real `pi` ran: the frames in
+`test/drivers/pi/subagents.test.ts` come from the fake `pi`, and Pi's
+published types check them.
+
 ## Capabilities
 
 The third column is the proposal's §1.2 Pi column (Y or –), "not in §1.2" where
@@ -340,9 +400,9 @@ it has no row. Every difference names its source.
 | `planning.proposedPlan` | `false` | – | |
 | `planning.planUpdates` | `false` | not in §1.2 | |
 | `planning.structuredQuestions` | `true` | Y | Extension UI dialogs. |
-| `subagents.supported` | `false` | Y | Pi has no built-in subagents; they exist only as an example extension (Pi docs extensions.md, examples table: `subagent/`), and Pi's RPC protocol has no subagent events or commands (Pi docs json.md, rpc-commands.md). |
-| `subagents.exposesThreadIds` | `false` | – | |
-| `subagents.lifecycle` | `false` | not in §1.2 | |
+| `subagents.supported` | `false` | Y | Pi has no built-in subagents; they exist only as an example extension (Pi docs extensions.md, examples table: `subagent/`), and Pi's RPC protocol has no subagent events or commands (Pi docs json.md, rpc-commands.md). `true` with `subagentExtension` ([Subagents](#subagents)). |
+| `subagents.exposesThreadIds` | `false` | – | The extension's child `pi` runs with `--no-session` (pi-coding-agent 1.6.0 `examples/extensions/subagent/index.ts`). |
+| `subagents.lifecycle` | `false` | not in §1.2 | `true` with `subagentExtension`: each partial result reports every child's status. |
 | `subagents.wait` | `false` | – | |
 | `subagents.stop` | `false` | – | |
 | `context.instructionChannels` | `["system"]` | – | §1.2 has "–/–" for system and developer context. Pi takes host text as `--append-system-prompt` (Pi docs cli.md), and per run through the bridge's `before_agent_start` (Pi docs extensions.md); developer text goes to the same channel. |

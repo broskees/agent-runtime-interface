@@ -26,14 +26,18 @@ const EXPECTED_RECORDINGS: { readonly [source: string]: number } = {
   "test/drivers/acp/protocol.suite.ts": 43,
   "test/drivers/acp/standalone.suite.ts": 4,
   // Child sessions in v1 and v2 (2), nesting (1), session references that prove nothing (1), both arrival orders (2),
-  // a child's permission request (1) and a session/load (1).
-  "test/drivers/acp/subagents.suite.ts": 8,
+  // a child's permission request (1), a session/load (1), and a flavor that does not advertise subagents, over v1 and v2 (2).
+  "test/drivers/acp/subagents.suite.ts": 10,
   // The user's own profile (3), profile instance (2), the host policies (2), rollback (1), the command in both profiles (3), no maintenance (1),
   // agy's own mode (5: its four mode option values and a v1 mode id), a host's mode set through agy's mode option (1),
   // full_access at the client boundary (1), and the modes declared before the first thread (1).
   "test/drivers/antigravity/antigravity.suite.ts": 20,
+  // Subagent launches: invoke_subagent, swarm add and the batch form, and calls that launch nothing (1).
+  "test/drivers/antigravity/subagents.suite.ts": 1,
   // The dependent model option (1), and a host's mode with fx 0.0.13's modes and fx 0.0.14's (2).
   "test/drivers/fx/fx.suite.ts": 3,
+  // `run` and `message` calls of fx's subagent tool (1).
+  "test/drivers/fx/subagents.suite.ts": 1,
   // The launch with and without stripping (2), the launch per mode (1), the refused modes (1), the mode fixed per process
   // (2: a session started in a mode, and one started with none), auto and full_access requests (1), and the declared modes (1).
   "test/drivers/grok/grok.suite.ts": 8,

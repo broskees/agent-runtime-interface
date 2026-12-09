@@ -8,7 +8,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACP_DEFAULT_CONFIG, acpDriver } from "../../../src/drivers/acp/index.ts";
+import { ACP_CONFIG_SCHEMA, ACP_DEFAULT_CONFIG, acpAgentModes, acpDriver, createAcpDriver } from "../../../src/drivers/acp/index.ts";
+import { meta } from "../../../src/meta/acp.ts";
 import type { AcpDriverConfig } from "../../../src/drivers/acp/index.ts";
 import type { AriEvent, Item } from "../../../src/index.ts";
 import type { FakeNativeTurn } from "./harness.ts";
@@ -319,5 +320,34 @@ test("v1 session/load: a child's replayed history stays history, and a child tha
     assert.deepEqual(placed(tree.item("LIVE_TEXT")), ["assistant_message", "LIVE_TEXT", two.turnId, undefined, live.id, "running"]);
   } finally {
     await rig.cleanup();
+  }
+});
+
+test("a v1 flavor that keeps `subagents` out of its initialize declares no child sessions; over v2, which needs no capability, it does", async () => {
+  // The base driver's own config and launch, with the one setting a flavor such as Antigravity changes.
+  const quiet = createAcpDriver<AcpDriverConfig>({
+    kind: "acp",
+    metadata: meta.metadata,
+    configSchema: ACP_CONFIG_SCHEMA,
+    defaultConfig: () => ({ ...ACP_DEFAULT_CONFIG }),
+    launchIdentity: (config) => config.command,
+    probeTarget: async ({ config }) => ({ kind: "command", command: config.command, versionArgs: config.versionArgs }),
+    launch: async ({ config }) => ({ command: config.command, args: [...config.args], env: {} }),
+    agentModes: (config) => acpAgentModes(config),
+    advertiseSubagents: false,
+  });
+  for (const protocol of [1, 2] as const) {
+    const rig = await openRig({ name: `subagents not advertised v${protocol}`, driver: quiet, config: config(protocol), executable: "fake-acp-agent", protocol });
+    try {
+      const { session } = await rig.open();
+      const initialize = rig.harness.frames.find((frame) => frame.from === "client" && (frame.message as { method?: string }).method === "initialize")!;
+      const params = (initialize.message as { params: { clientCapabilities?: { subagents?: unknown } } }).params;
+      assert.equal(params.clientCapabilities?.subagents, undefined, "no v1 opt-in, and v2 has no such capability");
+      const childSessions = protocol === 2;
+      assert.deepEqual(session.capabilities().subagents, { supported: childSessions, exposesThreadIds: false, lifecycle: childSessions, wait: false, stop: false }, `v${protocol}`);
+      assert.equal(session.capabilities().approvals.fromSubagents, childSessions, `v${protocol}`);
+    } finally {
+      await rig.cleanup();
+    }
   }
 });

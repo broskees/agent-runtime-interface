@@ -133,11 +133,10 @@ export function absolutePath(cwd: string, path: string): string {
 }
 
 export interface ItemContext {
+  /** The thread id the item's id derives from: the thread's own, or for a subagent's item, its child session's. */
   readonly threadId: string;
   readonly turnId: string | undefined;
   readonly cwd: string;
-  /** The ARI subagent id for a `subagent` item's native subagent id. */
-  readonly subagentId: (nativeSubagentId: string) => string;
 }
 
 /**
@@ -177,14 +176,9 @@ export function itemFromMuse(item: MuseItem, context: ItemContext): Item {
         ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
         ...failed,
       };
+    // A spawn names no subagent: `item.subagentId` is its owner's, and the subagent's record names the spawn (`parentItemId`).
     case "subagent":
-      return {
-        ...base,
-        kind: "subagent_spawn",
-        ...(item.subagentId === undefined ? {} : { subagentId: context.subagentId(item.subagentId) }),
-        ...(item.objective === undefined ? {} : { text: item.objective }),
-        ...failed,
-      };
+      return { ...base, kind: "subagent_spawn", ...(item.objective === undefined ? {} : { text: item.objective }), ...failed };
     case "compaction":
       return { ...base, kind: "compaction", ...(item.outcome === undefined ? {} : { text: item.outcome }) };
     case "systemNotice":

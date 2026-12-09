@@ -134,7 +134,8 @@ Events:
   `user_message`, `assistant_message` and `reasoning`; `toolCall` is
   `command_execution` for shell tools, `file_read` and `file_change` for read
   and write tools with a path, `web_search` for web tools, else `tool_call`;
-  `subagent` is `subagent_spawn` with a `subagent.upsert`; `compaction` and
+  `subagent` is `subagent_spawn` with a `subagent.upsert` (Subagents, below);
+  `compaction` and
   `systemNotice` keep their kinds; any other kind is `x:muse.<kind>` with the
   Muse item as `data`. `item/delta` on `text`, `output` and `summary.<n>` is
   `item.delta` on `text`, `output` and `reasoning`.
@@ -155,6 +156,37 @@ Events:
   cannot see. `denied` is `decline`, `abort` is `cancel`.
 - A subagent's approval (`subagentOrigin`) is a request whose origin names the
   subagent and no turn: the child's run is not a turn of the thread.
+- **Subagents.** A `subagent` item is the spawn: a `subagent_spawn` item of
+  the thread's turn, and the subagent's record (`subagent.upsert`) names it
+  as `parentItemId`. The spawn names no subagent: `item.subagentId` is the
+  item's owner. The subagent's own transcript is its child session
+  (`childSessionId`, "readable via `session/read`/`view/page`",
+  msp.schema.json `Item`). When the `subagent` item reaches a terminal
+  revision, the driver reads that session with `session/read`
+  (`excludeItems: false`), which "reads one stored session without attaching:
+  no lease, no load, no subscription", and places its items under the spawn
+  through the child scopes of [`docs/subagents.md`](../subagents.md); then the
+  record gets the outcome (the result's `summary`, or the failure). The
+  child's `userMessage` items are its objective, already the spawn's text,
+  and are left out. A child's item ids derive from its own session's thread
+  id. A `subagent` item inside a child's transcript is that child's spawn: the
+  child's item, under which its own subagent nests and is read the same way.
+  The thread's view also shows such a nested spawn, as a row with
+  `parentSubagentId` ("the `subagentId` of the subagent whose own session
+  spawned this child"). That row is not the thread's own item: its subagent's
+  record goes out at once, nested under the subagent it names, and waits for
+  the spawning subagent's transcript to prove the spawn. `readSnapshot` and a
+  resumed thread's replay read the child sessions the same way, so they give
+  the tree the live events gave, in tree order, with the records.
+  What was checked where: the fake serves child sessions to `session/read`
+  and shows nested rows with `parentSubagentId`, as the pinned schema
+  describes them; no real Muse run was recorded. Live, a child's items reach
+  the host when it ends, not while it runs: the driver attaches no view of
+  the child (`view/subscribe` could stream it, unused). A subagent whose
+  spawn no transcript holds (its spawning subagent's transcript was pruned,
+  `prunedSubagents`) stays unlinked and is not read. A nested spawn's row
+  that first shows up without `parentSubagentId` (Muse drops it once no open
+  row owns the spawning session) is taken for the thread's own spawn.
 - `session/todoListChanged` is `plan.upsert` (one plan per thread).
 - Usage: each `session/tokenUsage` is `usage.updated` with the turn's running
   total, the `turn/completed` `usage` is the turn's total (on its last
@@ -230,7 +262,7 @@ where it has no row. Every difference names its source.
 | `planning.structuredQuestions` | `true` | Y | `userInput/request`. |
 | `subagents.supported` | `true` | Y | `subagent` items. |
 | `subagents.exposesThreadIds` | `false` | – | |
-| `subagents.lifecycle` | `true` | not in §1.2 | `subagent.upsert` from each item revision. |
+| `subagents.lifecycle` | `true` | not in §1.2 | `subagent.upsert` when a `subagent` item opens, and with its outcome once it ended and its child session was read. |
 | `subagents.wait`, `subagents.stop` | `false` | –/– | |
 | `context.instructionChannels` | `["first_user_message"]` | –/– | §1.2 has "–/–" for system and developer context. MSP 1.4.25 added `SessionConfig.developerPrompt` on `session/start` and `session/resume`, but a nonblank value replaces Muse's settings-derived developer instructions (`msp.d.ts`), so the driver does not use it; see below. |
 | `context.syntheticContext` | `false` | not in §1.2 | |

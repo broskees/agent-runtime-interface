@@ -50,8 +50,17 @@ function field(input: unknown, ...names: string[]): string | undefined {
   return undefined;
 }
 
-/** Item kind and payload fields of an OpenCode tool, by its name and input. */
-export function toolItemFields(state: NativeToolState, cwd: string, mcpServers: ReadonlySet<string>, subagentId: string | undefined): Pick<ItemPatch, "kind" | "command" | "cwd" | "paths" | "changes" | "query" | "tool" | "title" | "subagentId"> {
+/** OpenCode's tools that run a subagent in a child session: 1.x `task`, 2.x `subagent`. */
+export function isSpawnTool(tool: string): boolean {
+  return tool === "task" || tool === "subagent";
+}
+
+/**
+ * Item kind and payload fields of an OpenCode tool, by its name and input. A
+ * spawn call names no subagent: `item.subagentId` is its owner's, and the
+ * subagent links to the call through its own `parentItemId`.
+ */
+export function toolItemFields(state: NativeToolState, cwd: string, mcpServers: ReadonlySet<string>): Pick<ItemPatch, "kind" | "command" | "cwd" | "paths" | "changes" | "query" | "tool" | "title"> {
   const input = state.input;
   const title = state.title === undefined ? {} : { title: state.title };
   switch (state.tool) {
@@ -82,7 +91,7 @@ export function toolItemFields(state: NativeToolState, cwd: string, mcpServers: 
     }
     case "task":
     case "subagent":
-      return { kind: "subagent_spawn", ...(subagentId === undefined ? {} : { subagentId }), ...title };
+      return { kind: "subagent_spawn", ...title };
     default:
       break;
   }

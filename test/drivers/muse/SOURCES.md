@@ -14,6 +14,7 @@ devDependency.
 | The error table (codes and kinds, for example -32020 `sessionNotFound`, -32021 `sessionInUse`, -32030 `commandRejected`, -32050 to -32057 for approvals and questions) | `schema/msp/stable/msp.schema.json` `errors` at the commit above | commit `e6ef4a64473d` |
 | Steer refusals: a finished turn's steer is -32030 `commandRejected` with reason `already_terminal` (the test "a durably rejected steer retires to the composer"); the busy session runtime refuses `turn/start` and `turn/steer` with a retryable `commandRejected`, reason `runtime_busy` | `clients/sdk-ts/test/facade-control-verbs.test.ts` lines 191-202 and `CHANGELOG.md` line 542 at the commit above; the installed SDK's `dist/src/facade/run.js` (a busy refusal "wrote nothing" and is resent under its first `commandId`) | commit `e6ef4a64473d`; `@muse-code/sdk` `1.4.25` |
 | Requests outstanding at a resume: listed in `pendingRequests` and re-issued as server requests right after the `session/resume` answer, never by `session/read`; `lastTurn` on both answers restates the last `turn/completed` | the installed SDK's `README.md` lines 112-128 ("An approval still pending when you resume a session arrives right after the resume reply") and `dist/src/msp.d.ts` (`PendingRequestPointer`, `LastTurn`, `SessionResumeResult`, `SessionReadResult`, `ApprovalChange` `restartRecovered`); the `userinput-answer-round-trip` transcript lines 6-9 | `@muse-code/sdk` `1.4.25`; commit `e6ef4a64473d` |
+| Subagents: a `subagent` item's `childSessionId` is "the child's own session id, readable via `session/read`/`view/page`"; `session/read` "reads one stored session without attaching: no lease, no load, no subscription"; a nested spawn's row in a view carries `parentSubagentId`, "the `subagentId` of the subagent whose own session spawned this child", absent "for a child of the view's own session" | `schema/msp/stable/msp.schema.json` at the commit above: `Item` (`childSessionId`, `parentSubagentId`), `methods` `session/read`, `SessionReadParams`; the installed SDK's `dist/src/msp.d.ts` `Item` | commit `e6ef4a64473d`; `@muse-code/sdk` `1.4.25` |
 | A public MIT-licensed host's Muse adapter (`provider-muse`), read for protocol knowledge only: `muse serve` flags (`--disable-sandbox` under full access), the approval mode and permission profile it selects per runtime mode (`allowAll` / `:unrestricted`, `promptUnmatched` / `:ask-me`), `META_API_KEY` as Muse's key variable, `MUSE_NO_AUTO_UPDATE`, and "MSP has no auth signal". No file or name of theirs is copied. The repository and URL are in docs/drivers/muse.md (this repository's rules keep host names out of `test/`) | `packages/provider-muse/src/server/{sdk,adapter,driver,status}.ts` of that repository | commit `be6ff17f5171c8a55969ec74af46ff1d86666c3a` |
 
 ## What the fake decides where the sources are silent
@@ -47,3 +48,12 @@ devDependency.
   running turns are over and their leases are free, as an OS-released lease
   is. The fake does not synthesize the `crash` terminal a real host writes on
   the next resume.
+- **Subagents.** The schema does not say whether a host pushes a child
+  session's item notifications on the parent's connection. The fake does not:
+  a child's items (`FakeChildTranscript`) are stored and served only to
+  `session/read`, since the connection attached only the parent's view. The
+  view's row for a nested spawn is a separate item of the parent's view, with
+  an id of its own and the parent's running turn; whether Muse gives it the
+  parent's turn or the child's run is not public. `projected: false` leaves
+  that row out of the view, so the driver finds the child only in its
+  spawning subagent's transcript.

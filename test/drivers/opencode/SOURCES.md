@@ -56,6 +56,28 @@ Source read at the tags (sparse clones of https://github.com/anomalyco/opencode)
   the parent's (`core/src/session.ts` `create`: `permissions ?? parent.permissions`),
   1.x keeps the parent's deny and `external_directory` rules and adds a
   `task` deny (`tool/task.ts`, `agent/subagent-permissions.ts`).
+- The spawn tool (`FakeRun.callSubagent`), in OpenCode's order: the call
+  opens, the child session is created (`session.created` with `parentID`),
+  the call reports the child, and the child's run starts with the call's
+  prompt as any prompt's does. 1.x `task` (`tool/task.ts`): input
+  `{ description, prompt, subagent_type, task_id? }`, then `ctx.metadata`
+  sets the running part's title to the description and its metadata to
+  `{ parentSessionId, sessionId, model }`, which the result keeps. 2.x
+  `subagent` (`core/src/tool/plugin/subagent.ts`): input
+  `{ agent, description, prompt, sessionID? }`, then `context.progress`
+  publishes `session.tool.progress` with `{ sessionID, status: "running" }`
+  (`core/src/session/runner/publish-llm-event.ts` `progress`), and the result
+  is `<subagent sessionID=… state="completed">` text with metadata
+  `{ sessionID, status: "completed" }`. OpenCode does not store progress: a
+  running call's history metadata stays `{}`
+  (`core/src/session/message-updater.ts`). `task_id` (1.x) and `sessionID`
+  (2.x) continue an earlier child instead of creating one.
+- `linkLater` holds the call back until the child's first frames went out.
+  The source's order never does that on one stream, but 2.x promises none
+  across sources (`core/src/session/runner/publish-llm-event.ts`: "Never
+  require a cross-source event order"); the driver must not depend on it.
+- `FakeServer.childSession` and `childRun` without a call make a child
+  session that no spawn call names, as a `parentID` alone does.
 - "Always": 1.x keeps the grant in memory for the directory's instance
   (`permission/index.ts` `approved`); 2.x saves it for the project
   (`PermissionSaved.add` with `location.project.id`). Both reach every session
@@ -166,5 +188,5 @@ Source read at the tags (sparse clones of https://github.com/anomalyco/opencode)
   an execution of its own.
 - Questions are forms: `form.created` with string or multiselect fields,
   answered by `POST /api/session/{id}/form/{formID}/reply`.
-- Child sessions of the `task` tool are published as `session.created` with a
-  `parentID`.
+- Child sessions of the `subagent` tool are published as `session.created`
+  with a `parentID`.

@@ -129,8 +129,22 @@ interface FakeTool {
   readonly input: Json;
   status: "pending" | "running" | "completed" | "error";
   output?: string;
+  /** The title and metadata the tool reported while it ran (1.x `ctx.metadata`), kept with its result. */
+  title?: string;
+  metadata?: Json;
   start: number;
   end?: number;
+}
+
+/** A subagent the run spawned with OpenCode's own tool (1.x `task`, 2.x `subagent`). */
+export interface FakeSpawn {
+  readonly childId: string;
+  /** The child session's run: the puppet plays it as it plays any run, nested spawns included. */
+  readonly child: FakeRun;
+  /** Sends the call that names the child, when the spawn held it back (`linkLater`). */
+  link(): Promise<void>;
+  /** The child's run ends, then the call returns its last text. */
+  finish(output: string): Promise<void>;
 }
 
 interface FakeMessage {
@@ -484,9 +498,83 @@ export class FakeRun implements NativeTurn {
     return this.server.question(this, question);
   }
 
-  /** A subagent: OpenCode's `task` tool runs a child session of this one, which ends when the tool does. */
+  /** A child session of this one that no call of this run names (a puppet's shortcut): it ends when `finish` says. */
   async runSubagent(name: string): Promise<{ readonly childId: string; finish(): Promise<void> }> {
     return this.server.subagent(this, name);
+  }
+
+  /**
+   * A subagent run by OpenCode's own tool, in OpenCode's order: the call
+   * opens, OpenCode creates the child session, the call reports the child,
+   * and the child runs the call's prompt. The report is 1.x `ctx.metadata`
+   * (`{ parentSessionId, sessionId, model }` on the running part, 1.19.6
+   * `tool/task.ts`) and 2.x `context.progress` (`{ sessionID, status }` as
+   * `session.tool.progress`, 2.1.2 `core/src/tool/plugin/subagent.ts`); the
+   * result keeps it (1.x the part's metadata, 2.x the success metadata).
+   * `linkLater` holds the call back until `link()`, so the child's first
+   * frames come before it: 2.x promises no order across sources (2.1.2
+   * `core/src/session/runner/publish-llm-event.ts`: "Never require a
+   * cross-source event order"). `resume` continues an earlier child (1.x
+   * `task_id`, 2.x `sessionID`) instead of creating one.
+   */
+  async callSubagent(spec: { readonly description: string; readonly prompt: string; readonly linkLater?: boolean; readonly resume?: string }): Promise<FakeSpawn> {
+    const v1 = this.world.generation === 1;
+    const message = this.#assistantMessage();
+    const resume = spec.resume === undefined ? {} : v1 ? { task_id: spec.resume } : { sessionID: spec.resume };
+    const input: Json = v1 ? { description: spec.description, prompt: spec.prompt, subagent_type: "general", ...resume } : { agent: "general", description: spec.description, prompt: spec.prompt, ...resume };
+    const entry: FakeTool = { id: this.world.nextId("prt"), callId: this.world.nextId("call"), tool: v1 ? "task" : "subagent", input, status: "pending", start: Date.now() };
+    message.content.push(entry);
+    const open = (): void => {
+      if (v1) {
+        this.#v1("message.part.updated", { sessionID: this.session.id, part: this.server.v1Tool(this.session, message, entry), time: Date.now() });
+        entry.status = "running";
+        this.#v1("message.part.updated", { sessionID: this.session.id, part: this.server.v1Tool(this.session, message, entry), time: Date.now() });
+        return;
+      }
+      this.#v2("session.tool.input.started", { sessionID: this.session.id, assistantMessageID: message.id, id: entry.callId, name: entry.tool }, true);
+      entry.status = "running";
+      this.#v2("session.tool.called", { sessionID: this.session.id, assistantMessageID: message.id, id: entry.callId, input: entry.input as { [key: string]: V2.JsonValue }, executed: true }, true);
+    };
+    const resumed = spec.resume === undefined ? undefined : this.world.sessions.get(spec.resume);
+    if (spec.resume !== undefined && resumed === undefined) throw new Error(`the fake has no session ${spec.resume} to resume`);
+    if (spec.linkLater !== true) open();
+    const child = resumed ?? this.server.childSession(this.session, spec.description);
+    const report = (): void => {
+      entry.title = spec.description;
+      if (v1) {
+        entry.metadata = { parentSessionId: this.session.id, sessionId: child.id, model: { modelID: child.model.id, providerID: child.model.providerID } };
+        this.#v1("message.part.updated", { sessionID: this.session.id, part: this.server.v1Tool(this.session, message, entry), time: Date.now() });
+        return;
+      }
+      // Progress is not stored: the running call's metadata stays empty in the session's history (2.1.2 `core/src/session/message-updater.ts`).
+      this.#v2("session.tool.progress", { sessionID: this.session.id, assistantMessageID: message.id, id: entry.callId, metadata: { sessionID: child.id, status: "running" } });
+    };
+    if (spec.linkLater !== true) report();
+    const run = this.server.childRun(child, spec.prompt);
+    let linked = spec.linkLater !== true;
+    return {
+      childId: child.id,
+      child: run,
+      link: async () => {
+        if (linked) return;
+        linked = true;
+        open();
+        report();
+      },
+      finish: async (output: string) => {
+        if (!run.ended) await run.complete();
+        entry.status = "completed";
+        entry.end = Date.now();
+        if (v1) {
+          entry.output = output;
+          this.#v1("message.part.updated", { sessionID: this.session.id, part: this.server.v1Tool(this.session, message, entry), time: Date.now() });
+          return;
+        }
+        entry.output = `<subagent sessionID="${child.id}" state="completed">\n${output}\n</subagent>`;
+        entry.metadata = { sessionID: child.id, status: "completed" };
+        this.#v2("session.tool.success", { sessionID: this.session.id, assistantMessageID: message.id, id: entry.callId, content: [{ type: "text", text: entry.output }], metadata: { sessionID: child.id, status: "completed" }, executed: true }, true);
+      },
+    };
   }
 
   /** 1.x: the agent's todo list changed (`todo.updated`, written by the `todowrite` tool). */
@@ -726,9 +814,9 @@ export class FakeServer {
       tool.status === "pending"
         ? { status: "pending", input: {}, raw: "" }
         : tool.status === "running"
-          ? { status: "running", input: tool.input, time: { start: tool.start } }
+          ? { status: "running", input: tool.input, ...(tool.title === undefined ? {} : { title: tool.title }), ...(tool.metadata === undefined ? {} : { metadata: tool.metadata }), time: { start: tool.start } }
           : tool.status === "completed"
-            ? { status: "completed", input: tool.input, output: tool.output ?? "", title: tool.tool, metadata: {}, time: { start: tool.start, end: tool.end ?? tool.start } }
+            ? { status: "completed", input: tool.input, output: tool.output ?? "", title: tool.title ?? tool.tool, metadata: tool.metadata ?? {}, time: { start: tool.start, end: tool.end ?? tool.start } }
             : { status: "error", input: tool.input, error: tool.output ?? "failed", time: { start: tool.start, end: tool.end ?? tool.start } };
     return { id: tool.id, sessionID: session.id, messageID: message.id, type: "tool", callID: tool.callId, tool: tool.tool, state };
   }
@@ -753,7 +841,10 @@ export class FakeServer {
               type: "tool",
               id: entry.callId,
               name: entry.tool,
-              state: entry.status === "completed" ? { status: "completed", input: entry.input as { [key: string]: V2.JsonValue }, content: [{ type: "text", text: entry.output ?? "" }] } : { status: "running", input: entry.input as { [key: string]: V2.JsonValue }, metadata: {} },
+              state:
+                entry.status === "completed"
+                  ? { status: "completed", input: entry.input as { [key: string]: V2.JsonValue }, content: [{ type: "text", text: entry.output ?? "" }], ...(entry.metadata === undefined ? {} : { metadata: entry.metadata as { [key: string]: V2.JsonValue } }) }
+                  : { status: "running", input: entry.input as { [key: string]: V2.JsonValue }, metadata: {} },
               time: { created: entry.start, ...(entry.end === undefined ? {} : { completed: entry.end }) },
             },
       ),
@@ -804,8 +895,8 @@ export class FakeServer {
   // ---------------------------------------------------------------------------
   // Runs, permissions, questions, subagents
 
-  /** A user prompt is admitted; a run starts unless one runs (1.x joins it at the next step; 2.x inbox). */
-  #startRun(session: FakeSession, text: string, system: string | undefined, delivery: "prompt" | "steer"): { messageId: string; joined: boolean } {
+  /** A user prompt is admitted; a run starts unless one runs (1.x joins it at the next step; 2.x inbox). A run nobody prompted through the API (a subagent's) is not `queued` for the puppet. */
+  #startRun(session: FakeSession, text: string, system: string | undefined, delivery: "prompt" | "steer", queued = true): { messageId: string; joined: boolean } {
     const now = Date.now();
     const message: FakeMessage = { id: this.world.nextId("msg"), role: "user", created: now, text, steer: delivery === "steer", content: [], ...(system === undefined ? {} : { system }) };
     const running = this.#runs.get(session.id);
@@ -836,8 +927,32 @@ export class FakeServer {
     }
     const run = new FakeRun(this, session, text, message.id);
     this.#runs.set(session.id, run);
-    this.world.turns.push(run);
+    if (queued) this.world.turns.push(run);
     return { messageId: message.id, joined: false };
+  }
+
+  /**
+   * A child session of `parent` as OpenCode's spawn tool creates it (1.19.6
+   * `tool/task.ts`, 2.1.2 `core/src/tool/plugin/subagent.ts`): titled by the
+   * call, with the child's rules fixed now (2.x copies the parent's, 2.1.2
+   * `core/src/session.ts` `create`; 1.x keeps only its denies and directory
+   * rules, 1.19.6 `tool/task.ts`), and announced with `session.created`.
+   */
+  childSession(parent: FakeSession, title: string): FakeSession {
+    const now = Date.now();
+    const rules = this.world.generation === 1 ? v1ChildRules(parent.rules) : parent.rules.map((rule) => ({ ...rule }));
+    const child: FakeSession = { id: this.world.nextId("ses"), directory: parent.directory, created: now, updated: now, title, parentId: parent.id, rules, messages: [], compactions: 0, instructions: new Map(), model: { ...parent.model }, agent: "general" };
+    this.world.sessions.set(child.id, child);
+    this.known.add(child.id);
+    if (this.world.generation === 1) this.publishV1(child, "session.created", { sessionID: child.id, info: this.v1Session(child) });
+    else this.publishV2(child, "session.created", { sessionID: child.id, projectID: "global", location: { directory: child.directory }, parentID: parent.id, slug: child.id.slice(4, 12), title, permissions: rules.map((rule) => ({ ...rule })), version: this.world.version }, true);
+    return child;
+  }
+
+  /** The spawn tool prompts the child session: its run starts as any prompt's does, and the puppet that spawned it plays it. */
+  childRun(child: FakeSession, prompt: string): FakeRun {
+    this.#startRun(child, prompt, undefined, "prompt", false);
+    return this.#runs.get(child.id)!;
   }
 
   endRun(run: FakeRun): void {
@@ -956,20 +1071,9 @@ export class FakeServer {
   readonly #answerWaiters = new Map<string, (value: unknown) => void>();
 
   async subagent(run: FakeRun, name: string): Promise<{ readonly childId: string; finish(): Promise<void> }> {
-    const parent = run.session;
-    const now = Date.now();
-    // The child's own rules, fixed when OpenCode creates it: 2.x copies the parent's (2.1.2 `core/src/session.ts` `create`), 1.x keeps only its denies and directory rules (1.19.6 `tool/task.ts`).
-    const rules = this.world.generation === 1 ? v1ChildRules(parent.rules) : parent.rules.map((rule) => ({ ...rule }));
-    const child: FakeSession = { id: this.world.nextId("ses"), directory: parent.directory, created: now, updated: now, title: name, parentId: parent.id, rules, messages: [], compactions: 0, instructions: new Map(), model: { ...parent.model }, agent: "general" };
-    this.world.sessions.set(child.id, child);
-    this.known.add(child.id);
-    if (this.world.generation === 1) {
-      this.publishV1(child, "session.created", { sessionID: child.id, info: this.v1Session(child) });
-      this.publishV1(child, "session.status", { sessionID: child.id, status: { type: "busy" } });
-    } else {
-      this.publishV2(child, "session.created", { sessionID: child.id, projectID: "global", location: { directory: child.directory }, parentID: parent.id, slug: child.id.slice(4, 12), title: name, permissions: rules.map((rule) => ({ ...rule })), version: this.world.version }, true);
-      this.publishV2(child, "session.execution.started", { sessionID: child.id }, true);
-    }
+    const child = this.childSession(run.session, name);
+    if (this.world.generation === 1) this.publishV1(child, "session.status", { sessionID: child.id, status: { type: "busy" } });
+    else this.publishV2(child, "session.execution.started", { sessionID: child.id }, true);
     return {
       childId: child.id,
       finish: async () => {

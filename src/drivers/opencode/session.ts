@@ -24,6 +24,8 @@
 //   `prompt_required`. 1.x has no such call, so 1.x steering is off.
 
 import { callErrors, toCallError } from "../../errors.ts";
+import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
+import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
@@ -31,7 +33,7 @@ import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ConfigValues, ContentBlock } from "../../generated/common.ts";
 import type { ConfigChangePlan, EffectiveMode, RuntimeMode, RuntimePolicy } from "../../generated/config.ts";
-import type { AriEvent, AriEventBody } from "../../generated/events.ts";
+import type { AriEvent, AriEventBody, ItemDeltaBody, ItemUpsertBody } from "../../generated/events.ts";
 import type { McpServerConfig } from "../../generated/session.ts";
 import type { OpenSessionInput } from "../../generated/instance.ts";
 import type { Failure } from "../../generated/errors.ts";
@@ -51,12 +53,13 @@ import type {
   StartTurnInput,
   StartTurnResult,
 } from "../../generated/session.ts";
+import type { Subagent } from "../../generated/subagent.ts";
 import type { Thread, ThreadSnapshot, Turn } from "../../generated/thread.ts";
 import type { HostServices, Session } from "../../runtime.ts";
 import { IDENTITY_VERSION, PERMISSION_RULES_EXTENSION, opencodeCapabilities } from "./capabilities.ts";
 import type { ServerShape } from "./capabilities.ts";
 import type { OpencodeConfig } from "./config.ts";
-import { failureOf, itemIdFor, permissionOptions, providerTurnIdFor, requestIdFor, requestKindOf, subagentIdFor, threadIdFor, toolItemFields, turnIdFor } from "./mapping.ts";
+import { failureOf, isSpawnTool, itemIdFor, permissionOptions, providerTurnIdFor, requestIdFor, requestKindOf, subagentIdFor, threadIdFor, toolItemFields, turnIdFor } from "./mapping.ts";
 import type { McpEntry, NativeError, NativeEvent, NativeMessage, NativeQuestion, NativeRule, NativeToolState } from "./native.ts";
 import type { Detected, Link, ServerPool } from "./pool.ts";
 import { mcpConfigKey } from "./pool.ts";
@@ -102,6 +105,9 @@ interface Launch {
   agent: string | undefined;
 }
 
+type PartState = { itemId: string; text: string; field: "text" | "reasoning" };
+type ToolState = { itemId: string; opened: boolean };
+
 interface ActiveTurn {
   readonly id: string;
   readonly threadId: string;
@@ -110,9 +116,9 @@ interface ActiveTurn {
   readonly promptMessageId: string | undefined;
   readonly steerMessageIds: Set<string>;
   /** Text and reasoning items by native part id. */
-  readonly parts: Map<string, { itemId: string; text: string; field: "text" | "reasoning" }>;
+  readonly parts: Map<string, PartState>;
   /** Tool items by call id. */
-  readonly tools: Map<string, { itemId: string; opened: boolean }>;
+  readonly tools: Map<string, ToolState>;
   readonly openItems: Set<string>;
   todoItemId: string | undefined;
   /** The error the run reported before it ended. */
@@ -143,11 +149,56 @@ interface OcThread {
   pendingPrompt: { readonly input: StartTurnInput; resolve(turn: ActiveTurn): void; reject(error: unknown): void } | undefined;
   /** Steers sent and not yet admitted: their user messages belong to the running turn. */
   pendingSteers: number;
-  /** Set for a subagent's own session. */
+  /** Set for a subagent's own session: `threadId` is the root thread, whose rules, requests and server it shares. */
   readonly parent: { readonly threadId: string; readonly subagentId: string } | undefined;
+  /** A subagent's own transcript, nested under its immediate parent (a turn, or the subagent that spawned it). */
+  child: ChildTranscript | undefined;
   /** A subagent's: the rules OpenCode gave its session when it created it, which the driver extends with the current isolation denies. */
   createdRules: readonly NativeRule[] | undefined;
   providerTurns: number;
+}
+
+/** A subagent's own transcript: its session's parts and tools, placed in its child scope. */
+interface ChildTranscript {
+  readonly scope: ChildScope;
+  readonly parts: Map<string, PartState>;
+  readonly tools: Map<string, ToolState>;
+  readonly openItems: Set<string>;
+  /** False from the end of the child's run until OpenCode runs it again (a call continued it). */
+  running: boolean;
+}
+
+/**
+ * Where a transcript's parts and tools go: the running turn of a thread, or a
+ * subagent's child scope. Item ids derive from `itemScope`, the thread id of
+ * the session that holds them, so a child's never meet its parent's.
+ */
+interface ItemSink {
+  readonly itemScope: string;
+  readonly turnId: string | undefined;
+  readonly parts: Map<string, PartState>;
+  readonly tools: Map<string, ToolState>;
+  readonly openItems: Set<string>;
+  /** Where a spawn call made in this transcript nests its child: the turn's place, or this subagent's scope. */
+  readonly spawnScope: TurnPlace | ChildScope;
+  send(body: ItemUpsertBody | ItemDeltaBody): void;
+}
+
+/** A spawn call of a session's history and the child session it names. */
+interface Spawn {
+  readonly itemId: string;
+  readonly childSessionId: string;
+}
+
+/** The spawn calls of a message that name their child; item ids derive from `itemScope`, the thread id of the session that holds the message. */
+function spawnsOf(itemScope: string, message: NativeMessage): Spawn[] {
+  return message.tools.flatMap((tool) => (isSpawnTool(tool.tool) && tool.childSessionId !== undefined ? [{ itemId: itemIdFor(itemScope, tool.callId), childSessionId: tool.childSessionId }] : []));
+}
+
+/** Whether a spawn call in `spawnScope` can be the call that spawned `scope`: it is in the transcript that holds the child. */
+function holds(spawnScope: TurnPlace | ChildScope, scope: ChildScope): boolean {
+  if ("place" in spawnScope) return scope.parent === spawnScope;
+  return scope.parent === undefined && scope.place.threadId === spawnScope.threadId;
 }
 
 interface PendingRequest {
@@ -212,6 +263,8 @@ export class OpencodeSession implements Session {
   /** Servers the driver is stopping on purpose. */
   readonly #stopping = new Set<Link["endpoint"]>();
   readonly #watchedExits = new Set<Link["endpoint"]>();
+  /** Every subagent's transcript, nested under the spawn call that names it. */
+  readonly #children = new ChildScopes({ emit: (body, place) => this.#emit(body, place) });
   #closed = false;
 
   constructor(context: OpencodeSessionContext, input: OpenSessionInput, id: string) {
@@ -366,15 +419,59 @@ export class OpencodeSession implements Session {
     const thread = this.#thread(threadId);
     const link = await this.#linkOf(thread);
     const history = await link.runtime.messages(thread.sessionId, thread.directory);
+    const rebuilt = this.#historyTurns(thread, history);
+    const children = await this.#historyChildren(thread, link, rebuilt);
     const turns: Turn[] = [];
     const items: Item[] = [];
-    for (const rebuilt of this.#historyTurns(thread, history)) {
-      const running = thread.active?.id === rebuilt.turn.id;
-      turns.push(running ? { ...rebuilt.turn, status: "running" } : rebuilt.turn);
-      items.push(...rebuilt.items);
+    for (const entry of rebuilt) {
+      const running = thread.active?.id === entry.turn.id;
+      turns.push(running ? { ...entry.turn, status: "running" } : entry.turn);
+      items.push(...treeOrder([...entry.items, ...children.items.filter((item) => item.turnId === entry.turn.id)]));
     }
     const requests = [...this.#requests.values()].filter((pending) => pending.threadId === threadId && !pending.resolved).map((pending) => pending.request);
-    return { thread: thread.thread, turns, items, requests };
+    return { thread: thread.thread, turns, items, requests, ...(children.subagents.length === 0 ? {} : { subagents: children.subagents }) };
+  }
+
+  /**
+   * The children's side of a thread's history: every subagent a spawn call
+   * in `turns` names, and every subagent of theirs, read from each child
+   * session and placed by child scopes as live events place them. A child
+   * session that a call does not name is not read: nothing proves where it
+   * goes. A child this session still sees running stays open.
+   */
+  async #historyChildren(thread: OcThread, link: Link, turns: ReadonlyArray<{ readonly turn: Turn; readonly spawns: readonly Spawn[] }>): Promise<{ items: Item[]; subagents: Subagent[] }> {
+    const items = new Map<string, Item>();
+    const subagents = new Map<string, Subagent>();
+    const scopes = new ChildScopes({
+      emit: (body) => {
+        if (body.type === "item.upsert") items.set(body.item.id, { ...items.get(body.item.id), ...body.item } as Item);
+        else if (body.type === "subagent.upsert") subagents.set(body.subagent.id, { ...subagents.get(body.subagent.id), ...body.subagent } as Subagent);
+      },
+    });
+    const read = async (parentScope: TurnPlace | ChildScope, spawn: Spawn): Promise<void> => {
+      // A later call that continues the child never moves it.
+      if (scopes.find(spawn.childSessionId) !== undefined) return;
+      // A child session OpenCode no longer has adds nothing; the parent's history stands without it.
+      const messages = await link.runtime.messages(spawn.childSessionId, thread.directory).catch(() => undefined);
+      if (messages === undefined) return;
+      const childThreadId = threadIdFor(spawn.childSessionId);
+      const scope = scopes.open({
+        parentScope,
+        spawnItemId: spawn.itemId,
+        nativeChildKey: spawn.childSessionId,
+        subagent: { id: subagentIdFor(spawn.childSessionId), native: { id: spawn.childSessionId, strength: "strong" }, threadId: childThreadId, status: "running" },
+      });
+      for (const message of messages) {
+        if (message.role !== "assistant") continue;
+        for (const item of this.#messageItems(thread, childThreadId, undefined, message)) scopes.place(scope, { type: "item.upsert", item });
+        for (const nested of spawnsOf(childThreadId, message)) await read(scope, nested);
+      }
+      if (this.#bySession.get(spawn.childSessionId)?.child?.running === true) return;
+      const error = messages.findLast((message) => message.role === "assistant")?.error;
+      scopes.settle(scope, error === undefined ? { status: "completed" } : error.kind === "aborted" ? { status: "interrupted" } : { status: "failed", failure: failureOf(error, "The subagent failed") });
+    };
+    for (const entry of turns) for (const spawn of entry.spawns) await read({ threadId: thread.thread.id, turnId: entry.turn.id }, spawn);
+    return { items: [...items.values()], subagents: [...subagents.values()] };
   }
 
   async forkThread(input: ForkThreadInput): Promise<Thread> {
@@ -879,6 +976,7 @@ export class OpencodeSession implements Session {
       pendingPrompt: undefined,
       pendingSteers: 0,
       parent,
+      child: undefined,
       createdRules: undefined,
       providerTurns: 0,
     };
@@ -1089,9 +1187,9 @@ export class OpencodeSession implements Session {
     return { text: lines.join("\n"), files };
   }
 
-  /** History as turns: each prompt the driver sent starts one; steers and assistant messages belong to the turn before. */
-  #historyTurns(thread: OcThread, history: readonly NativeMessage[]): Array<{ turn: Turn; items: Item[]; promptId: string }> {
-    const turns: Array<{ turn: Turn; items: Item[]; promptId: string; last: NativeMessage | undefined }> = [];
+  /** History as turns: each prompt the driver sent starts one; steers and assistant messages belong to the turn before. `spawns` are the turn's spawn calls that name their child. */
+  #historyTurns(thread: OcThread, history: readonly NativeMessage[]): Array<{ turn: Turn; items: Item[]; promptId: string; spawns: Spawn[] }> {
+    const turns: Array<{ turn: Turn; items: Item[]; promptId: string; spawns: Spawn[]; last: NativeMessage | undefined }> = [];
     for (const message of history) {
       if (message.role === "user" && message.steer !== true) {
         const id = turnIdFor(thread.thread.id, message.id);
@@ -1099,6 +1197,7 @@ export class OpencodeSession implements Session {
           turn: { id, threadId: thread.thread.id, native: { id: message.id, strength: "strong" }, origin: "user", status: "completed", startedAt: new Date(message.time).toISOString() },
           items: [],
           promptId: message.id,
+          spawns: [],
           last: undefined,
         });
       }
@@ -1109,26 +1208,33 @@ export class OpencodeSession implements Session {
         continue;
       }
       current.last = message;
-      for (const part of message.parts) {
-        current.items.push({ id: itemIdFor(thread.thread.id, part.id), kind: part.field === "text" ? "assistant_message" : "reasoning", native: { id: part.id, strength: "strong" }, status: "completed", turnId: current.turn.id, ...(part.field === "text" ? { text: part.text } : { reasoning: part.text }) });
-      }
-      for (const tool of message.tools) {
-        current.items.push({
-          id: itemIdFor(thread.thread.id, tool.callId),
+      current.items.push(...this.#messageItems(thread, thread.thread.id, current.turn.id, message));
+      current.spawns.push(...spawnsOf(thread.thread.id, message));
+    }
+    return turns.map(({ turn, items, promptId, spawns, last }) => {
+      const error = last?.error;
+      if (error === undefined) return { turn, items, promptId, spawns };
+      return { turn: error.kind === "aborted" ? { ...turn, status: "interrupted" } : { ...turn, status: "failed", failure: failureOf(error, "OpenCode reported an error") }, items, promptId, spawns };
+    });
+  }
+
+  /** An assistant message's items as history has them: its text and reasoning parts, then its tools. Ids derive from `itemScope`, the thread id of the session that holds the message. */
+  #messageItems(thread: OcThread, itemScope: string, turnId: string | undefined, message: NativeMessage): Item[] {
+    const turn = turnId === undefined ? {} : { turnId };
+    const parts = message.parts.map((part): Item => ({ id: itemIdFor(itemScope, part.id), kind: part.field === "text" ? "assistant_message" : "reasoning", native: { id: part.id, strength: "strong" }, status: "completed", ...turn, ...(part.field === "text" ? { text: part.text } : { reasoning: part.text }) }));
+    const tools = message.tools.map(
+      (tool) =>
+        ({
+          id: itemIdFor(itemScope, tool.callId),
           native: { id: tool.callId, strength: "strong" },
           status: tool.status === "completed" ? "completed" : tool.status === "error" ? "failed" : "running",
-          turnId: current.turn.id,
+          ...turn,
           ...this.#toolFields(thread, tool),
           ...(tool.output === undefined ? {} : { output: tool.output }),
           ...(tool.error === undefined ? {} : { error: { message: tool.error } }),
-        } as Item);
-      }
-    }
-    return turns.map(({ turn, items, promptId, last }) => {
-      const error = last?.error;
-      if (error === undefined) return { turn, items, promptId };
-      return { turn: error.kind === "aborted" ? { ...turn, status: "interrupted" } : { ...turn, status: "failed", failure: failureOf(error, "OpenCode reported an error") }, items, promptId };
-    });
+        }) as Item,
+    );
+    return [...parts, ...tools];
   }
 
   #promptOf(thread: OcThread, history: readonly NativeMessage[], turnId: string): string {
@@ -1138,8 +1244,10 @@ export class OpencodeSession implements Session {
   }
 
   #toolFields(thread: OcThread, tool: NativeToolState) {
-    const mcp = new Set([...thread.mcpNames, ...thread.launch.mcpServers.map((server) => server.name)]);
-    return toolItemFields(tool, thread.directory, mcp, tool.childSessionId === undefined ? undefined : subagentIdFor(tool.childSessionId));
+    // A subagent's session runs on its root thread's server, with that thread's MCP entries.
+    const owner = thread.parent === undefined ? thread : (this.#threads.get(thread.parent.threadId) ?? thread);
+    const mcp = new Set([...owner.mcpNames, ...owner.launch.mcpServers.map((server) => server.name)]);
+    return toolItemFields(tool, thread.directory, mcp);
   }
 
   // -------------------------------------------------------------------------
@@ -1185,10 +1293,10 @@ export class OpencodeSession implements Session {
         this.#onUser(thread, event.messageId, event.text, event.steer);
         return;
       case "part":
-        this.#onPart(thread, event);
+        if (thread.active !== undefined) this.#onPart(this.#turnSink(thread, thread.active), event);
         return;
       case "tool":
-        this.#onTool(thread, event.state);
+        if (thread.active !== undefined) this.#onTool(thread, this.#turnSink(thread, thread.active), event.state);
         return;
       case "permission":
         this.#onPermission(thread, thread, event);
@@ -1232,7 +1340,14 @@ export class OpencodeSession implements Session {
     }
   }
 
-  /** A child session of a thread is a subagent (OpenCode's `task` tool runs one). */
+  /**
+   * A child session of a thread's, or of a subagent's, is a subagent:
+   * OpenCode's spawn tool runs one. Its transcript nests under its immediate
+   * parent: the root thread's running turn, or the subagent whose session
+   * created it. A `parentID` alone proves no call; only a spawn call that
+   * names the child links it (`#linkSpawn`). Its thread keeps the root
+   * thread's rules, requests and server.
+   */
   #onSessionCreated(info: { id: string; directory: string; parentId?: string; title?: string }): void {
     if (info.parentId === undefined || this.#bySession.has(info.id)) return;
     const parent = this.#bySession.get(info.parentId);
@@ -1249,39 +1364,58 @@ export class OpencodeSession implements Session {
       this.#context.host.diagnostics.log({ level: "error", msg: text });
       this.#emit({ type: "notice", level: "error", code: "opencode_subagent_rules", text }, { threadId: root.thread.id });
     });
-    this.#emit(
-      {
-        type: "subagent.upsert",
-        subagent: {
-          id: subagentId,
-          native: { id: info.id, strength: "strong" },
-          parentThreadId: root.thread.id,
-          threadId: child.thread.id,
-          status: "running",
-          ...(turn === undefined ? {} : { parentTurnId: turn.id }),
-          ...(info.title === undefined ? {} : { name: info.title }),
-          startedAt: new Date().toISOString(),
-        },
-      },
-      turn === undefined ? { threadId: root.thread.id } : this.#turnEnvelope(turn),
-    );
+    const parentScope: TurnPlace | ChildScope = parent.child?.scope ?? (turn === undefined ? { threadId: root.thread.id } : this.#turnPlace(turn));
+    // A call that named the child before OpenCode announced it opened its scope already.
+    const scope = this.#children.find(info.id) ?? this.#children.open({ parentScope, nativeChildKey: info.id });
+    child.child = { scope, parts: new Map(), tools: new Map(), openItems: new Set(), running: true };
+    this.#children.bind(scope, {
+      subagent: { id: subagentId, native: { id: info.id, strength: "strong" }, threadId: child.thread.id, status: "running", ...(info.title === undefined ? {} : { name: info.title }), startedAt: new Date().toISOString() },
+    });
+  }
+
+  /**
+   * A spawn call named its child session: the child's transcript nests under
+   * the call. Only a call in the transcript that holds the child proves it,
+   * and the first one is its parent for good: a later call that continues the
+   * child (1.x `task_id`, 2.x `sessionID`) never moves it.
+   */
+  #linkSpawn(spawnScope: TurnPlace | ChildScope, spawnItemId: string, childSessionId: string): void {
+    const scope = this.#children.find(childSessionId);
+    if (scope === undefined) {
+      // The call came before OpenCode announced the session: the child's scope opens here and waits for its record.
+      this.#children.open({ parentScope: spawnScope, spawnItemId, nativeChildKey: childSessionId });
+      return;
+    }
+    if (holds(spawnScope, scope)) this.#children.bind(scope, { spawnItemId });
   }
 
   #onSubagentEvent(child: OcThread, event: NativeEvent): void {
     const root = this.#threads.get(child.parent!.threadId);
     if (root === undefined) return;
-    const envelope = root.active === undefined ? { threadId: root.thread.id } : this.#turnEnvelope(root.active);
+    const transcript = child.child;
     switch (event.type) {
+      case "busy":
+        // A call continued the child: it runs again, and its new work goes under the same call.
+        if (transcript === undefined || transcript.running) return;
+        transcript.running = true;
+        this.#emit({ type: "subagent.upsert", subagent: { id: child.parent!.subagentId, status: "running" } }, transcript.scope.place);
+        return;
       case "idle": {
         const status = event.outcome === "completed" ? "completed" : event.outcome === "interrupted" ? "interrupted" : "failed";
         child.thread = { ...child.thread, status: "idle" };
         this.#emit({ type: "thread.upsert", thread: { id: child.thread.id, status: "idle" } }, { threadId: child.thread.id });
-        this.#emit(
-          { type: "subagent.upsert", subagent: { id: child.parent!.subagentId, status, completedAt: new Date().toISOString(), ...(status === "failed" ? { outcome: { status, failure: failureOf(event.error, "The subagent failed") } } : { outcome: { status } }) } },
-          envelope,
-        );
+        if (transcript === undefined) return;
+        transcript.running = false;
+        transcript.openItems.clear();
+        this.#children.settle(transcript.scope, status === "failed" ? { status, failure: failureOf(event.error, "The subagent failed") } : { status });
         return;
       }
+      case "part":
+        if (transcript !== undefined) this.#onPart(this.#childSink(child, transcript), event);
+        return;
+      case "tool":
+        if (transcript !== undefined) this.#onTool(child, this.#childSink(child, transcript), event.state);
+        return;
       case "permission":
         this.#onPermission(root, child, event);
         return;
@@ -1293,9 +1427,20 @@ export class OpencodeSession implements Session {
         this.#onRequestClosed(root, event.requestId);
         return;
       default:
-        void envelope;
+        // The child's prompt is the spawn call's input, not an item of its own.
         return;
     }
+  }
+
+  /** The running turn of a thread's own session, as a place for its parts and tools. */
+  #turnSink(thread: OcThread, turn: ActiveTurn): ItemSink {
+    const envelope = this.#turnEnvelope(turn);
+    return { itemScope: thread.thread.id, turnId: turn.id, parts: turn.parts, tools: turn.tools, openItems: turn.openItems, spawnScope: this.#turnPlace(turn), send: (body) => this.#emit(body, envelope) };
+  }
+
+  /** A subagent's transcript, as a place for its parts and tools: its child scope stamps each item's turn, spawn call and owner. */
+  #childSink(thread: OcThread, transcript: ChildTranscript): ItemSink {
+    return { itemScope: thread.thread.id, turnId: undefined, parts: transcript.parts, tools: transcript.tools, openItems: transcript.openItems, spawnScope: transcript.scope, send: (body) => this.#children.place(transcript.scope, body) };
   }
 
   #onUser(thread: OcThread, messageId: string, text: string, steer: boolean): void {
@@ -1319,59 +1464,59 @@ export class OpencodeSession implements Session {
     this.#emit({ type: "item.upsert", item: { id: itemId, kind: "user_message", native: { id: messageId, strength: "strong" }, status: "completed", turnId: turn.id, text } }, this.#turnEnvelope(turn));
   }
 
-  #onPart(thread: OcThread, event: Extract<NativeEvent, { type: "part" }>): void {
-    const turn = thread.active;
-    if (turn === undefined) return;
-    const envelope = this.#turnEnvelope(turn);
-    let part = turn.parts.get(event.partId);
+  #onPart(sink: ItemSink, event: Extract<NativeEvent, { type: "part" }>): void {
+    let part = sink.parts.get(event.partId);
     if (part === undefined) {
-      part = { itemId: itemIdFor(thread.thread.id, event.partId), text: "", field: event.field };
-      turn.parts.set(event.partId, part);
-      turn.openItems.add(part.itemId);
-      this.#emit({ type: "item.upsert", item: { id: part.itemId, kind: event.field === "text" ? "assistant_message" : "reasoning", native: { id: event.partId, strength: "strong" }, status: "running", turnId: turn.id } }, envelope);
+      part = { itemId: itemIdFor(sink.itemScope, event.partId), text: "", field: event.field };
+      sink.parts.set(event.partId, part);
+      sink.openItems.add(part.itemId);
+      sink.send({
+        type: "item.upsert",
+        item: { id: part.itemId, kind: event.field === "text" ? "assistant_message" : "reasoning", native: { id: event.partId, strength: "strong" }, status: "running", ...(sink.turnId === undefined ? {} : { turnId: sink.turnId }) },
+      });
     }
-    if (!turn.openItems.has(part.itemId)) return;
+    if (!sink.openItems.has(part.itemId)) return;
     if (event.delta !== undefined && event.delta !== "") {
       part.text += event.delta;
-      this.#emit({ type: "item.delta", itemId: part.itemId, field: event.field, chunk: event.delta }, envelope);
+      sink.send({ type: "item.delta", itemId: part.itemId, field: event.field, chunk: event.delta });
     }
     if (event.done) {
       const text = event.text ?? part.text;
       part.text = text;
-      turn.openItems.delete(part.itemId);
-      this.#emit({ type: "item.upsert", item: { id: part.itemId, status: "completed", ...(event.field === "text" ? { text } : { reasoning: text }) } }, envelope);
+      sink.openItems.delete(part.itemId);
+      sink.send({ type: "item.upsert", item: { id: part.itemId, status: "completed", ...(event.field === "text" ? { text } : { reasoning: text }) } });
     }
   }
 
-  #onTool(thread: OcThread, state: NativeToolState): void {
-    const turn = thread.active;
-    if (turn === undefined) return;
-    const envelope = this.#turnEnvelope(turn);
-    let tool = turn.tools.get(state.callId);
+  #onTool(thread: OcThread, sink: ItemSink, state: NativeToolState): void {
+    let tool = sink.tools.get(state.callId);
     const fields = this.#toolFields(thread, state);
+    const opening = tool === undefined;
     if (tool === undefined) {
-      tool = { itemId: itemIdFor(thread.thread.id, state.callId), opened: true };
-      turn.tools.set(state.callId, tool);
-      turn.openItems.add(tool.itemId);
-      this.#emit({ type: "item.upsert", item: { id: tool.itemId, native: { id: state.callId, strength: "strong" }, status: state.status === "pending" ? "pending" : "running", turnId: turn.id, ...fields } }, envelope);
-      if (state.status === "pending" || state.status === "running") {
-        if (state.output !== undefined) this.#emit({ type: "item.upsert", item: { id: tool.itemId, output: this.#capped(state.output).text } }, envelope);
-        return;
-      }
+      tool = { itemId: itemIdFor(sink.itemScope, state.callId), opened: true };
+      sink.tools.set(state.callId, tool);
+      sink.openItems.add(tool.itemId);
+      sink.send({ type: "item.upsert", item: { id: tool.itemId, native: { id: state.callId, strength: "strong" }, status: state.status === "pending" ? "pending" : "running", ...(sink.turnId === undefined ? {} : { turnId: sink.turnId }), ...fields } });
     }
-    if (!turn.openItems.has(tool.itemId)) return;
+    // A spawn call that names its child session links the child's transcript to it.
+    if (isSpawnTool(state.tool) && state.childSessionId !== undefined) this.#linkSpawn(sink.spawnScope, tool.itemId, state.childSessionId);
+    if (opening && (state.status === "pending" || state.status === "running")) {
+      if (state.output !== undefined) sink.send({ type: "item.upsert", item: { id: tool.itemId, output: this.#capped(state.output).text } });
+      return;
+    }
+    if (!sink.openItems.has(tool.itemId)) return;
     if (state.status === "pending" || state.status === "running") {
       const patch: ItemPatch = { id: tool.itemId, status: "running", ...fields };
       if (state.output !== undefined) patch.output = this.#capped(state.output).text;
-      this.#emit({ type: "item.upsert", item: patch }, envelope);
+      sink.send({ type: "item.upsert", item: patch });
       return;
     }
-    turn.openItems.delete(tool.itemId);
+    sink.openItems.delete(tool.itemId);
     const output = this.#capped(state.output ?? state.error ?? "");
     const patch: ItemPatch = { id: tool.itemId, status: state.status === "completed" ? "completed" : "failed", output: output.text, ...(output.truncated ? { truncated: true } : {}) };
     if (fields.tool !== undefined && fields.tool !== null) patch.tool = { ...fields.tool, ...(state.status === "completed" ? { result: state.output ?? null } : { error: state.error ?? "failed" }) };
     if (state.status === "error") patch.error = { message: state.error ?? `${state.tool} failed` };
-    this.#emit({ type: "item.upsert", item: patch }, envelope);
+    sink.send({ type: "item.upsert", item: patch });
   }
 
   #onTodos(thread: OcThread, todos: Extract<NativeEvent, { type: "todos" }>["todos"]): void {
@@ -1575,6 +1720,10 @@ export class OpencodeSession implements Session {
   }
 
   #turnEnvelope(turn: ActiveTurn): Envelope {
+    return this.#turnPlace(turn);
+  }
+
+  #turnPlace(turn: ActiveTurn): TurnPlace {
     return { threadId: turn.threadId, turnId: turn.id, ...(turn.hostTag === undefined ? {} : { hostTag: turn.hostTag }) };
   }
 

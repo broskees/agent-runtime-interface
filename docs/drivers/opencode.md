@@ -141,13 +141,45 @@ auth with the user `opencode`.
   and the part's ordinal), tools by call id. `bash`/`shell` map to
   `command_execution`, `read` to `file_read`, `edit`/`write`/`apply_patch` to
   `file_change`, `glob`/`grep`/`list` to `file_search`, `websearch` to
-  `web_search`, `task` to `subagent_spawn`, MCP tools (`<server>_<tool>`) to
-  `mcp_tool_call`, anything else to `tool_call`. 1.x streams a running shell
-  command's output (`metadata.output`); 2.x reports it with the result.
-- **Subagents**: a child session of a thread (OpenCode's `task` tool) is a
-  subagent with its own thread (`subagent.upsert` with `threadId`), running
-  until the child's run ends. Its approvals and questions reach the host on
-  the parent thread with `origin.subagentId`. OpenCode gives the child its
+  `web_search`, `task` (1.x) and `subagent` (2.x) to `subagent_spawn`, MCP
+  tools (`<server>_<tool>`) to `mcp_tool_call`, anything else to `tool_call`.
+  1.x streams a running shell command's output (`metadata.output`); 2.x
+  reports it with the result.
+- **Subagents**: a child session of a thread (`parentID`) is a subagent with
+  its own thread (`subagent.upsert` with `threadId`), running until the
+  child's run ends. Its own text, reasoning and tool calls are items of the
+  parent's thread under the call that spawned it, placed by the child scopes
+  of [`docs/subagents.md`](../subagents.md); its prompt is the call's input,
+  not an item. A `parentID` alone does not say which call spawned the child,
+  and a fork can have one too, so only a spawn call that names the child
+  links it. OpenCode's own spawn tool names it in its metadata: 1.x `task`
+  reports `{ parentSessionId, sessionId, model }` on its running part before
+  the child runs (1.19.6 `tool/task.ts`, `ctx.metadata`); 2.x `subagent`
+  publishes `session.tool.progress` with `{ sessionID, status }` once it
+  created the child and before it prompts it, and repeats it in the result's
+  metadata (2.1.2 `core/src/tool/plugin/subagent.ts`, `context.progress`;
+  `core/src/session/runner/publish-llm-event.ts`, whose failure snapshot
+  keeps the last progress). The child's frames wait for that call, in order,
+  and go out under it. A child session that no call names stays unlinked: its
+  record has no `parentItemId`, and its items have none. A later call that
+  continues the child (1.x `task_id`, 2.x `sessionID`) never moves it: its
+  new work goes under the first call. A spawn call inside a subagent's own
+  session is that subagent's item, and its child nests one level down
+  (OpenCode allows that only when the config raises 1.x `subagent_depth` or
+  2.x `experimental.subagent_depth` above its default of 1). The spawn call
+  names no subagent: `item.subagentId` is
+  the owner's. A child's item ids derive from its own session's thread id.
+  `readSnapshot` reads each child session a spawn call names (and theirs)
+  and puts its items right after the call, in tree order, with the
+  subagents' records. A 2.x call that still runs has no child in history:
+  OpenCode does not store progress, so a snapshot taken while a 2.x subagent
+  runs leaves it out until the call returns. A child session no call names
+  is not in snapshots. T3 Code's OpenCode adapter reads the child the same
+  way, from the task part's `metadata.sessionId`/`sessionID`
+  (https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/packages/provider-opencode/src/server/adapter.ts#L1603-L1618,
+  MIT License).
+- **Subagent requests**: a subagent's approvals and questions reach the host
+  on the parent thread with `origin.subagentId`. OpenCode gives the child its
   rules once, when it creates it: 2.x a copy of the parent's (2.1.2
   `core/src/session.ts` `create`), 1.x only the parent's denies and
   `external_directory` rules, evaluated after the subagent's own agent's

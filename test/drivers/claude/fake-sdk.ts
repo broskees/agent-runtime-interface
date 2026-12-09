@@ -94,11 +94,12 @@ export interface FakeTurn extends NativeTurn {
   runBash(command: string, output: string): Promise<PermissionResult | undefined>;
   /**
    * Claude starts a subagent with its Agent tool: the call, then
-   * `task_started` (before the call's frame when `startedFirst`). A
+   * `task_started` (before the call's frame when `startedFirst`; held back
+   * until the handle's `announce()` when `startedLate`). A
    * foreground subagent's call ends when the handle finishes it; a background
    * one's call answers at once. The handle drives the subagent's own frames.
    */
-  startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean }): Promise<FakeSubagent>;
+  startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean; readonly startedLate?: boolean }): Promise<FakeSubagent>;
   /** Streams a message like `say`, running `during` after the message starts and before its text does. */
   sayAround(text: string, during: () => Promise<void>): Promise<void>;
 }
@@ -109,12 +110,39 @@ export class FakeSubagent {
   readonly toolUseId: string;
   readonly taskId: string;
   readonly background: boolean;
+  /** The Agent call of the subagent whose transcript holds this one's call; null for a call of the session's own. */
+  readonly parentToolUseId: string | null;
+  /** Emits the subagent's `task_started` when the puppet held it back (`startedLate`). */
+  readonly #announce: (() => void) | undefined;
 
-  constructor(query: FakeQuery, toolUseId: string, taskId: string, background: boolean) {
+  constructor(query: FakeQuery, toolUseId: string, taskId: string, background: boolean, parentToolUseId: string | null = null, announce?: () => void) {
     this.#query = query;
     this.toolUseId = toolUseId;
     this.taskId = taskId;
     this.background = background;
+    this.parentToolUseId = parentToolUseId;
+    this.#announce = announce;
+  }
+
+  /** Sends the `task_started` held back by `startedLate`. */
+  async announce(): Promise<void> {
+    this.#announce?.();
+  }
+
+  /**
+   * The subagent starts a subagent of its own with its Agent tool: the call
+   * is one of this subagent's frames, then `task_started` (Claude Code's
+   * `spawn_depth` 2); the nested subagent's frames carry the nested call's id.
+   */
+  async startSubagent(subagent: { readonly name: string }): Promise<FakeSubagent> {
+    const query = this.#query;
+    const toolUseId = `toolu_${query.world.uuid()}`;
+    const taskId = `agent_${query.world.uuid()}`;
+    const prompt = `Work on ${subagent.name}`;
+    query.session!.tasks.set(taskId, { id: taskId, title: subagent.name, type: "local_agent", toolUseId, running: true });
+    query.toolUse("Agent", { description: subagent.name, subagent_type: subagent.name, prompt }, this.toolUseId, toolUseId);
+    query.emit({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUseId, description: subagent.name, task_type: "local_agent", subagent_type: subagent.name, is_backgrounded: false, spawn_depth: 2, prompt, uuid: query.world.uuid(), session_id: query.sessionId! });
+    return new FakeSubagent(query, toolUseId, taskId, false, this.toolUseId);
   }
 
   /** Streams one message of the subagent: its thinking, when given, then its text, each block streamed and then completed. */
@@ -153,7 +181,7 @@ export class FakeSubagent {
     const task = query.session!.tasks.get(this.taskId)!;
     task.running = false;
     query.emit({ type: "system", subtype: "task_notification", task_id: this.taskId, tool_use_id: this.toolUseId, status: "completed", output_file: "", summary, uuid: query.world.uuid(), session_id: query.sessionId! });
-    if (!this.background) query.toolResult(this.toolUseId, summary, false, null);
+    if (!this.background) query.toolResult(this.toolUseId, summary, false, this.parentToolUseId);
   }
 }
 
@@ -650,7 +678,7 @@ class FakeNativeTurn implements FakeTurn {
     query.toolResult(toolUseId, `Agent ${subagent.name} started in the background (task ${taskId}).`, false, null);
   }
 
-  async startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean }): Promise<FakeSubagent> {
+  async startSubagent(subagent: { readonly name: string; readonly background?: boolean; readonly startedFirst?: boolean; readonly startedLate?: boolean }): Promise<FakeSubagent> {
     this.#live();
     const query = this.#query;
     const background = subagent.background === true;
@@ -662,9 +690,9 @@ class FakeNativeTurn implements FakeTurn {
       query.emit({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: toolUseId, description: subagent.name, task_type: "local_agent", subagent_type: subagent.name, is_backgrounded: background, spawn_depth: 1, prompt, uuid: query.world.uuid(), session_id: this.sessionId });
     if (subagent.startedFirst === true) started();
     query.toolUse("Agent", { description: subagent.name, subagent_type: subagent.name, prompt, ...(background ? { run_in_background: true } : {}) }, null, toolUseId);
-    if (subagent.startedFirst !== true) started();
+    if (subagent.startedFirst !== true && subagent.startedLate !== true) started();
     if (background) query.toolResult(toolUseId, `Agent ${subagent.name} started in the background (task ${taskId}).`, false, null);
-    return new FakeSubagent(query, toolUseId, taskId, background);
+    return new FakeSubagent(query, toolUseId, taskId, background, null, subagent.startedLate === true ? started : undefined);
   }
 
   async sayAround(text: string, during: () => Promise<void>): Promise<void> {

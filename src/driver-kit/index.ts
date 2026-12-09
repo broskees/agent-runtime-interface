@@ -1,6 +1,7 @@
 // `ari/driver-kit`: primitives every driver reuses. The event sequencer with
 // `fromSeq` replay, deterministic ids, NDJSON framing, a JSON-RPC 2.0 peer,
-// byte-safe truncation and AbortSignal-based cleanup. It imports no Node
+// byte-safe truncation, AbortSignal-based cleanup and child scopes, which
+// place a subagent's transcript under the call that spawned it. It imports no Node
 // built-in, so it also runs in Bun, Deno and browsers.
 
 export { EventSequencer } from "./sequencer.ts";
@@ -30,3 +31,6 @@ export { truncateUtf8 } from "./truncate.ts";
 export type { TruncatedText } from "./truncate.ts";
 
 export { CleanupScope } from "./cleanup.ts";
+
+export { ChildScopes, MAX_PENDING_CHILD_EVENTS, treeOrder } from "./child-scope.ts";
+export type { ChildEvent, ChildIds, ChildRecord, ChildScope, ChildScopesOptions, TurnPlace } from "./child-scope.ts";

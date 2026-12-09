@@ -41,7 +41,14 @@ The shapes of real interaction updates (which come first for a tool call, a
 `partial-tool-call` before `tool-call-started`; a `step-completed` after a
 text step; a delivered steer followed by `user-message-appended`) were read
 from recorded transcripts of real local runs that another project publishes
-under the MIT license. Nothing was copied from them.
+under the MIT license. One was copied: `fixtures/parallel-subagents.updates.ndjson`
+holds the interaction updates of one such run, in which composer-2.5
+spawned two subagents at once, and nothing of the other project's own
+format. `docs/drivers/cursor.md` (Sources) names the project, the commit,
+the file and its copyright notice. A subagent's updates arrive as
+`tool-call-delta` updates whose `taskUpdate` is the subagent's own update;
+`dist/esm/977.js` (`toolCallDelta`) forwards only the kinds
+`NestedTaskUpdate` lists.
 
 The fake checks every update it sends with the SDK's own
 `InteractionUpdateSchema`, and `sdk-types.test.ts` checks the driver's types

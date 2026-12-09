@@ -1,0 +1,346 @@
+{"type":"thinking-delta","text":"Spawning two subagents"}
+{"type":"token-delta","tokens":5}
+{"type":"thinking-delta","text":" in parallel to read"}
+{"type":"token-delta","tokens":5}
+{"type":"thinking-delta","text":" package.json and tsconfig.json."}
+{"type":"token-delta","tokens":8}
+{"type":"thinking-completed","thinkingDurationMs":2}
+{"type":"text-delta","text":"Sp"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":"awning two subagents"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":" in parallel to read"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":" `package.json`"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" and `tsconfig"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":".json"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":"`.\n"}
+{"type":"token-delta","tokens":1}
+{"type":"token-delta","tokens":4}
+{"type":"token-delta","tokens":5}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":62}
+{"type":"token-delta","tokens":5}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":3}
+{"type":"partial-tool-call","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","toolCall":{"type":"task","args":{"description":"Read package.json","prompt":"Read the file at /tmp/cursor-replay-subagent/package.json and return its full contents along with a brief summary of what the project is (name, dependencies, scripts, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"a82c3b84-7d5d-454d-862d-cd679b05d294","mode":"unspecified"}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"tool-call-started","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","toolCall":{"type":"task","args":{"description":"Read package.json","prompt":"Read the file at /tmp/cursor-replay-subagent/package.json and return its full contents along with a brief summary of what the project is (name, dependencies, scripts, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"a82c3b84-7d5d-454d-862d-cd679b05d294","mode":"unspecified"}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"token-delta","tokens":4}
+{"type":"token-delta","tokens":5}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":68}
+{"type":"token-delta","tokens":5}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":3}
+{"type":"token-delta","tokens":3}
+{"type":"partial-tool-call","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","toolCall":{"type":"task","args":{"description":"Read tsconfig.json","prompt":"Read the file at /tmp/cursor-replay-subagent/tsconfig.json and return its full contents along with a brief summary of the TypeScript configuration (compiler options, target, module settings, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"d0126789-0630-470f-8cde-5d00afbe40cc","mode":"unspecified"}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"tool-call-started","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","toolCall":{"type":"task","args":{"description":"Read tsconfig.json","prompt":"Read the file at /tmp/cursor-replay-subagent/tsconfig.json and return its full contents along with a brief summary of the TypeScript configuration (compiler options, target, module settings, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"d0126789-0630-470f-8cde-5d00afbe40cc","mode":"unspecified"}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"Reading the package.json"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" file to extract its"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" full contents and summarize"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" the project."}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-completed","thinkingDurationMs":2}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Reading `"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"package.json` for"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" its"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" contents"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" and project summary"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":".\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"tool-call-started","callId":"tool_16104908-e76e-4241-9bb3-cb78d3589fa","toolCall":{"type":"read","args":{"path":"/tmp/cursor-replay-subagent/package.json"}},"modelCallId":"c0fc9e3e-5e14-40ef-aabe-198c090027bc-0-s1i2"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"tool-call-completed","callId":"tool_16104908-e76e-4241-9bb3-cb78d3589fa","toolCall":{"type":"read","args":{"path":"/tmp/cursor-replay-subagent/package.json"},"result":{"status":"success","value":{"content":"{\"name\":\"cursor-read-only-fixture\",\"private\":true,\"scripts\":{\"typecheck\":\"tsc --noEmit\"}}","totalLines":1,"fileSize":89}}},"modelCallId":"c0fc9e3e-5e14-40ef-aabe-198c090027bc-0-s1i2"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"Reading the tsconfig.json"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" file to extract its"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" full contents and summarize"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" the TypeScript compiler"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" configuration."}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-completed","thinkingDurationMs":2}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Reading `"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"tsconfig.json`"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" and summarizing its"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" TypeScript settings.\n"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"tool-call-started","callId":"tool_664bfac4-7b2a-4430-8621-827cd926d4c","toolCall":{"type":"read","args":{"path":"/tmp/cursor-replay-subagent/tsconfig.json"}},"modelCallId":"174e1fe9-2158-417e-8753-03af8abc8d06-0-hpe7"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"tool-call-completed","callId":"tool_664bfac4-7b2a-4430-8621-827cd926d4c","toolCall":{"type":"read","args":{"path":"/tmp/cursor-replay-subagent/tsconfig.json"},"result":{"status":"success","value":{"content":"{\"compilerOptions\":{\"module\":\"ESNext\",\"strict\":true,\"target\":\"ES2022\"}}","totalLines":1,"fileSize":71}}},"modelCallId":"174e1fe9-2158-417e-8753-03af8abc8d06-0-hpe7"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"The package.json appears"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" minimal and contains"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" no dependencies. I "}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"will check tsconfig.json"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" for additional context."}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-completed","thinkingDurationMs":2}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"##"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Full contents\n\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"```json\n{\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"  \"name\":"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" \"cursor-read-only"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"-fixture\",\n "}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" \"private\": true"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":",\n  \"scripts"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\": {\n    \""}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"typecheck\": \""}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"tsc --no"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Emit\"\n  }\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"}\n```\n\n## Summary"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\n\nThis is a"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" minimal **"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"private**"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Node"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"/TypeScript fixture"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" project named **`"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"cursor-read-only-fix"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"ture`**.\n\n-"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" **Dependencies"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":":** None"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" listed"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" ("}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"no `dependencies`"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" or `devDependencies"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`).\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"- **Scripts"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":":** One"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" script —"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `typecheck`"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" —"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" which"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" runs `"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"tsc --no"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Emit` to type"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"-check without emitting Java"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Script.\n"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"- **Purpose"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":":** Looks"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" like a lightweight"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" TypeScript setup"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" used"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" as"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" a test"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" or"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" demo"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" fixture ("}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"likely for Cursor agent"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"/or"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"chestrator work"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"), with"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" type"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" checking"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" as"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" the only"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" defined"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" task"}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"."}}
+{"type":"tool-call-delta","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"step-completed","stepId":5,"stepDurationMs":2505}}
+{"type":"tool-call-completed","callId":"tool_9853914d-d75f-4c8c-a4ef-b764f94446c","toolCall":{"type":"task","args":{"description":"Read package.json","prompt":"Read the file at /tmp/cursor-replay-subagent/package.json and return its full contents along with a brief summary of what the project is (name, dependencies, scripts, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"a82c3b84-7d5d-454d-862d-cd679b05d294","mode":"unspecified"},"result":{"status":"success","value":{"conversationSteps":[{"thinkingMessage":{"text":"Reading the package.json file to extract its full contents and summarize the project.","durationMs":2,"startedAtMs":"1790280968055","completedAtMs":"1790280968057"}},{"assistantMessage":{"text":"Reading `package.json` for its contents and project summary.\n","startedAtMs":"1790280968058","completedAtMs":"1790280968064"}},{"toolCall":{"readToolCall":{"args":{"path":"/tmp/cursor-replay-subagent/package.json"},"result":{"success":{"content":"{\"name\":\"cursor-read-only-fixture\",\"private\":true,\"scripts\":{\"typecheck\":\"tsc --noEmit\"}}","totalLines":1,"fileSize":89,"path":"/tmp/cursor-replay-subagent/package.json","readRange":{"startLine":1,"endLine":1}}}},"toolCallId":"tool_16104908-e76e-4241-9bb3-cb78d3589fa","startedAtMs":"1790280968063","completedAtMs":"1790280968164"}},{"thinkingMessage":{"text":"The package.json appears minimal and contains no dependencies. I will check tsconfig.json for additional context.","durationMs":2,"startedAtMs":"1790280969220","completedAtMs":"1790280969222"}},{"assistantMessage":{"text":"## Full contents\n\n```json\n{\n  \"name\": \"cursor-read-only-fixture\",\n  \"private\": true,\n  \"scripts\": {\n    \"typecheck\": \"tsc --noEmit\"\n  }\n}\n```\n\n## Summary\n\nThis is a minimal **private** Node/TypeScript fixture project named **`cursor-read-only-fixture`**.\n\n- **Dependencies:** None listed (no `dependencies` or `devDependencies`).\n- **Scripts:** One script — `typecheck` — which runs `tsc --noEmit` to type-check without emitting JavaScript.\n- **Purpose:** Looks like a lightweight TypeScript setup used as a test or demo fixture (likely for Cursor agent/orchestrator work), with type checking as the only defined task.","startedAtMs":"1790280969223","completedAtMs":"1790280969544"}}],"agentId":"a82c3b84-7d5d-454d-862d-cd679b05d294","isBackground":false,"durationMs":2591,"backgroundReason":"unspecified"}}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"token-delta","tokens":204}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"The full contents of"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" tsconfig.json have "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"been retrieved."}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"\n\nThe file contains "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"a minimal TypeScript"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":" configuration with "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"only three compiler "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-delta","text":"options."}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"thinking-completed","thinkingDurationMs":4}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"##"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Full contents\n\n```"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"json\n{\n "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" \"compilerOptions\":"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" {\n    \"module"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\": \"ESNext"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\",\n    \"strict"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\": true,\n   "}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" \"target\": \""}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"ES2022\"\n"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"  }\n}\n```\n\n"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"## Summary"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\n\nThis is a"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" minimal TypeScript config"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" with three"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" compiler options:\n\n-"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" **`target"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`:"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `\"ES2022"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"\"`** — Em"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"its JavaScript for"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" ES"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"2022 ("}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"modern"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" syntax such"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" as top"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"-level `"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"await`, class fields"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":", and newer"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" built"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"-ins).\n- **`"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"module`: `\"ES"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Next\"`** —"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Uses the latest"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" EC"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"MAScript module format"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" for"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" imports"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"/exports ("}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"typically"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" native"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"import`/`export"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"` rather"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" than Common"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"JS).\n- **`"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"strict`:"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `true`** —"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Enables all strict type"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"-checking options ("}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"e.g. `"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"strictNullChecks`,"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `noImplicitAny"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`, `strict"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"FunctionTypes`),"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" so"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" the compiler enforces"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" stronger type safety"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":".\n\nNot"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" set explicitly"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" (so Type"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Script defaults apply):"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" things"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" like `module"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Resolution`, `out"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Dir`, `root"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Dir`, `include"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"/`exclude`, `"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"lib"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`, `esModule"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Interop`, and"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `skip"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"LibCheck`."}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" With"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" no `include"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"`/`files`,"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" Type"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":"Script will include"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" all"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" `.ts` files"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" in the project"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" directory by"}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"text-delta","text":" default."}}
+{"type":"tool-call-delta","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra","taskUpdate":{"type":"step-completed","stepId":5,"stepDurationMs":2405}}
+{"type":"tool-call-completed","callId":"tool_008e768a-6df3-462a-b30c-1b83bf45bc5","toolCall":{"type":"task","args":{"description":"Read tsconfig.json","prompt":"Read the file at /tmp/cursor-replay-subagent/tsconfig.json and return its full contents along with a brief summary of the TypeScript configuration (compiler options, target, module settings, etc.).","subagentType":{"kind":"unspecified"},"model":"composer-2.5-fast","agentId":"d0126789-0630-470f-8cde-5d00afbe40cc","mode":"unspecified"},"result":{"status":"success","value":{"conversationSteps":[{"thinkingMessage":{"text":"Reading the tsconfig.json file to extract its full contents and summarize the TypeScript compiler configuration.","durationMs":2,"startedAtMs":"1790280968577","completedAtMs":"1790280968579"}},{"assistantMessage":{"text":"Reading `tsconfig.json` and summarizing its TypeScript settings.\n","startedAtMs":"1790280968580","completedAtMs":"1790280968585"}},{"toolCall":{"readToolCall":{"args":{"path":"/tmp/cursor-replay-subagent/tsconfig.json"},"result":{"success":{"content":"{\"compilerOptions\":{\"module\":\"ESNext\",\"strict\":true,\"target\":\"ES2022\"}}","totalLines":1,"fileSize":71,"path":"/tmp/cursor-replay-subagent/tsconfig.json","readRange":{"startLine":1,"endLine":1}}}},"toolCallId":"tool_664bfac4-7b2a-4430-8621-827cd926d4c","startedAtMs":"1790280968584","completedAtMs":"1790280968608"}},{"thinkingMessage":{"text":"The full contents of tsconfig.json have been retrieved.\n\nThe file contains a minimal TypeScript configuration with only three compiler options.","durationMs":4,"startedAtMs":"1790280969647","completedAtMs":"1790280969651"}},{"assistantMessage":{"text":"## Full contents\n\n```json\n{\n  \"compilerOptions\": {\n    \"module\": \"ESNext\",\n    \"strict\": true,\n    \"target\": \"ES2022\"\n  }\n}\n```\n\n## Summary\n\nThis is a minimal TypeScript config with three compiler options:\n\n- **`target`: `\"ES2022\"`** — Emits JavaScript for ES2022 (modern syntax such as top-level `await`, class fields, and newer built-ins).\n- **`module`: `\"ESNext\"`** — Uses the latest ECMAScript module format for imports/exports (typically native `import`/`export` rather than CommonJS).\n- **`strict`: `true`** — Enables all strict type-checking options (e.g. `strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`), so the compiler enforces stronger type safety.\n\nNot set explicitly (so TypeScript defaults apply): things like `moduleResolution`, `outDir`, `rootDir`, `include`/`exclude`, `lib`, `esModuleInterop`, and `skipLibCheck`. With no `include`/`files`, TypeScript will include all `.ts` files in the project directory by default.","startedAtMs":"1790280969651","completedAtMs":"1790280970029"}}],"agentId":"d0126789-0630-470f-8cde-5d00afbe40cc","isBackground":false,"durationMs":2538,"backgroundReason":"unspecified"}}},"modelCallId":"dd185fc3-ba96-4b5d-9a05-c0e9e815e274-0-m1ra"}
+{"type":"token-delta","tokens":286}
+{"type":"thinking-delta","text":"Both subagents finished"}
+{"type":"token-delta","tokens":5}
+{"type":"thinking-delta","text":" successfully."}
+{"type":"token-delta","tokens":4}
+{"type":"thinking-completed","thinkingDurationMs":1}
+{"type":"text-delta","text":"Both"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":" subagents finished"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":". Here is what"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" they reported:\n\n###"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":" `package.json`\n\n"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"```"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":"json\n{\n "}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":" \"name\": \""}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"cursor-read-only-fix"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":"ture\",\n  \""}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"private\": true,\n"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"  \"scripts\":"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" {\n    \"type"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"check\": \"t"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"sc --noEmit"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"\"\n  }\n}\n"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"```\n\nMinimal private"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":" Type"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"Script fixture named"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":" **"}
+{"type":"text-delta","text":"cursor-read-only"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"-fixture**. No"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":" dependencies listed"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":"."}
+{"type":"text-delta","text":" Single"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":" script: `type"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"check` runs `"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"tsc --no"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"Emit`.\n\n### `"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"tsconfig.json`\n\n"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"```json\n{\n"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"  \"compilerOptions"}
+{"type":"token-delta","tokens":5}
+{"type":"text-delta","text":"\": {\n    \""}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"module\": \"ES"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"Next\",\n    \""}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"strict\": true,\n"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"    \"target\":"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" \"ES2022"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"\"\n  }\n}\n"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"```\n\nMinimal TypeScript"}
+{"type":"token-delta","tokens":6}
+{"type":"text-delta","text":" config with"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":":\n- **target"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"**:"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":" ES"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":"2022\n-"}
+{"type":"token-delta","tokens":1}
+{"type":"text-delta","text":" **module**: ES"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"Next\n- **"}
+{"type":"token-delta","tokens":2}
+{"type":"text-delta","text":"strict**: true"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"\n\n"}
+{"type":"text-delta","text":"No explicit"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" `include`/`"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":"exclude`, so Type"}
+{"type":"token-delta","tokens":4}
+{"type":"text-delta","text":"Script defaults to all"}
+{"type":"token-delta","tokens":6}
+{"type":"text-delta","text":" `.ts` files"}
+{"type":"token-delta","tokens":3}
+{"type":"text-delta","text":" in the project directory"}
+{"type":"token-delta","tokens":6}
+{"type":"text-delta","text":"."}
+{"type":"step-completed","stepId":6,"stepDurationMs":5003}
+{"type":"turn-ended","usage":{"inputTokens":24900,"outputTokens":477,"cacheReadTokens":10720,"cacheWriteTokens":0}}

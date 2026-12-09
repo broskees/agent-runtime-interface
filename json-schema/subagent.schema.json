@@ -62,7 +62,8 @@
           "type": "string"
         },
         "parentItemId": {
-          "type": "string"
+          "type": "string",
+          "description": "The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."
         },
         "name": {
           "type": "string"
@@ -119,7 +120,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it."
         },
         "name": {
           "type": [

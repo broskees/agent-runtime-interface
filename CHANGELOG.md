@@ -4,33 +4,63 @@ Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
 ## 0.3.0
 
-The `claude` and `codex` drivers now emit a subagent's own transcript as
-items under the call that spawned it. Before, Claude dropped a subagent's
-text and thinking, and Codex dropped every item of a child agent.
+The `claude`, `codex` and `cursor` drivers now emit a subagent's own
+transcript as items under the call that spawned it. Before, Claude dropped a
+subagent's text and thinking, Codex dropped every item of a child agent, and
+Cursor dropped every update of a `task` subagent. All three place those items
+the same way, through the new child scopes of `ari/driver-kit`. A driver
+author's guide is [`docs/subagents.md`](docs/subagents.md).
+
+Child scopes. `ChildScopes` (`open`, `bind`, `place`, `settle`, `find`) and
+`treeOrder` are in `ari/driver-kit`. One scope is one subagent's transcript.
+It stamps each item of the transcript with `parentItemId` (the spawn call)
+and `subagentId` (the subagent), in the spawn call's turn. It gives the
+subagent's record its `parentThreadId`, `parentTurnId` and `parentItemId`.
+A spawn call inside a subagent's transcript nests one level down. One call
+can own several subagents. A child that arrives before its call, or before
+its record, waits for it, with at most `MAX_PENDING_CHILD_EVENTS` (100,000)
+events. A later call that names the child (wait, send, resume) never moves
+it, and a child that no call proved stays unlinked. Live events, replays and
+snapshots use the same placement.
+
+`item.subagentId` names the item's owner: the subagent whose transcript holds
+the item. The parent's own items have none, and that includes its spawn
+calls. A spawn call made inside a subagent carries that subagent. A spawn
+call never names the subagents it started; each record's `parentItemId`
+points to it. The `spec/v1` descriptions of `Item`, `Item.subagentId`,
+`Item.parentItemId` and `Subagent.parentItemId` now say so. No field or type
+changed.
 
 Claude. Every thread query sets `forwardSubagentText: true`, so Claude Code
-sends a subagent's text and thinking as well as its tool calls. Each item of
-a subagent carries `parentItemId` (the Agent call's item) and `subagentId`,
-in the turn of that call. A subagent streams into its own items, so its text
-never reaches the parent's assistant message. Its frames no longer start a
-turn when they arrive after the parent's turn ended. The subagent's
-`parentItemId` names the Agent call, also when `task_started` arrives before
-the call. `readSnapshot` reads each subagent's transcript with the SDK's
-`listSubagents` and `getSubagentMessages`, and puts its items right after
-the Agent call. A permission prompt from a subagent's tool names that tool's
-item.
+sends a subagent's text and thinking as well as its tool calls. Each frame of
+a subagent (`parent_tool_use_id`) becomes an item of the subagent's
+transcript. A subagent streams into its own items, so its text never reaches
+the parent's assistant message, and its frames never start a turn.
+`task_started` before the Agent call, and frames before `task_started`, both
+wait. An Agent call inside a subagent nests. `readSnapshot` reads each
+subagent's transcript with the SDK's `listSubagents` and
+`getSubagentMessages`, a nested one after the transcript that holds its call,
+and puts its items right after the call. A permission prompt from a
+subagent's tool names that tool's item.
 
-Codex. A `spawnAgent` call's item names its subagent (`subagentId`), and the
-subagent's `parentItemId` names the call. A later `wait` or `sendInput` call
-changes neither. The child's items and deltas, which carry the child's own
-thread and turn ids, become items with `parentItemId` and `subagentId`, in
-the spawn call's turn. A resumed thread's replay and `readSnapshot` read each
-child's turns with `thread/turns/list` and put its items right after the
-spawn call.
+Codex. `thread/started` with a `parentThreadId` announces a child, and the
+`spawnAgent` call that names it in `receiverThreadIds` links it. The child's
+items and deltas, routed by its own thread and turn ids, become items of its
+transcript. A child's own `spawnAgent` call nests: grandchildren used to be
+dropped, because a child's call was never registered and history read only
+one level. A resumed thread's replay and `readSnapshot` read every level of
+children with `thread/turns/list`, give each child a record (snapshots now
+have `subagents`), and put its items right after its spawn call.
 
-No schema changed: items already had `parentItemId` and `subagentId`, and
-subagents had `parentItemId`. Claude replay leaves `options.forwardSubagentText`
-out of the comparison, because recordings made before 0.3.0 do not have it.
+Cursor. A `task` call's `tool-call-delta` updates carry the subagent's own
+updates (`taskUpdate`). They now fold into the subagent's transcript, with
+ordinals of its own, so the run's item ids do not change. Subagents that run
+at once keep their own segments. A background subagent's transcript stays
+open after its call's acknowledgement and settles with the run. The `task`
+item no longer carries the spawned subagent's id.
+
+Claude replay leaves `options.forwardSubagentText` out of the comparison,
+because recordings made before 0.3.0 do not have it.
 
 ## 0.2.0
 

@@ -3295,7 +3295,7 @@ pub struct ItemError {
     pub code: Option<String>,
 }
 
-/// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` uses `subagentId`; `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
+/// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
@@ -3304,6 +3304,7 @@ pub struct Item {
     pub status: ItemStatus,
     #[serde(rename = "turnId", default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent.
     #[serde(rename = "parentItemId", default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3350,6 +3351,7 @@ pub struct Item {
     pub todos: Option<Vec<TodoEntry>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageContent>,
+    /// The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`.
     #[serde(rename = "subagentId", default, skip_serializing_if = "Option::is_none")]
     pub subagent_id: Option<String>,
     /// The request this item waits on, if any.
@@ -3375,6 +3377,7 @@ pub struct ItemPatch {
     pub status: Option<ItemStatus>,
     #[serde(rename = "turnId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub turn_id: Option<Option<String>>,
+    /// The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent.
     #[serde(rename = "parentItemId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub parent_item_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
@@ -3419,6 +3422,7 @@ pub struct ItemPatch {
     pub todos: Option<Option<Vec<TodoEntry>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub image: Option<Option<ImageContent>>,
+    /// The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`.
     #[serde(rename = "subagentId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub subagent_id: Option<Option<String>>,
     #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
@@ -5223,6 +5227,7 @@ pub struct Subagent {
     pub thread_id: Option<String>,
     #[serde(rename = "parentTurnId", default, skip_serializing_if = "Option::is_none")]
     pub parent_turn_id: Option<String>,
+    /// The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it.
     #[serde(rename = "parentItemId", default, skip_serializing_if = "Option::is_none")]
     pub parent_item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5251,6 +5256,7 @@ pub struct SubagentPatch {
     pub thread_id: Option<Option<String>>,
     #[serde(rename = "parentTurnId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub parent_turn_id: Option<Option<String>>,
+    /// The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it.
     #[serde(rename = "parentItemId", default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]
     pub parent_item_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::wire::double_option")]

@@ -308,15 +308,24 @@ supported member against the fake app-server.
   `web_search`, `imageView` `file_read`, review mode items `review`,
   `contextCompaction` `compaction`, `hookPrompt` `system_notice`; any other
   type is `x:codex.<type>` with a fallback.
-- **Subagents.** A `spawnAgent` call's item names the subagent of the child
-  it started (`subagentId`), and the subagent's `parentItemId` names the call.
-  A later `wait` or `sendInput` call that names the child changes neither.
-  The child runs on its own native thread. Its items and deltas, routed by
-  that thread's and turn's ids, become items whose `parentItemId` is the
+- **Subagents.** The child runs on its own native thread. `thread/started`
+  for a thread whose `parentThreadId` is a thread of the session, or a known
+  child, announces it. Its record goes out then, unlinked. A `spawnAgent`
+  call that names the child in `receiverThreadIds` links it: the subagent's
+  `parentItemId` is the call. One call that names several children owns them
+  all. A later `wait` or `sendInput` call that names the child changes
+  nothing. The spawn call's item names no subagent, because `subagentId` is
+  the owner of an item (see [`../subagents.md`](../subagents.md)). The
+  child's items and deltas, routed by its thread's and turn's ids, go
+  through its child scope. They become items whose `parentItemId` is the
   spawn call and whose `subagentId` is the subagent, in the spawn call's
-  turn. The child's prompt is the spawn call's input, not an item of its own.
-  A resumed thread's replay and `readSnapshot` read each child's turns with
-  `thread/turns/list` and put its items right after the spawn call.
+  turn. Frames that come before a call names the child wait for it. A
+  child's own `spawnAgent` call nests: it is the child's item, and the
+  grandchild's record and items point to it. The child's prompt is the spawn
+  call's input, not an item of its own. A resumed thread's replay and
+  `readSnapshot` read each child's turns with `thread/turns/list`. They read
+  a grandchild's turns under the child's spawn call, give each child a
+  record, and put its items right after its spawn call.
 
 ## Extensions
 

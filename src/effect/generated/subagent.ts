@@ -31,6 +31,7 @@ export const SubagentSchema: Effect.Schema.Codec<Wire.Subagent> = Schema.StructW
     /** The subagent's own thread, when the provider exposes it. */
     threadId: Schema.optional(Schema.String),
     parentTurnId: Schema.optional(Schema.String),
+    /** The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it. */
     parentItemId: Schema.optional(Schema.String),
     name: Schema.optional(Schema.String),
     prompt: Schema.optional(Schema.String),
@@ -50,6 +51,7 @@ export const SubagentPatchSchema: Effect.Schema.Codec<Wire.SubagentPatch> = Sche
     status: Schema.optional(Schema.suspend(() => SubagentStatusSchema)),
     threadId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     parentTurnId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
+    /** The call that spawned it: an item of the parent's own transcript, or of another subagent's for a nested spawn. Set once; absent when no call proved it. */
     parentItemId: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     name: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
     prompt: Schema.optional(Schema.Union([Schema.String, Schema.Null])),

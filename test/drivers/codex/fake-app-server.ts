@@ -360,7 +360,14 @@ export interface CodexNativeTurn extends NativeTurn {
    * child comes before the call. The child's turn is driven like any other:
    * its frames carry the child's thread and turn ids.
    */
-  spawnAgent(name: string, options?: { activityFirst?: boolean }): Promise<CodexChildAgent>;
+  spawnAgent(name: string, options?: { activityFirst?: boolean; beforeCall?: (child: CodexChildAgent) => Promise<void> }): Promise<CodexChildAgent>;
+  /**
+   * One spawn_agent call that starts several children (a fan-out): the call
+   * completes naming every child as a receiver. `beforeCall` runs once the
+   * children's turns started and before the call completes, so their first
+   * frames reach the client before any call names them.
+   */
+  spawnAgents(names: readonly string[], options?: { activityFirst?: boolean; beforeCall?: (children: CodexChildAgent[]) => Promise<void> }): Promise<CodexChildAgent[]>;
   /** The model calls wait on a child: a completed `collabAgentToolCall` (wait) with the child as its receiver. */
   waitAgent(child: CodexChildAgent): Promise<void>;
 }
@@ -1587,35 +1594,47 @@ export class FakeCodexWorld {
         server.notify("turn/started", { threadId: childId, turn: world.turnObject(childTurn.stored, "notLoaded") });
       },
       spawnAgent: async (name, options = {}) => {
+        const [child] = await puppet.spawnAgents([name], {
+          ...(options.activityFirst === undefined ? {} : { activityFirst: options.activityFirst }),
+          ...(options.beforeCall === undefined ? {} : { beforeCall: async ([only]: CodexChildAgent[]) => options.beforeCall!(only!) }),
+        });
+        return child!;
+      },
+      spawnAgents: async (names, options = {}) => {
         live();
-        const childId = store.newThreadId();
-        const now = seconds();
-        const child: StoredThread = {
-          id: childId,
-          cwd: thread.cwd,
-          createdAt: now,
-          updatedAt: now,
-          turns: [],
-          compactions: 0,
-          injected: [],
-          archived: false,
-          materialized: true,
-          ephemeral: false,
-          forkedFromId: null,
-          parentThreadId: thread.id,
-          agentNickname: name,
-          goal: undefined,
-          readState: { revision: 1, unread: false },
-          terminals: [],
-          subagents: [],
-          settings: { ...thread.settings, mcpServers: [] },
-          launches: [],
-        };
-        store.threads.set(childId, child);
-        server.loaded.add(childId);
-        thread.subagents.push({ name, childThreadId: childId, running: true });
-        if (options.activityFirst === true) world.emitItem(turn, { type: "subAgentActivity", id: store.newItemId("call"), kind: "started", agentThreadId: childId, agentPath: `/root/${name}` });
-        const prompt = `Work as ${name}.`;
+        const children = names.map((name) => {
+          const childId = store.newThreadId();
+          const now = seconds();
+          const child: StoredThread = {
+            id: childId,
+            cwd: thread.cwd,
+            createdAt: now,
+            updatedAt: now,
+            turns: [],
+            compactions: 0,
+            injected: [],
+            archived: false,
+            materialized: true,
+            ephemeral: false,
+            forkedFromId: null,
+            parentThreadId: thread.id,
+            agentNickname: name,
+            goal: undefined,
+            readState: { revision: 1, unread: false },
+            terminals: [],
+            subagents: [],
+            settings: { ...thread.settings, mcpServers: [] },
+            launches: [],
+          };
+          store.threads.set(childId, child);
+          server.loaded.add(childId);
+          thread.subagents.push({ name, childThreadId: childId, running: true });
+          return { name, child };
+        });
+        if (options.activityFirst === true) {
+          for (const { name, child } of children) world.emitItem(turn, { type: "subAgentActivity", id: store.newItemId("call"), kind: "started", agentThreadId: child.id, agentPath: `/root/${name}` });
+        }
+        const prompt = `Work as ${names.join(", ")}.`;
         const callId = store.newItemId("call");
         const call = (status: "inProgress" | "completed", receiverThreadIds: string[]): ThreadItem => ({
           type: "collabAgentToolCall",
@@ -1628,15 +1647,20 @@ export class FakeCodexWorld {
           prompt,
         });
         server.notify("item/started", { threadId: turn.threadId, turnId: turn.id, item: call("inProgress", []), startedAtMs: Date.now() });
-        server.notify("thread/started", { thread: world.threadObject(child, false) });
-        const childTurn = world.beginTurn(server, child, prompt, false, {});
-        server.notify("thread/status/changed", { threadId: childId, status: { type: "active", activeFlags: [] } });
-        server.notify("turn/started", { threadId: childId, turn: world.turnObject(childTurn.stored, "notLoaded") });
-        world.emitItem(childTurn, { type: "userMessage", id: store.newItemId("user"), content: [{ type: "text", text: prompt, text_elements: [] }] });
-        const done = call("completed", [childId]);
+        const started: CodexChildAgent[] = [];
+        for (const { child } of children) {
+          server.notify("thread/started", { thread: world.threadObject(child, false) });
+          const childTurn = world.beginTurn(server, child, prompt, false, {});
+          server.notify("thread/status/changed", { threadId: child.id, status: { type: "active", activeFlags: [] } });
+          server.notify("turn/started", { threadId: child.id, turn: world.turnObject(childTurn.stored, "notLoaded") });
+          world.emitItem(childTurn, { type: "userMessage", id: store.newItemId("user"), content: [{ type: "text", text: prompt, text_elements: [] }] });
+          started.push({ threadId: child.id, turn: world.#puppet(childTurn) });
+        }
+        await options.beforeCall?.(started);
+        const done = call("completed", children.map(({ child }) => child.id));
         server.notify("item/completed", { threadId: turn.threadId, turnId: turn.id, item: done, completedAtMs: Date.now() });
         turn.stored.items.push(done);
-        return { threadId: childId, turn: world.#puppet(childTurn) };
+        return started;
       },
       waitAgent: async (child) => {
         live();

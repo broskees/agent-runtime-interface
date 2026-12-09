@@ -9,6 +9,7 @@ the two quickstarts.
 | [`wire.md`](wire.md) | `ari/wire` for host and client authors: framing, the handshake, streams, host services and what to do when a driver dies |
 | [`conformance.md`](conformance.md) | Plugging a driver into `ari/conformance`, scenario applicability and the fixture format |
 | [`effect.md`](effect.md) | `ari/effect`: services, streams, tagged errors and Effect schemas |
+| [`subagents.md`](subagents.md) | For driver authors: how a subagent's transcript nests under the call that spawned it, with the child scopes of `ari/driver-kit` |
 | [`drivers/`](drivers/) | One page per first-party driver: what it runs, its capabilities against the proposal, its quirks and tested versions |
 | [`../clients/README.md`](../clients/README.md) | The Rust, Python and Go clients |
 | [`../SECURITY.md`](../SECURITY.md) | Reporting a vulnerability, and how releases are built and published |

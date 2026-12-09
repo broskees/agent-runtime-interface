@@ -14,6 +14,8 @@
 // same native stream gives the same ids in any process, so a replay of a
 // recorded session gives the ids it gave live.
 
+import { ChildScopes } from "../../driver-kit/child-scope.ts";
+import type { ChildRecord, ChildScope } from "../../driver-kit/child-scope.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import { callErrors, toCallError } from "../../errors.ts";
@@ -21,10 +23,10 @@ import type { NativeRef } from "../../generated/common.ts";
 import type { Failure } from "../../generated/errors.ts";
 import type { FileChange, ItemKind, ItemPatch, ItemStatus, TodoEntry } from "../../generated/item.ts";
 import type { PlanEntry, PlanPatch } from "../../generated/plan.ts";
-import type { SubagentPatch, SubagentStatus } from "../../generated/subagent.ts";
+import type { SubagentOutcome, SubagentPatch } from "../../generated/subagent.ts";
 import type { UsageSnapshot } from "../../generated/usage.ts";
 import type { AriError } from "../../ari-error.ts";
-import type { CursorInteractionUpdate, CursorRunError, CursorToolCall, CursorTurnUsage } from "./sdk.ts";
+import type { CursorInteractionUpdate, CursorNestedTaskUpdate, CursorRunError, CursorToolCall, CursorTurnUsage } from "./sdk.ts";
 
 /** Bumped when the driver changes how it derives ids. */
 export const IDENTITY_VERSION = 1;
@@ -288,10 +290,31 @@ interface ToolState {
   readonly name: string;
   plan: string;
   todos: string;
-  readonly subagentId: string | undefined;
+  /** For a task call: the transcript of the subagent it spawned. */
+  spawned: Transcript | undefined;
 }
 
 type SettledStatus = "completed" | "failed" | "interrupted" | "cancelled";
+
+/**
+ * One transcript of a run: the run's own, or one subagent's. Each numbers
+ * its items with ordinals of its own and keeps its own text segment and
+ * tools, so a subagent streaming beside the run (or beside another subagent)
+ * never takes the run's item positions or ends the run's segment.
+ */
+interface Transcript {
+  /** The scope of its item ids: the turn's id for the run's own; the turn's id and its task call's id for a subagent's. */
+  readonly idScope: string;
+  /** A subagent's child scope, which places its items under its task call; undefined for the run's own transcript. */
+  readonly child: ChildScope | undefined;
+  nextOrdinal: number;
+  segment: Segment | undefined;
+  readonly tools: Map<string, ToolState>;
+  /** Its items not yet settled. */
+  readonly open: Set<string>;
+  /** A subagent's: true once it ended. */
+  settled: boolean;
+}
 
 /**
  * Folds one Cursor run into ARI events. The prompt is item 0, opened by the
@@ -300,19 +323,34 @@ type SettledStatus = "completed" | "failed" | "interrupted" | "cancelled";
  * thinking segment ends at the step's end (`step-completed`), at the turn's
  * end, or when an update of another kind arrives. Nothing here settles the
  * turn: only `run.wait()` does.
+ *
+ * A `task` call spawns a subagent. The subagent's own updates arrive as
+ * `tool-call-delta` updates under the task call's `callId`, one subagent
+ * update each (`taskUpdate`); they fold into the subagent's transcript, which
+ * a child scope places under the task call. A foreground subagent ends when
+ * its task call returns; a background one (`isBackground` in the call's
+ * result) runs on after that acknowledgement and ends with the run.
  */
 export class RunFold {
   readonly #options: RunFoldOptions;
   readonly #sink: FoldSink;
-  #nextOrdinal = 1;
-  #segment: Segment | undefined;
-  readonly #tools = new Map<string, ToolState>();
-  readonly #open = new Set<string>();
-  readonly #subagents = new Map<string, SubagentStatus>();
+  readonly #run: Transcript;
+  /** Every subagent's transcript, by the call id of the task call that spawned it. */
+  readonly #subagents = new Map<string, Transcript>();
+  readonly #scopes: ChildScopes;
 
   constructor(options: RunFoldOptions, sink: FoldSink) {
     this.#options = options;
     this.#sink = sink;
+    this.#run = { idScope: options.turnId, child: undefined, nextOrdinal: 1, segment: undefined, tools: new Map(), open: new Set(), settled: false };
+    this.#scopes = new ChildScopes({
+      emit: (body) => {
+        if (body.type === "item.upsert") sink.item(body.item, body.item.kind !== undefined);
+        else if (body.type === "item.delta") sink.delta(body.itemId, body.field as "text" | "reasoning" | "plan", body.chunk);
+        else if (body.type === "subagent.upsert") sink.subagent(body.subagent);
+      },
+      now: options.now,
+    });
   }
 
   /** Opens the prompt as item 0, completed: the host's own words, without any instructions the driver put before them. */
@@ -327,94 +365,122 @@ export class RunFold {
     switch (update.type) {
       case "user-message-appended": {
         // Cursor appends a user message to a running turn when a steer is delivered.
-        this.#closeSegment("completed");
-        const native = itemNative(this.#take(), "user");
+        this.#closeSegment(this.#run, "completed");
+        const native = itemNative(this.#take(this.#run), "user");
         const id = itemIdFor(this.#options.turnId, native);
         this.#sink.item({ id, kind: "user_message", native, status: "completed", turnId: this.#options.turnId, text: update.userMessage.text, startedAt: this.#options.now(), completedAt: this.#options.now() }, true);
         return;
       }
+      case "tool-call-delta":
+        // One of a subagent's own updates, under the task call that spawned it.
+        this.#apply(this.#subagentOf(update.callId), update.taskUpdate);
+        return;
+      case "turn-ended":
+        this.#closeSegment(this.#run, "completed");
+        if (update.usage !== undefined) this.#sink.usage(usageSnapshot(update.usage, this.#options.model));
+        return;
+      default:
+        this.#apply(this.#run, update);
+    }
+  }
+
+  /** Settles everything the run left open, with the turn's own status. Background subagents ended with the run. */
+  finish(status: SettledStatus): void {
+    this.#closeAll(this.#run, status);
+    for (const transcript of this.#subagents.values()) {
+      if (transcript.settled) this.#closeAll(transcript, status);
+      else this.#settleSubagent(transcript, { status });
+    }
+  }
+
+  /** One update of a transcript's own: text, thinking, a tool, or a step's end. */
+  #apply(transcript: Transcript, update: CursorInteractionUpdate | CursorNestedTaskUpdate): void {
+    switch (update.type) {
       case "text-delta":
-        if (update.text !== "") this.#streamInto("assistant_message", "text", update.text);
+        if (update.text !== "") this.#streamInto(transcript, "assistant_message", "text", update.text);
         return;
       case "thinking-delta":
-        if (update.text !== "") this.#streamInto("reasoning", "reasoning", update.text);
+        if (update.text !== "") this.#streamInto(transcript, "reasoning", "reasoning", update.text);
         return;
       case "thinking-completed":
-        if (this.#segment?.kind === "reasoning") this.#closeSegment("completed");
+        if (transcript.segment?.kind === "reasoning") this.#closeSegment(transcript, "completed");
         return;
       case "tool-call-started":
       case "partial-tool-call":
-        this.#onTool(update.callId, update.toolCall, false);
+        this.#onTool(transcript, update.callId, update.toolCall, false);
         return;
       case "tool-call-completed":
-        this.#onTool(update.callId, update.toolCall, true);
+        this.#onTool(transcript, update.callId, update.toolCall, true);
         return;
       case "step-completed":
-        this.#closeSegment("completed");
-        return;
-      case "turn-ended":
-        this.#closeSegment("completed");
-        if (update.usage !== undefined) this.#sink.usage(usageSnapshot(update.usage, this.#options.model));
+        this.#closeSegment(transcript, "completed");
         return;
       default:
         return;
     }
   }
 
-  /** Settles everything the run left open, with the turn's own status. Background subagents ended with the run. */
-  finish(status: SettledStatus): void {
-    this.#closeSegment(status);
-    for (const itemId of this.#open) this.#sink.item({ id: itemId, status, completedAt: this.#options.now() }, false);
-    this.#open.clear();
-    for (const [id, current] of this.#subagents) {
-      if (current !== "running") continue;
-      const settled: SubagentStatus = status === "completed" ? "completed" : status;
-      this.#subagents.set(id, settled);
-      this.#sink.subagent({ id, status: settled, completedAt: this.#options.now(), outcome: { status: settled } });
+  /** Sends one item event of a transcript: the run's own straight to the sink, a subagent's through its child scope. */
+  #item(transcript: Transcript, patch: ItemPatch, opening: boolean): void {
+    if (patch.status !== undefined) {
+      if (patch.status === "running") transcript.open.add(patch.id);
+      else transcript.open.delete(patch.id);
     }
+    if (transcript.child === undefined) this.#sink.item(patch, opening);
+    else this.#scopes.place(transcript.child, { type: "item.upsert", item: patch });
   }
 
-  #take(): number {
-    const ordinal = this.#nextOrdinal;
-    this.#nextOrdinal += 1;
+  #delta(transcript: Transcript, itemId: string, field: "text" | "reasoning" | "plan", chunk: string): void {
+    if (transcript.child === undefined) this.#sink.delta(itemId, field, chunk);
+    else this.#scopes.place(transcript.child, { type: "item.delta", itemId, field, chunk });
+  }
+
+  #take(transcript: Transcript): number {
+    const ordinal = transcript.nextOrdinal;
+    transcript.nextOrdinal += 1;
     return ordinal;
   }
 
-  #streamInto(kind: Segment["kind"], field: "text" | "reasoning", chunk: string): void {
-    if (this.#segment?.kind !== kind) {
-      this.#closeSegment("completed");
-      const native = itemNative(this.#take(), kind === "assistant_message" ? "assistant" : "reasoning");
-      const itemId = itemIdFor(this.#options.turnId, native);
-      this.#segment = { kind, itemId };
-      this.#open.add(itemId);
-      this.#sink.item({ id: itemId, kind, native, status: "running", turnId: this.#options.turnId, startedAt: this.#options.now() }, true);
+  #streamInto(transcript: Transcript, kind: Segment["kind"], field: "text" | "reasoning", chunk: string): void {
+    if (transcript.segment?.kind !== kind) {
+      this.#closeSegment(transcript, "completed");
+      const native = itemNative(this.#take(transcript), kind === "assistant_message" ? "assistant" : "reasoning");
+      const itemId = itemIdFor(transcript.idScope, native);
+      transcript.segment = { kind, itemId };
+      this.#item(transcript, { id: itemId, kind, native, status: "running", turnId: this.#options.turnId, startedAt: this.#options.now() }, true);
     }
-    this.#sink.delta(this.#segment.itemId, field, chunk);
+    this.#delta(transcript, transcript.segment.itemId, field, chunk);
   }
 
-  #closeSegment(status: ItemStatus): void {
-    const segment = this.#segment;
+  #closeSegment(transcript: Transcript, status: ItemStatus): void {
+    const segment = transcript.segment;
     if (segment === undefined) return;
-    this.#segment = undefined;
-    this.#open.delete(segment.itemId);
-    this.#sink.item({ id: segment.itemId, status, completedAt: this.#options.now() }, false);
+    transcript.segment = undefined;
+    this.#item(transcript, { id: segment.itemId, status, completedAt: this.#options.now() }, false);
   }
 
-  #onTool(callId: string, call: CursorToolCall, finished: boolean): void {
-    let tool = this.#tools.get(callId);
+  /** Settles what a transcript left open. */
+  #closeAll(transcript: Transcript, status: SettledStatus): void {
+    this.#closeSegment(transcript, status);
+    for (const itemId of [...transcript.open]) this.#item(transcript, { id: itemId, status, completedAt: this.#options.now() }, false);
+    transcript.tools.clear();
+  }
+
+  #onTool(transcript: Transcript, callId: string, call: CursorToolCall, finished: boolean): void {
+    let tool = transcript.tools.get(callId);
     const name = call.type;
     const kind = toolKind(name);
     if (tool === undefined) {
       // A tool's first update may be a partial one, while the model still writes its arguments.
-      this.#closeSegment("completed");
-      const ordinal = this.#take();
+      this.#closeSegment(transcript, "completed");
+      const ordinal = this.#take(transcript);
       const native = itemNative(ordinal, `tool:${name}`, callId);
-      const itemId = itemIdFor(this.#options.turnId, native);
-      const subagentId = name === "task" ? subagentIdFor(this.#options.turnId, itemNative(ordinal, "task", text(record(call.args)?.["agentId"]) ?? null)) : undefined;
-      tool = { itemId, name, plan: "", todos: "", subagentId };
-      this.#tools.set(callId, tool);
-      this.#open.add(itemId);
-      this.#sink.item(
+      const itemId = itemIdFor(transcript.idScope, native);
+      tool = { itemId, name, plan: "", todos: "", spawned: undefined };
+      transcript.tools.set(callId, tool);
+      // A task call names no subagent: an item's subagentId is its owner, and the subagent's record points to the call.
+      this.#item(
+        transcript,
         {
           id: itemId,
           kind,
@@ -424,45 +490,45 @@ export class RunFold {
           startedAt: this.#options.now(),
           ...toolFields(name, call.args),
           ...(kind === "tool_call" || kind === "mcp_tool_call" ? { tool: this.#invocation(name, call.args, undefined) } : {}),
-          ...(subagentId === undefined ? {} : { subagentId }),
         },
         true,
       );
-      if (subagentId !== undefined) this.#openSubagent(subagentId, itemId, ordinal, call.args);
+      if (name === "task") tool.spawned = this.#openSubagent(transcript, callId, itemId, ordinal, call.args);
     } else if (!finished && kind !== "proposed_plan" && kind !== "todo_list") {
       // A later update repeats the arguments, which grow while the model writes them.
-      this.#sink.item({ id: tool.itemId, ...toolFields(name, call.args), ...(kind === "tool_call" || kind === "mcp_tool_call" ? { tool: this.#invocation(name, call.args, undefined) } : {}) }, false);
+      this.#item(transcript, { id: tool.itemId, ...toolFields(name, call.args), ...(kind === "tool_call" || kind === "mcp_tool_call" ? { tool: this.#invocation(name, call.args, undefined) } : {}) }, false);
     }
-    if (name === "createPlan") this.#streamPlan(tool, text(record(call.args)?.["plan"]));
-    if (name === "updateTodos") this.#updateTodos(tool, todosOf(call.args));
-    if (finished) this.#finishTool(callId, tool, call);
+    if (name === "createPlan") this.#streamPlan(transcript, tool, text(record(call.args)?.["plan"]));
+    if (name === "updateTodos") this.#updateTodos(transcript, tool, todosOf(call.args));
+    if (finished) this.#finishTool(transcript, callId, tool, call);
   }
 
-  #streamPlan(tool: ToolState, plan: string | undefined): void {
+  #streamPlan(transcript: Transcript, tool: ToolState, plan: string | undefined): void {
     if (plan === undefined || plan === tool.plan) return;
-    if (plan.startsWith(tool.plan)) this.#sink.delta(tool.itemId, "plan", plan.slice(tool.plan.length));
-    else this.#sink.item({ id: tool.itemId, plan }, false);
+    if (plan.startsWith(tool.plan)) this.#delta(transcript, tool.itemId, "plan", plan.slice(tool.plan.length));
+    else this.#item(transcript, { id: tool.itemId, plan }, false);
     tool.plan = plan;
   }
 
-  #updateTodos(tool: ToolState, todos: TodoEntry[] | undefined): void {
+  #updateTodos(transcript: Transcript, tool: ToolState, todos: TodoEntry[] | undefined): void {
     if (todos === undefined) return;
     const fingerprint = JSON.stringify(todos);
     if (fingerprint === tool.todos) return;
     tool.todos = fingerprint;
-    this.#sink.item({ id: tool.itemId, todos }, false);
+    this.#item(transcript, { id: tool.itemId, todos }, false);
+    // A subagent's todos are its own list, not the thread's plan.
+    if (transcript.child !== undefined) return;
     const entries: PlanEntry[] = todos.map((todo) => ({ text: todo.text, status: todo.status }));
     this.#sink.plan({ id: this.#options.planId, threadId: this.#options.threadId, turnId: this.#options.turnId, entries, updatedAt: this.#options.now() });
   }
 
-  #finishTool(callId: string, tool: ToolState, call: CursorToolCall): void {
-    this.#tools.delete(callId);
-    this.#open.delete(tool.itemId);
+  #finishTool(transcript: Transcript, callId: string, tool: ToolState, call: CursorToolCall): void {
+    transcript.tools.delete(callId);
     const outcome = toolOutcome(call.result);
     const patch: ItemPatch = { id: tool.itemId, status: outcome?.ok === false ? "failed" : "completed", completedAt: this.#options.now() };
     if (outcome?.ok === false) patch.error = { message: outcome.message };
     if (outcome?.ok === true) {
-      if (tool.name === "updateTodos") this.#updateTodos(tool, todosOf(outcome.value));
+      if (tool.name === "updateTodos") this.#updateTodos(transcript, tool, todosOf(outcome.value));
       const produced = toolOutput(tool.name, outcome.value);
       if (produced.output !== undefined) {
         const capped = this.#capped(produced.output, this.#options.maxToolOutputBytes);
@@ -478,8 +544,8 @@ export class RunFold {
     }
     const kind = toolKind(tool.name);
     if (kind === "tool_call" || kind === "mcp_tool_call") patch.tool = this.#invocation(tool.name, call.args, call.result);
-    this.#sink.item(patch, false);
-    if (tool.subagentId !== undefined) this.#finishSubagent(tool.subagentId, outcome);
+    this.#item(transcript, patch, false);
+    if (tool.spawned !== undefined) this.#finishSubagent(tool.spawned, outcome);
   }
 
   #invocation(name: string, args: unknown, result: unknown): NonNullable<ItemPatch["tool"]> {
@@ -491,34 +557,59 @@ export class RunFold {
     return { name, input: args ?? null, ...(result === undefined ? {} : { result }) };
   }
 
-  #openSubagent(subagentId: string, itemId: string, ordinal: number, args: unknown): void {
+  /** The transcript of the subagent a task call spawned: opened by its first update, which may come before the call. */
+  #subagentOf(callId: string): Transcript {
+    const known = this.#subagents.get(callId);
+    if (known !== undefined) return known;
+    // An update of a subagent whose task call has not started: its transcript waits in its scope for the call. Only the run's own task calls send updates.
+    const child = this.#scopes.open({ parentScope: { threadId: this.#options.threadId, turnId: this.#options.turnId }, nativeChildKey: callId });
+    return this.#transcriptFor(callId, child);
+  }
+
+  #transcriptFor(callId: string, child: ChildScope): Transcript {
+    const transcript: Transcript = { idScope: `${this.#options.turnId}/task:${callId}`, child, nextOrdinal: 0, segment: undefined, tools: new Map(), open: new Set(), settled: false };
+    this.#subagents.set(callId, transcript);
+    return transcript;
+  }
+
+  /** A task call spawns a subagent: its record points to the call, in the transcript (the run's own, or a subagent's) that made it. */
+  #openSubagent(caller: Transcript, callId: string, itemId: string, ordinal: number, args: unknown): Transcript {
     const parsed = record(args) ?? {};
+    const native = itemNative(ordinal, "task", text(parsed["agentId"]) ?? null);
     const name = text(record(parsed["subagentType"])?.["name"]) ?? text(parsed["description"]);
     const prompt = text(parsed["prompt"]);
-    this.#subagents.set(subagentId, "running");
-    this.#sink.subagent({
-      id: subagentId,
-      native: itemNative(ordinal, "task", text(parsed["agentId"]) ?? null),
-      parentThreadId: this.#options.threadId,
+    const subagent: ChildRecord = {
+      id: subagentIdFor(caller.idScope, native),
+      native,
       status: "running",
-      parentTurnId: this.#options.turnId,
-      parentItemId: itemId,
       ...(name === undefined ? {} : { name }),
       ...(prompt === undefined ? {} : { prompt }),
       startedAt: this.#options.now(),
-    });
+    };
+    const waiting = this.#subagents.get(callId);
+    if (waiting?.child !== undefined) {
+      this.#scopes.bind(waiting.child, { spawnItemId: itemId, subagent });
+      return waiting;
+    }
+    const parentScope = caller.child ?? { threadId: this.#options.threadId, turnId: this.#options.turnId };
+    return this.#transcriptFor(callId, this.#scopes.open({ parentScope, spawnItemId: itemId, nativeChildKey: callId, subagent }));
   }
 
-  #finishSubagent(subagentId: string, outcome: ReturnType<typeof toolOutcome>): void {
+  #finishSubagent(transcript: Transcript, outcome: ReturnType<typeof toolOutcome>): void {
     if (outcome?.ok === false) {
-      this.#subagents.set(subagentId, "failed");
-      this.#sink.subagent({ id: subagentId, status: "failed", completedAt: this.#options.now(), outcome: { status: "failed", failure: { class: "provider_error", message: outcome.message, retryable: false } } });
+      this.#settleSubagent(transcript, { status: "failed", failure: { class: "provider_error", message: outcome.message, retryable: false } });
       return;
     }
-    // A background subagent keeps running after its task call returns; its result comes back later in the same run.
+    // A background subagent keeps running after its task call returns: its updates keep coming in the same run, which it ends with.
     if (record(outcome?.value)?.["isBackground"] === true) return;
-    this.#subagents.set(subagentId, "completed");
-    this.#sink.subagent({ id: subagentId, status: "completed", completedAt: this.#options.now(), outcome: { status: "completed" } });
+    this.#settleSubagent(transcript, { status: "completed" });
+  }
+
+  #settleSubagent(transcript: Transcript, outcome: SubagentOutcome & { status: SettledStatus }): void {
+    if (transcript.settled || transcript.child === undefined) return;
+    transcript.settled = true;
+    this.#closeAll(transcript, outcome.status);
+    this.#scopes.settle(transcript.child, outcome);
   }
 
   #capped(value: string, limit: number | undefined): { text: string; truncated: boolean } {

@@ -81,6 +81,19 @@ function toolText(content: unknown): string | undefined {
   return text;
 }
 
+/**
+ * The child session a `subagent` call runs, from its metadata: 2.1.2
+ * `core/src/tool/plugin/subagent.ts` reports `{ sessionID, status }` with
+ * `context.progress` once it created the child and before it prompts it
+ * (`session.tool.progress`, which OpenCode does not store), and again as the
+ * result's metadata (`session.tool.success`). A failure carries the last
+ * progress (`core/src/session/runner/publish-llm-event.ts` `failureSnapshot`).
+ */
+function childSessionOf(metadata: unknown): string | undefined {
+  if (!isObject(metadata)) return undefined;
+  return str(metadata["sessionID"]) ?? str(metadata["sessionId"]);
+}
+
 function sessionInfo(value: unknown): NativeSessionInfo {
   if (!isObject(value) || typeof value["id"] !== "string") throw callErrors.protocol("bad_session", "OpenCode answered without a session");
   const location = isObject(value["location"]) ? value["location"] : {};
@@ -110,6 +123,8 @@ function formQuestions(fields: unknown): NativeQuestion[] {
 class V2Translator {
   readonly #toolNames = new Map<string, string>();
   readonly #toolMessages = new Map<string, string>();
+  /** Each running call's input, so a progress report restates it. */
+  readonly #toolInputs = new Map<string, unknown>();
 
   translate(event: unknown): NativeEvent[] {
     if (!isObject(event)) return [];
@@ -166,15 +181,27 @@ class V2Translator {
         const messageId = str(payload["assistantMessageID"]) ?? (id === undefined ? undefined : this.#toolMessages.get(id));
         if (sessionId === undefined || id === undefined || messageId === undefined) return [];
         const tool = this.#toolNames.get(id) ?? "tool";
-        const metadata = isObject(payload["metadata"]) ? payload["metadata"] : {};
-        const childSessionId = str(metadata["sessionID"]) ?? str(metadata["sessionId"]);
-        if (type === "session.tool.called") return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "running", input: payload["input"] ?? {} } }];
+        const childSessionId = childSessionOf(payload["metadata"]);
+        const child = childSessionId === undefined ? {} : { childSessionId };
+        if (type === "session.tool.called") {
+          this.#toolInputs.set(id, payload["input"] ?? {});
+          return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "running", input: payload["input"] ?? {} } }];
+        }
+        this.#toolInputs.delete(id);
         if (type === "session.tool.success") {
           const output = toolText(payload["content"]);
-          return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "completed", input: {}, ...(output === undefined ? {} : { output }), ...(childSessionId === undefined ? {} : { childSessionId }) } }];
+          return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "completed", input: {}, ...(output === undefined ? {} : { output }), ...child } }];
         }
         const error = v2Error(payload["error"], created);
-        return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "error", input: {}, error: error.message } }];
+        return [{ type: "tool", sessionId, messageId, state: { callId: id, tool, status: "error", input: {}, error: error.message, ...child } }];
+      }
+      case "session.tool.progress": {
+        // Only a progress report that names a child session matters: it links the call to the subagent it runs.
+        const id = str(payload["id"]);
+        const messageId = str(payload["assistantMessageID"]) ?? (id === undefined ? undefined : this.#toolMessages.get(id));
+        const childSessionId = childSessionOf(payload["metadata"]);
+        if (sessionId === undefined || id === undefined || messageId === undefined || childSessionId === undefined) return [];
+        return [{ type: "tool", sessionId, messageId, state: { callId: id, tool: this.#toolNames.get(id) ?? "tool", status: "running", input: this.#toolInputs.get(id) ?? {}, childSessionId } }];
       }
       case "permission.asked": {
         const requestId = str(payload["id"]);
@@ -259,7 +286,19 @@ function historyMessage(value: unknown): NativeMessage | undefined {
     const status = state["status"] === "completed" ? "completed" : state["status"] === "error" ? "error" : state["status"] === "running" ? "running" : "pending";
     const output = toolText(state["content"]);
     const error = status === "error" ? v2Error(state["error"], undefined).message : undefined;
-    return [{ callId: part["id"], tool: part["name"], status, input: state["input"] ?? {}, ...(output === undefined ? {} : { output }), ...(error === undefined ? {} : { error }) }];
+    // A settled call keeps the metadata it ended with; a running one keeps none (OpenCode does not store progress).
+    const childSessionId = childSessionOf(state["metadata"]);
+    return [
+      {
+        callId: part["id"],
+        tool: part["name"],
+        status,
+        input: state["input"] ?? {},
+        ...(output === undefined ? {} : { output }),
+        ...(error === undefined ? {} : { error }),
+        ...(childSessionId === undefined ? {} : { childSessionId }),
+      },
+    ];
   });
   const error = value["error"] === undefined ? undefined : v2Error(value["error"], typeof time["completed"] === "number" ? time["completed"] : undefined);
   const messageId = value["id"];

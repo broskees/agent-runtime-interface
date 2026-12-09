@@ -310,6 +310,8 @@ export interface AcpSessionSettings {
   readonly onProtocolAnswer?: (protocolVersion: unknown) => void;
   /** How the flavor's agent shows subagents beyond ACP's own child sessions. */
   readonly subagents?: AcpSubagents;
+  /** False keeps `subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. */
+  readonly advertiseSubagents?: boolean;
 }
 
 type AcpConfigOption = V1.SessionConfigOption | V2.SessionConfigOption;
@@ -2438,6 +2440,7 @@ export class AcpSession implements Session {
       {
         maxProtocolVersion: this.#settings.maxProtocolVersion,
         timeoutMs: this.#input.handshakeTimeoutMs ?? 120_000,
+        ...(this.#settings.advertiseSubagents === false ? { subagents: false } : {}),
         ...(this.#settings.onProtocolAnswer === undefined ? {} : { onAnswer: this.#settings.onProtocolAnswer }),
       },
       {

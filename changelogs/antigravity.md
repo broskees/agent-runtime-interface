@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Its v1 `initialize` still does not advertise `subagents`, which the ACP
+  base driver now advertises: the live `agy` 1.5.17 recordings pin the
+  handshake. See "Subagents" in `docs/drivers/antigravity.md`.
+
 - As for the `acp` driver: `forkAcrossDirectories` now defaults to `true`, so a
   fork into another directory asks `agy`; a resume replaces a session only when
   `agy` reports it missing; and resuming a thread the session already holds

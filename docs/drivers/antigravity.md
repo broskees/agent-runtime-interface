@@ -133,6 +133,19 @@ section).
   watches all three). `checkpointing.workspace` stays false: the driver
   exposes no checkpoint extension.
 
+## Subagents
+
+The ACP base driver advertises `clientCapabilities.subagents` in a v1
+`initialize`, so a v1 agent exposes its child sessions
+([acp.md](acp.md#how-acp-maps-onto-ari)). This driver does not: its live
+`agy` 1.5.17 recordings (`test/drivers/antigravity/recordings/`) pin the
+handshake without it, and replay fails on any other frame. Nobody has
+recorded what `agy` sends a client that advertises `subagents`. To turn it
+on, remove `advertiseSubagents: false` from `src/drivers/antigravity/index.ts`,
+record the six scenarios again (`docs/recordings.md`, "How to refresh"), and
+review what `agy` sends. Until then `agy` exposes no child sessions, as
+before. The driver still places any `subagent_update` that `agy` sends.
+
 ## Config
 
 | Field | Default | Meaning |

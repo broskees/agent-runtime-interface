@@ -11,7 +11,8 @@
   requests name it and outlive the parent's turn. A `session/load` replay of
   a child is history. Capabilities: `subagents.supported` and `lifecycle`,
   `approvals.fromSubagents`. Flavors describe their own subagents with
-  `AcpFlavor.subagents` (`AcpSubagents`).
+  `AcpFlavor.subagents` (`AcpSubagents`), and `AcpFlavor.advertiseSubagents:
+  false` keeps `subagents` out of a v1 `initialize`.
 
 - Added the ACP base driver (`ari/drivers/acp`, `ari/meta/acp`): runs any
   Agent Client Protocol agent on stdio, speaking ACP v1 or v2 as the agent

@@ -24,7 +24,10 @@
 //   1.5.0 is refused, naming `agy update`, and a config that still names a
 //   setting of the managed install ARI used to offer (`installation`,
 //   `releaseManifestUrl`, `version`) is refused by `create()`, naming how to
-//   install `agy`.
+//   install `agy`;
+// - its v1 `initialize` does not advertise `subagents`: the live `agy`
+//   recordings pin the handshake, and nobody has recorded what `agy` sends a
+//   client that advertises it (docs/drivers/antigravity.md, "Subagents").
 
 import * as fs from "node:fs/promises";
 import { callErrors } from "../../errors.ts";
@@ -137,6 +140,9 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
     },
 
     agentModes: () => ANTIGRAVITY_MODES,
+
+    // Its handshake stays as the live recordings pin it until someone records `agy` with `subagents` advertised.
+    advertiseSubagents: false,
 
     adjustCapabilities: (capabilities) => ({
       ...capabilities,

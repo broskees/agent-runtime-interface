@@ -89,6 +89,8 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
   agentModes?(config: Config): AcpAgentModes;
   /** How the flavor's agent shows subagents beyond ACP's own child sessions (`subagent_update`). */
   readonly subagents?: AcpSubagents;
+  /** False keeps `clientCapabilities.subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. Defaults to true. */
+  readonly advertiseSubagents?: boolean;
   /** Adds or replaces session members the flavor handles differently. */
   decorateSession?(session: AcpSession, context: AcpFlavorContext<Config>): Session;
   /** Adds instance members the flavor has, such as `subProviders`. */
@@ -302,6 +304,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
         ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities) => adjust(capabilities, config) }),
         ...(agentModes === undefined ? {} : { agentModes }),
         ...(this.#flavor.subagents === undefined ? {} : { subagents: this.#flavor.subagents }),
+        ...(this.#flavor.advertiseSubagents === undefined ? {} : { advertiseSubagents: this.#flavor.advertiseSubagents }),
       },
       input,
       id,

@@ -252,6 +252,32 @@ describe("child scopes", () => {
     assert.equal(early.subagents()[0]!.status, "completed");
   });
 
+  test("release: once no call can prove a waiting child, its events go out at once, unlinked, it keeps running, and a call that comes later does not link it", () => {
+    const { scopes, parent, items, subagents, events } = rig();
+    const scope = scopes.open({ parentScope: TURN, nativeChildKey: "child", subagent: record("sub") });
+    scopes.place(scope, opening("one"));
+    scopes.place(scope, delta("one", "a"));
+    assert.equal(itemEvents(events).length, 0, "the events wait for a call");
+    scopes.release(scope);
+    assert.deepEqual(itemEvents(events).map((event) => event.body.type), ["item.upsert", "item.delta"], "released, the waiting events go out in order");
+    assert.equal(scope.waiting, false);
+    scopes.place(scope, completed("one", "a"));
+    parent(opening("spawn", "subagent_spawn"));
+    scopes.bind(scope, { spawnItemId: "spawn" });
+    message(scopes, scope, "two", "b");
+    assert.deepEqual(items().filter((item) => item.subagentId === "sub").map(placement), [
+      ["turn_1", undefined, "sub", "completed"],
+      ["turn_1", undefined, "sub", "completed"],
+    ]);
+    assert.deepEqual([subagents()[0]!.parentItemId, subagents()[0]!.status], [undefined, "running"], "released is not settled");
+    // A scope that already went out, linked, is not changed by a release.
+    const linked = rig();
+    const proven = linked.scopes.open({ parentScope: TURN, spawnItemId: "spawn", nativeChildKey: "proven", subagent: record("proven") });
+    linked.scopes.release(proven);
+    linked.scopes.place(proven, opening("three"));
+    assert.deepEqual(linked.items().map(placement), [["turn_1", "spawn", "proven", "running"]]);
+  });
+
   test("never reparents: a later call that names the child (wait, send, resume) changes neither its record nor where its items go", () => {
     const { scopes, parent, items, records } = rig();
     parent(opening("spawn", "subagent_spawn"));

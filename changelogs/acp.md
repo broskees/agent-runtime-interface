@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Subagents: a v1 `initialize` advertises `clientCapabilities.subagents`.
+  A child session that a `subagent_update` announces nests under the call of
+  its owner that was open when it was announced and references it with
+  `session` content; a later reference (a wait or send) never links or moves
+  it, and a child no such call references stays unlinked. Its updates become
+  items of its own transcript, its `idle` state ends it, and its permission
+  requests name it and outlive the parent's turn. A `session/load` replay of
+  a child is history. Capabilities: `subagents.supported` and `lifecycle`,
+  `approvals.fromSubagents`. Flavors describe their own subagents with
+  `AcpFlavor.subagents` (`AcpSubagents`).
+
 - Added the ACP base driver (`ari/drivers/acp`, `ari/meta/acp`): runs any
   Agent Client Protocol agent on stdio, speaking ACP v1 or v2 as the agent
   negotiates (`maxProtocolVersion`, default 1).

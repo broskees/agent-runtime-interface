@@ -48,6 +48,7 @@ const children = new ChildScopes({
 children.open({ parentScope, spawnItemId?, nativeChildKey?, subagent? }): ChildScope;
 children.bind(scope, { spawnItemId?, nativeChildKey?, subagent? }): void;
 children.place(scope, body /* item.upsert or item.delta */): void;
+children.release(scope): void;
 children.settle(scope, outcome /* SubagentOutcome */): void;
 children.find(nativeChildKey): ChildScope | undefined;
 treeOrder(items): Item[];
@@ -68,6 +69,10 @@ treeOrder(items): Item[];
   transcript. The scope removes any `turnId`, `parentItemId` or `subagentId`
   the driver set on an upsert. On the upsert that opens an item, it sets the
   scope's turn, spawn call and subagent.
+- **`release`** says no call can prove the child any more. Its waiting
+  events go out now, with what the scope knows, and it stays unlinked. It
+  is not an end: the child keeps running and placing items. The ACP driver
+  uses it when every call that could still name the child has ended.
 - **`settle`** ends the child. The items it left open close with the
   outcome's status, and the record gets `status`, `completedAt` and
   `outcome`. A child that runs again later (it got more input) places more
@@ -91,10 +96,10 @@ events, their order and the ids are all the same.
 
 The wait has a bound: `MAX_PENDING_CHILD_EVENTS`, 100,000 events per scope.
 That is as many as `ari/wire` holds for a stream before its consumer attaches
-(`MAX_EARLY_ITEMS` in `src/wire/streams.ts`). If the bound is passed, or the
-child settles first, the waiting events go out with what the scope knows, and
-none is lost. From then on the child stays unlinked: a call that comes later
-does not link it.
+(`MAX_EARLY_ITEMS` in `src/wire/streams.ts`). If the bound is passed, the
+child settles first, or the driver releases it, the waiting events go out
+with what the scope knows, and none is lost. From then on the child stays
+unlinked: a call that comes later does not link it.
 
 ## Ids
 
@@ -121,3 +126,6 @@ same tree.
 | `claude` | `parent_tool_use_id` names the Agent call | the Agent call's `tool_use`, in the parent's turn or in a subagent's transcript | `task_started` (`local_agent`) | `task_notification`, or the call's turn when no task runs on |
 | `codex` | the child's own thread and turn ids; `thread/started` with `parentThreadId` announces it | `collabAgentToolCall` `spawnAgent` naming the child in `receiverThreadIds`, in the parent's turn or in a child's | announced with the child | the child's turn ends, or a collab state reports it ended |
 | `cursor` | `tool-call-delta` with the task call's `callId`; its `taskUpdate` is one of the child's updates | the `task` tool call | with the call | the call returns; a background child (`isBackground`) ends with the run |
+| `acp` | `session/update` with the child's session id, announced by a `subagent_update` on the session that owns it (the root or another child) | a call of the owner that was open when the child was announced and whose content has a `session` reference to it; no such call, no link | announced with the child | an `idle` state: the parent's `subagent_update.state`, or on v2 the child's own `state_update` |
+| `kiro` | a frame of the parent's session whose `_meta.kiro.agentSubtaskId` names the subtask | the call whose `_meta.kiro` has kind `agent-subtask` and that id | with the call | the call ends, or at the latest its turn |
+| `grok` | `session/update` with the child's session id | the `spawn_subagent` call that the child's first frame names (`_meta.taskCallId`), or whose result names the child (`subagent_id`) | `subagent_spawned` (`_x.ai/session_notification`), or the call | `subagent_finished` |

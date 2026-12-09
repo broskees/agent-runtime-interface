@@ -121,9 +121,11 @@ export function acpCapabilities(handshake: AcpHandshake, options: AcpCapabilityO
     },
     streaming: { assistantText: true, reasoning: true, toolOutput: true, planText: false },
     tools: { mcp: true, dynamicTools: false, mcpApps: false, exposesToolItemIds: true },
-    approvals: { command: true, fileRead: true, fileChange: true, permission: true, fromSubagents: false },
+    // A child session's permission requests reach the host as the child's.
+    approvals: { command: true, fileRead: true, fileChange: true, permission: true, fromSubagents: true },
     planning: { todoList: true, proposedPlan: handshake.version === 2, planUpdates: false, structuredQuestions: false },
-    subagents: { supported: false, exposesThreadIds: false, lifecycle: false, wait: false, stop: false },
+    // Child sessions (ACP subagents) nest under the call that spawned them, with their state; the driver sends nothing to a child.
+    subagents: { supported: true, exposesThreadIds: false, lifecycle: true, wait: false, stop: false },
     context: {
       instructionChannels: agentTakesSystemPrompt(handshake) ? ["system", "first_user_message"] : ["first_user_message"],
       syntheticContext: false,

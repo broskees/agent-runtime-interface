@@ -55,6 +55,30 @@ Kiro 2.32.0 transcripts that a public Kiro client recorded show a select of
 the tested range (3.x) was available, and the driver has never run against a
 signed-in Kiro.
 
+## Subagents
+
+Kiro runs a subagent (a subtask) inside its parent's ACP session, not in a
+child session of its own, so ACP's `subagent_update` plays no part. The
+driver reads it the way a public Kiro client does (Sources):
+
+- The spawn call carries `_meta.kiro` with `kind: "agent-subtask"` and the
+  subtask's `agentSubtaskId`; its input has the subagent's `name` and
+  `prompt`. The call is a `subagent_spawn` item, and the subagent's record
+  points to it, with that `name` and `prompt`.
+- Each frame of the subtask carries the same `_meta.kiro.agentSubtaskId`,
+  with another kind or none. The driver routes such a frame to the subtask
+  before the parent's own updates see it, so two subtasks that stream at once
+  keep their own messages and never end or join the parent's. A frame that
+  comes before its spawn call waits for it (`docs/subagents.md`).
+- The subtask ends with its spawn call: `completed` completes it, with the
+  call's result as its summary, and `failed` fails it. At the latest it ends
+  with its turn.
+- Not known: whether a subtask can spawn one of its own. A spawn call that
+  carries a subtask id is placed in the parent's transcript.
+
+Unverified against a real Kiro: the tests (`test/drivers/kiro/subagents.suite.ts`)
+use the fake agent with frames in the shape that client reads.
+
 ## Config
 
 | Field | Default | Meaning |
@@ -140,6 +164,13 @@ With `kiro-cli` not on PATH, `create()` succeeds, `status()` is
 `openSession` rejects with `driver_unavailable`.
 
 ## Sources
+
+- Subagents: T3 Code's Kiro provider at commit
+  `bb6bb947bfc2c2f33641594666f116bde3c4a83d`,
+  https://github.com/pingdotgg/t3code/blob/bb6bb947bfc2c2f33641594666f116bde3c4a83d/packages/provider-kiro/src/server/adapter.ts#L482-L521
+  (`_meta.kiro.agentSubtaskId` on each frame of a sub-agent, `kind:
+  "agent-subtask"` on the `invoke_sub_agent` call, its input's `name` and
+  `prompt`, and the call completing with the sub-agent's final response).
 
 - Kiro CLI ACP docs: https://kiro.dev/docs/cli/acp/ (page updated 2026-11-18).
 - ACP registry entry `kiro` 3.0.0: https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json.

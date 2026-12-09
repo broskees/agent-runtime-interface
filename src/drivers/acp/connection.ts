@@ -158,8 +158,9 @@ export class AcpConnection {
         ? ({ protocolVersion: 2, info, capabilities: {} } satisfies V2.InitializeRequest)
         : ({
             protocolVersion: 1,
-            // The driver maps boolean config options, which a v1 agent offers only to a client that says so.
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { configOptions: { boolean: {} } } },
+            // The driver maps boolean config options, which a v1 agent offers only to a client that says so, and places
+            // child sessions (subagents), which a v1 agent exposes only to a client that advertises `subagents`.
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { configOptions: { boolean: {} } }, subagents: {} },
             clientInfo: info,
           } satisfies V1.InitializeRequest);
     const result = (await this.peer.request("initialize", params)) as V1.InitializeResponse | V2.InitializeResponse;

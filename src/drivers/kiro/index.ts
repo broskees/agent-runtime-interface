@@ -10,10 +10,13 @@
 //   driver neither sets nor reads them as such. A policy without a mode
 //   leaves `autopilot` as the user set it, and the thread reports it;
 // - it runs the `kiro-cli` the user installed and never updates it; a
-//   `kiro-cli` older than 3.0.0 is refused, naming `kiro-cli update`.
+//   `kiro-cli` older than 3.0.0 is refused, naming `kiro-cli update`;
+// - Kiro runs a subagent inside its parent's session: the spawn call's
+//   `_meta.kiro` has kind `agent-subtask` and the subtask's id, and each frame
+//   of the subtask carries that id (`KIRO_SUBAGENTS`).
 
 import { createAcpDriver } from "../acp/driver.ts";
-import type { AcpAgentModes } from "../acp/session.ts";
+import type { AcpAgentModes, AcpSubagents } from "../acp/session.ts";
 import { KIRO_CLI_MANIFEST, KIRO_CONFIG_SCHEMA, KIRO_DEFAULT_CONFIG, KIRO_UPDATE_STEP, meta } from "../../meta/kiro.ts";
 import type { KiroConfig } from "../../meta/kiro.ts";
 import type { Driver } from "../../runtime.ts";
@@ -40,6 +43,51 @@ export const KIRO_MODES: AcpAgentModes = {
   known: true,
 };
 
+/** An object's fields, or undefined for anything else. */
+function fields(value: unknown): { readonly [key: string]: unknown } | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as { [key: string]: unknown }) : undefined;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** `_meta.kiro` of a frame or a tool call: its subtask's id, and `agent-subtask` on the call that starts it. */
+function kiroSubtask(meta: unknown): { readonly id: string; readonly spawns: boolean } | undefined {
+  const kiro = fields(fields(meta)?.["kiro"]);
+  const id = text(kiro?.["agentSubtaskId"]);
+  return id === undefined ? undefined : { id, spawns: kiro?.["kind"] === "agent-subtask" };
+}
+
+/**
+ * Kiro's subagents, as a public Kiro client reads them (docs/drivers/kiro.md,
+ * Sources): a subtask runs inside its parent's session, its spawn call
+ * (`invoke_sub_agent`, input `name` and `prompt`) carries `_meta.kiro` with
+ * kind `agent-subtask` and the subtask's id, each of its frames carries that
+ * id, and the call ends with the subtask, its result the subtask's answer.
+ */
+export const KIRO_SUBAGENTS: AcpSubagents = {
+  frameChild: (update) => {
+    const subtask = kiroSubtask(fields(update)?.["_meta"]);
+    return subtask === undefined || subtask.spawns ? undefined : subtask.id;
+  },
+  spawnOf: (call) => {
+    const subtask = kiroSubtask(call.meta);
+    if (subtask === undefined || !subtask.spawns) return undefined;
+    const input = fields(call.rawInput);
+    const answer = text(call.rawOutput) ?? text(call.text);
+    const ended =
+      call.status === "completed"
+        ? { status: "completed", ...(answer === undefined ? {} : { summary: answer }) }
+        : call.status === "failed"
+          ? { status: "failed", failure: { class: "provider_error" as const, message: answer ?? "The Kiro subagent failed.", retryable: false } }
+          : call.status === "cancelled"
+            ? { status: "cancelled" }
+            : undefined;
+    return { childKey: subtask.id, name: text(input?.["name"]), prompt: text(input?.["prompt"]), ...(ended === undefined ? {} : { ended }) };
+  },
+};
+
 export const kiroDriver: Driver<KiroConfig> = createAcpDriver<KiroConfig>({
   kind: "kiro",
   metadata: meta.metadata,
@@ -51,6 +99,7 @@ export const kiroDriver: Driver<KiroConfig> = createAcpDriver<KiroConfig>({
   probeTarget: async ({ config }) => ({ kind: "command", command: config.command, versionArgs: ["--version"] }),
   launch: async ({ config }) => ({ command: config.command, args: [...KIRO_ACP_ARGS], env: {} }),
   agentModes: () => KIRO_MODES,
+  subagents: KIRO_SUBAGENTS,
 });
 
 export default kiroDriver;

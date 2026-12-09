@@ -79,6 +79,38 @@ prompts)"), and none for `default` or `auto`. A later version of this driver
 could switch the mode mid-session by restarting Grok and loading its
 sessions again, or with that command for `full_access`; this one does not.
 
+## Subagents
+
+Grok runs each subagent in a child ACP session of its own, but announces it
+with notifications of its own, not ACP's `subagent_update`, even to a client
+that advertises `subagents`. The driver reads them as a live Grok 2.0.9 run
+shows them (Sources):
+
+- The `spawn_subagent` call (`_meta["x.ai/tool"].name`; title and input
+  `variant` for an older Grok) is a `subagent_spawn` item. Its input's
+  `description` and `prompt` are the subagent's `name` and `prompt`. A call
+  with `resume_from` gives an existing child more work, and spawns nothing.
+- `_x.ai/session_notification` with `subagent_spawned`, on the parent's
+  session, names the child (`child_session_id`). The child's frames are
+  `session/update`s with that session id, and its first one names the spawn
+  call in `_meta.taskCallId`: that links the child to the call. The call's
+  result names the child too (`rawOutput.subagent_id`, or `subagent_id:` in
+  the text of a background spawn's acknowledgement), so an older Grok that
+  sends no `subagent_spawned` still links it. A child's frames that come
+  before anything names it wait for that, up to the child scopes' bound.
+- `subagent_finished` ends the child, with its status (`completed`, with
+  `output` as the summary; `failed`; `cancelled`).
+- A child's own `spawn_subagent` call nests its child one level down.
+
+Checked live: Grok 2.0.9 (`grok 2.0.9 (a43f92cc35ed, public 1.0.100)`,
+above this driver's tested range), run on 2026-12-08 over ACP v1 with
+`subagents` advertised and one prompt that spawned one foreground subagent.
+That run gave the spawn call, `subagent_spawned`, the child's frames with
+`taskCallId`, `subagent_finished` and the call's `SubagentCompleted` result;
+`test/drivers/grok/subagents.suite.ts` replays those frames on the fake
+agent. Not checked live: a background spawn's acknowledgement, a failed or
+cancelled child, a nested spawn and `resume_from`.
+
 ## Config
 
 | Field | Default | Meaning |
@@ -163,6 +195,19 @@ With `grok` not on PATH, `create()` succeeds, `status()` is
 rejects with `driver_unavailable`.
 
 ## Sources
+
+- Subagents: a live run of Grok 2.0.9 on 2026-12-08 (`grok agent
+  --always-approve stdio`, ACP v1, `clientCapabilities.subagents: {}`, one
+  prompt asking for one subagent). T3 Code's older Grok provider at commit
+  `0d38e65611b545760194b75b701e92c16774b07f`, for the acknowledgement that
+  names the child and for `subagent_finished`:
+  https://github.com/pingdotgg/t3code/blob/0d38e65611b545760194b75b701e92c16774b07f/packages/provider-grok/src/server/xaiAcpExtension.ts#L839-L905
+  (the `task`/`spawn_subagent` call, `Agent ID:` or `subagent_id:` in its
+  output, `resume_from`) and
+  https://github.com/pingdotgg/t3code/blob/0d38e65611b545760194b75b701e92c16774b07f/packages/provider-grok/src/server/xaiAcpExtension.ts#L483-L518
+  (`subagent_finished` with `child_session_id`, `status`, `output` and
+  `error`, on `x.ai/session_notification`, `_x.ai/session_notification` and
+  `_x.ai/session/update`).
 
 - `grok --help` and `grok agent --help` of Grok Build 1.0.70 (run locally),
   for the launch and the six `--permission-mode` values.

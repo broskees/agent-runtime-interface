@@ -58,3 +58,14 @@ files and the SDK devDependency match this file.
   each session starts in `--modes`'s current mode whenever a response opens
   it. `--ignore-set <configId>` makes it answer a config change without
   making it, as an agent that keeps its value.
+
+## Subagents
+
+- https://agentclientprotocol.com/protocol/v1/subagents.md and
+  `.../protocol/v2/subagents.md` (read 2026-12-08): `subagent_update`
+  announces a child that its outer session owns, the child's updates and
+  requests carry its own session id, v1 needs the client's `subagents`
+  capability, a child's state is `idle` when its work ends, and a `session`
+  tool call content reference is display-only. `subagents.suite.ts` sends
+  these frames from the fake agent (`childUpdate`, `childApproval`), and the
+  fake's `session/load` replays frames stored with `recordHistory`.

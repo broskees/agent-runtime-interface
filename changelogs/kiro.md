@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Subagents: a subtask's frames (`_meta.kiro.agentSubtaskId`) go to the
+  subtask before the parent's own text, and nest under the `agent-subtask`
+  call that starts it; the subtask ends with that call. Read from a public
+  Kiro client, not from a live Kiro.
+
 - Added the kiro driver (`ari/drivers/kiro`, `ari/meta/kiro`): Kiro CLI's V3
   harness as an ACP agent, `kiro-cli acp --agent-engine=v3 --auth-method=cli`.
 - As an ACP flavor, it takes the base driver's resume and fork changes: a

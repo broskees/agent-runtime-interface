@@ -1,5 +1,5 @@
 // The repository rule checker fails, naming the file and the rule, on each of
-// its six violations, and passes a clean fixture and the real repository.
+// its eight rules, and passes a clean fixture and the real repository.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -292,6 +292,67 @@ describe("repository rules", () => {
     write(transitive, "src/shared/review-helper.ts", 'export { narrowest } from "../host/approval-reviewer.ts";\n');
     write(transitive, "src/drivers/sample/review.ts", 'import { narrowest } from "../../shared/review-helper.ts";\nexport const pick = narrowest(["once"]);\n');
     only(check(transitive), "drivers-no-approval-reviewer", "src/drivers/sample/review.ts");
+  });
+
+  test("(g) a driver that finds a harness's private files on its own fails", () => {
+    const homedirCall = cleanFixture();
+    write(homedirCall, "src/drivers/sample/home.ts", 'import { homedir } from "node:os";\nexport const home = (): string => homedir();\n');
+    only(check(homedirCall), "drivers-no-harness-files", "src/drivers/sample/home.ts");
+
+    const homedirMember = cleanFixture();
+    write(homedirMember, "src/drivers/sample/home.ts", 'import * as os from "node:os";\nexport const home = (): string => os.homedir();\n');
+    only(check(homedirMember), "drivers-no-harness-files", "src/drivers/sample/home.ts");
+
+    const homeVariable = cleanFixture();
+    write(homeVariable, "src/drivers/sample/home.ts", 'export const home = (): string | undefined => process.env["HOME"] ?? process.env.USERPROFILE;\n');
+    const homeViolations = check(homeVariable);
+    only(homeViolations, "drivers-no-harness-files", "src/drivers/sample/home.ts");
+    assert.equal(homeViolations.length, 2, JSON.stringify(homeViolations));
+
+    const xdgVariable = cleanFixture();
+    write(xdgVariable, "src/drivers/sample/data.ts", 'export const data = (env: Record<string, string>): string | undefined => env["XDG_DATA_HOME"];\n');
+    only(check(xdgVariable), "drivers-no-harness-files", "src/drivers/sample/data.ts");
+
+    const settingsPath = cleanFixture();
+    write(settingsPath, "src/drivers/sample/settings.ts", 'export const settings = "~/.claude/settings.json";\n');
+    only(check(settingsPath), "drivers-no-harness-files", "src/drivers/sample/settings.ts");
+
+    const templatePath = cleanFixture();
+    write(templatePath, "src/drivers/sample/sign-in.ts", "export const signIn = (root: string): string => `${root}/.codex/auth.json`;\n");
+    only(check(templatePath), "drivers-no-harness-files", "src/drivers/sample/sign-in.ts");
+
+    const dataDirectory = cleanFixture();
+    write(dataDirectory, "src/drivers/sample/store.ts", 'export const store = (root: string): string => root + "/.local/share/opencode";\n');
+    only(check(dataDirectory), "drivers-no-harness-files", "src/drivers/sample/store.ts");
+
+    const credentialFile = cleanFixture();
+    write(credentialFile, "src/drivers/sample/token.ts", 'export const token = (profile: string): string => [profile, "antigravity-oauth-token"].join("/");\n');
+    only(check(credentialFile), "drivers-no-harness-files", "src/drivers/sample/token.ts");
+
+    const globalConfig = cleanFixture();
+    write(globalConfig, "src/drivers/sample/config.ts", "export const config = (home: string): string => `${home}/.claude.json`;\n");
+    only(check(globalConfig), "drivers-no-harness-files", "src/drivers/sample/config.ts");
+  });
+
+  test("(g) comments, the driver's own state directory, vendor packages and files outside src/drivers/ pass", () => {
+    const root = cleanFixture();
+    write(
+      root,
+      "src/drivers/sample/state.ts",
+      [
+        "// The SDK keeps its own login in ~/.cursor/sdk/auth.json; the driver never reads it.",
+        "/* Claude Code keeps sessions in ~/.claude. */",
+        "export const sessions = (stateDir: string): string => `${stateDir}/sessions`;",
+        'export const sdk = "@cursor/sdk";',
+        'export const label = "Sign in with Claude";',
+        'export const nested = (stateDir: string): string => stateDir + "/profile/antigravity-acp";',
+        "export const environment = (env: Record<string, string>): string | undefined => env[\"CODEX_HOME\"];",
+        "",
+      ].join("\n"),
+    );
+    // Metadata may name the settings a user picks; it cannot read files (browser-safe-entries).
+    write(root, "src/meta/sample.ts", 'export const sources = ["User (~/.cursor/)"];\n');
+    assert.deepEqual(check(root), []);
   });
 
   test("the command line exits non-zero and names the file and rule", () => {

@@ -243,7 +243,8 @@ export function itemFromCodex(native: ThreadItem, context: ItemContext, status?:
     case "agentMessage":
       return { ...base, ...times, kind: "assistant_message", status: done, text: native.text };
     case "reasoning": {
-      const reasoning = [...(native.summary ?? []), ...(native.content ?? [])].join("\n");
+      // A blank line between summary sections, as the streamed text has one (item/reasoning/summaryPartAdded).
+      const reasoning = [...(native.summary ?? []), ...(native.content ?? [])].join("\n\n");
       return { ...base, ...times, kind: "reasoning", status: done, ...(reasoning === "" ? {} : { reasoning }) };
     }
     case "plan":

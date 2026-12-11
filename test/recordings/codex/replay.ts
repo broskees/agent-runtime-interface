@@ -35,7 +35,7 @@ export interface CodexReplayResult {
 }
 
 export interface CodexReplayOptions {
-  /** Only for the six pinned live captures made before session admission probed the CLI. Requires a file path. */
+  /** Only for the six pinned live captures made before session admission probed the CLI and turns asked for reasoning summaries. Requires a file path. */
   readonly preAdmissionLiveCapture?: true;
   /** How long the scenario waits for any one thing; 30 s by default. */
   readonly timeoutMs?: number;

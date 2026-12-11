@@ -2175,6 +2175,9 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "collaborationMode": {
       "place": "message.result.collaborationMode"
     },
+    "config": {
+      "place": "message.result.config"
+    },
     "contents": {
       "place": "message.result.contents"
     },
@@ -2187,12 +2190,18 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "initialTurnsPage": {
       "place": "message.result.initialTurnsPage"
     },
+    "layers": {
+      "place": "message.result.layers"
+    },
     "multiAgentMode": {
       "words": [
         "explicitRequestOnly",
         "proactive"
       ],
       "place": "message.result.multiAgentMode"
+    },
+    "origins": {
+      "place": "message.result.origins"
     },
     "outcome": {
       "words": [
@@ -2359,6 +2368,221 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     }
   },
   "message.result.collaborationMode.settings": {},
+  "message.result.config": {
+    "analytics": {
+      "place": "message.result.config.analytics"
+    },
+    "approval_policy": {
+      "words": [
+        "never",
+        "on-request",
+        "untrusted"
+      ],
+      "place": "message.result.approvalPolicy"
+    },
+    "approvals_reviewer": {
+      "words": [
+        "auto_review",
+        "guardian_subagent",
+        "user"
+      ]
+    },
+    "apps": {
+      "place": "message.result.config.apps"
+    },
+    "browser_use": {
+      "place": "message.result.config.browser_use"
+    },
+    "client_search_provider": {
+      "words": [
+        "search_mcp",
+        "standalone"
+      ]
+    },
+    "computer_use": {
+      "place": "message.result.config.computer_use"
+    },
+    "forced_login_method": {
+      "words": [
+        "api",
+        "chatgpt"
+      ]
+    },
+    "model_auto_compact_token_limit_scope": {
+      "words": [
+        "body_after_prefix",
+        "total"
+      ]
+    },
+    "model_reasoning_summary": {
+      "words": [
+        "auto",
+        "concise",
+        "detailed",
+        "none"
+      ]
+    },
+    "model_verbosity": {
+      "words": [
+        "high",
+        "low",
+        "medium"
+      ]
+    },
+    "sandbox_mode": {
+      "words": [
+        "danger-full-access",
+        "read-only",
+        "workspace-write"
+      ]
+    },
+    "sandbox_workspace_write": {
+      "place": "message.result.config.sandbox_workspace_write"
+    },
+    "tools": {
+      "place": "message.result.config.tools"
+    },
+    "web_search": {
+      "words": [
+        "cached",
+        "disabled",
+        "indexed",
+        "live"
+      ]
+    }
+  },
+  "message.result.config.analytics": {},
+  "message.result.config.apps": {
+    "_default": {
+      "place": "message.result.config.apps._default"
+    }
+  },
+  "message.result.config.apps._default": {
+    "approvals_reviewer": {
+      "words": [
+        "auto_review",
+        "guardian_subagent",
+        "user"
+      ]
+    },
+    "default_tools_approval_mode": {
+      "words": [
+        "approve",
+        "auto",
+        "prompt",
+        "writes"
+      ]
+    }
+  },
+  "message.result.config.browser_use": {
+    "default_origin_policy": {
+      "place": "message.result.config.browser_use.default_origin_policy"
+    },
+    "origins": {
+      "place": "message.result.config.browser_use.origins"
+    }
+  },
+  "message.result.config.browser_use.default_origin_policy": {
+    "access": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    },
+    "downloads": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    },
+    "full_cdp_access": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    },
+    "uploads": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    }
+  },
+  "message.result.config.browser_use.origins": {
+    "*": {
+      "place": "message.result.config.browser_use.default_origin_policy"
+    }
+  },
+  "message.result.config.computer_use": {
+    "default_app_access": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    },
+    "macos": {
+      "place": "message.result.config.computer_use.macos"
+    },
+    "windows": {
+      "place": "message.result.config.computer_use.windows"
+    }
+  },
+  "message.result.config.computer_use.macos": {
+    "bundle_ids": {
+      "place": "message.result.config.computer_use.macos.bundle_ids"
+    }
+  },
+  "message.result.config.computer_use.macos.bundle_ids": {
+    "*": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    }
+  },
+  "message.result.config.computer_use.windows": {
+    "aumids": {
+      "place": "message.result.config.computer_use.windows.aumids"
+    },
+    "exes": {
+      "place": "message.result.config.computer_use.windows.exes"
+    }
+  },
+  "message.result.config.computer_use.windows.aumids": {
+    "*": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    }
+  },
+  "message.result.config.computer_use.windows.exes": {
+    "access": {
+      "words": [
+        "allow",
+        "deny"
+      ]
+    }
+  },
+  "message.result.config.sandbox_workspace_write": {},
+  "message.result.config.tools": {
+    "web_search": {
+      "place": "message.result.config.tools.web_search"
+    }
+  },
+  "message.result.config.tools.web_search": {
+    "context_size": {
+      "words": [
+        "high",
+        "low",
+        "medium"
+      ]
+    },
+    "location": {
+      "place": "message.result.config.tools.web_search.location"
+    }
+  },
+  "message.result.config.tools.web_search.location": {},
   "message.result.contents": {},
   "message.result.data": {
     "authStatus": {
@@ -2508,7 +2732,111 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
       "place": "message.params.turn"
     }
   },
+  "message.result.layers": {
+    "name": {
+      "place": "message.result.layers.name"
+    }
+  },
+  "message.result.layers.name": {
+    "type": {
+      "words": [
+        "enterpriseManaged",
+        "legacyManagedConfigTomlFromFile",
+        "legacyManagedConfigTomlFromMdm",
+        "mdm",
+        "packagedDefaults",
+        "project",
+        "sessionFlags",
+        "system",
+        "user"
+      ],
+      "variants": {
+        "enterpriseManaged": "message.result.layers.name[type=enterpriseManaged]",
+        "legacyManagedConfigTomlFromFile": "message.result.layers.name[type=legacyManagedConfigTomlFromFile]",
+        "legacyManagedConfigTomlFromMdm": "message.result.layers.name[type=legacyManagedConfigTomlFromMdm]",
+        "mdm": "message.result.layers.name[type=mdm]",
+        "packagedDefaults": "message.result.layers.name[type=packagedDefaults]",
+        "project": "message.result.layers.name[type=project]",
+        "sessionFlags": "message.result.layers.name[type=sessionFlags]",
+        "system": "message.result.layers.name[type=system]",
+        "user": "message.result.layers.name[type=user]"
+      }
+    }
+  },
+  "message.result.layers.name[type=enterpriseManaged]": {
+    "type": {
+      "words": [
+        "enterpriseManaged"
+      ]
+    }
+  },
+  "message.result.layers.name[type=legacyManagedConfigTomlFromFile]": {
+    "type": {
+      "words": [
+        "legacyManagedConfigTomlFromFile"
+      ]
+    }
+  },
+  "message.result.layers.name[type=legacyManagedConfigTomlFromMdm]": {
+    "type": {
+      "words": [
+        "legacyManagedConfigTomlFromMdm"
+      ]
+    }
+  },
+  "message.result.layers.name[type=mdm]": {
+    "type": {
+      "words": [
+        "mdm"
+      ]
+    }
+  },
+  "message.result.layers.name[type=packagedDefaults]": {
+    "type": {
+      "words": [
+        "packagedDefaults"
+      ]
+    }
+  },
+  "message.result.layers.name[type=project]": {
+    "type": {
+      "words": [
+        "project"
+      ]
+    }
+  },
+  "message.result.layers.name[type=sessionFlags]": {
+    "type": {
+      "words": [
+        "sessionFlags"
+      ]
+    }
+  },
+  "message.result.layers.name[type=system]": {
+    "type": {
+      "words": [
+        "system"
+      ]
+    }
+  },
+  "message.result.layers.name[type=user]": {
+    "type": {
+      "words": [
+        "user"
+      ]
+    }
+  },
   "message.result.multiAgentMode": {},
+  "message.result.origins": {
+    "*": {
+      "place": "message.result.origins.*"
+    }
+  },
+  "message.result.origins.*": {
+    "name": {
+      "place": "message.result.layers.name"
+    }
+  },
   "message.result.rateLimitResetCredits": {
     "credits": {
       "place": "message.result.rateLimitResetCredits.credits"

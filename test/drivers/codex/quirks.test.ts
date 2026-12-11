@@ -694,3 +694,58 @@ describe("codex quirks", () => {
     await assert.rejects(opened.session.ext!("codex.memory", "write", { threadId: thread.id }), (error) => isAriError(error, "not_found"));
   });
 });
+
+describe("reasoning summaries", () => {
+  /** Runs one turn on `threadId` and returns the `turn/start` the driver sent for it. */
+  async function oneTurn(opened: OpenedCodexSession, threadId: string, key: string): Promise<{ [key: string]: unknown }> {
+    const started = await opened.session.startTurn({ threadId, clientTurnKey: key, intent: "start", content: [{ type: "text", text: "Think, then answer." }] });
+    await (await rig!.nextTurn()).complete();
+    await terminal(opened, (started as { turnId: string }).turnId);
+    return rig!.requests("turn/start").at(-1)!;
+  }
+
+  test("each turn/start asks for summaries: auto when the user's config names none, and also when Codex cannot read its config", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.otherCwd, policy: policy(rig.otherCwd) });
+    // Codex's model catalogue defaults every model to "none", so a turn that names no summary gets none.
+    assert.equal((await oneTurn(opened, thread.id, "s-1"))["summary"], "auto");
+    assert.deepEqual(rig.requests("config/read").at(-1), { cwd: rig.otherCwd, includeLayers: false }, "the driver reads the config the thread's directory sees");
+    rig.world.answersConfigRead = false;
+    assert.equal((await oneTurn(opened, thread.id, "s-2"))["summary"], "auto");
+  });
+
+  test("the user's own model_reasoning_summary reaches turn/start, none included", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    rig.world.reasoningSummary = "detailed";
+    assert.equal((await oneTurn(opened, thread.id, "d-1"))["summary"], "detailed");
+    rig.world.reasoningSummary = "none";
+    assert.equal((await oneTurn(opened, thread.id, "n-1"))["summary"], "none");
+  });
+
+  test("a summary reads the same streamed as settled, each section after the first on a blank line: streamed in deltas, or whole when the user's config turns on concurrent summaries", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const sections = ["**Reading the code**\n\nThe parser is small.", "**Planning the fix**\n\nOne change will do."];
+    for (const userSetting of [undefined, true]) {
+      rig.world.concurrentSummaries = userSetting;
+      const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+      const started = await opened.session.startTurn({ threadId: thread.id, clientTurnKey: `p-${String(userSetting)}`, intent: "start", content: [{ type: "text", text: "Plan it." }] });
+      const turnId = (started as { turnId: string }).turnId;
+      const native = await rig.nextTurn();
+      await native.reason(sections);
+      await native.complete();
+      await terminal(opened, turnId);
+      const settled = opened.bodies("item.upsert").find((body) => body.item.kind === "reasoning" && body.item.status === "completed" && body.item.turnId === turnId)!.item;
+      const streamed = opened
+        .bodies("item.delta")
+        .filter((body) => body.itemId === settled.id && body.field === "reasoning")
+        .map((body) => body.chunk)
+        .join("");
+      assert.equal(settled.reasoning, sections.join("\n\n"));
+      assert.equal(streamed, settled.reasoning, `with the user's concurrent_reasoning_summaries ${String(userSetting)}`);
+    }
+  });
+});

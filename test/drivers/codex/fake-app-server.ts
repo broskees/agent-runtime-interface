@@ -97,6 +97,7 @@ import type {
   FileChangeApprovalDecision,
   Model,
   RateLimitSnapshot,
+  ReasoningSummary,
   SandboxPolicy,
   Thread,
   ThreadGoal,
@@ -350,8 +351,8 @@ export interface CodexNativeTurn extends NativeTurn {
   reportUsage(totalTokens: number, contextWindow: number): Promise<void>;
   /** The model reports the thread's goal met: Codex marks it `complete` (and starts no further goal turn). */
   reachGoal(): Promise<void>;
-  /** A reasoning item whose summary streams. */
-  reason(summary: string): Promise<void>;
+  /** A reasoning item whose summary streams, one section per string. */
+  reason(summary: string | readonly string[]): Promise<void>;
   /**
    * The model calls spawn_agent: the `collabAgentToolCall` (spawnAgent)
    * starts, Codex starts the child's thread and a turn on it (whose first
@@ -695,6 +696,16 @@ export class FakeAppServer {
       }
       case "review/start":
         return this.#startReview(params);
+      case "config/read":
+        if (!this.world.answersConfigRead) throw new RpcFailure(-32601, `method not found: ${method}`);
+        // The effective config.toml; the fake keeps only the settings the driver reads.
+        return {
+          config: {
+            model_reasoning_summary: this.world.reasoningSummary ?? null,
+            ...(this.world.concurrentSummaries === undefined ? {} : { features: { concurrent_reasoning_summaries: this.world.concurrentSummaries } }),
+          },
+          origins: {},
+        };
       case "turn/start":
         return this.#startTurn(params);
       case "turn/steer":
@@ -1153,6 +1164,12 @@ export class FakeCodexWorld {
   rateLimits: RateLimitSnapshot = { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1_900_000_000 }, secondary: { usedPercent: 3, windowDurationMins: 10_080, resetsAt: 1_900_500_000 } };
   /** The approval settings the user's `config.toml` gives a thread started without them (`approval_policy`, `sandbox_mode`, `approvals_reviewer`). */
   userSettings: { approvalPolicy: unknown; approvalsReviewer: string; sandbox: string } = { approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "workspace-write" };
+  /** The user's `model_reasoning_summary` in `config.toml`, which `config/read` reports; unset by default. */
+  reasoningSummary: ReasoningSummary | undefined;
+  /** The user's `[features] concurrent_reasoning_summaries` in `config.toml`, which `config/read` reports; unset by default. */
+  concurrentSummaries: boolean | undefined;
+  /** False plays a Codex that cannot answer `config/read`: it fails with method not found. */
+  answersConfigRead = true;
   readonly options: FakeCodexOptions;
   readonly #turns = new Map<string, FakeTurn>();
   readonly #logins = new Map<string, { server: FakeAppServer; kind: string }>();
@@ -1678,9 +1695,25 @@ export class FakeCodexWorld {
       reason: async (summary) => {
         live();
         const id = store.newItemId("rs");
+        const parts = typeof summary === "string" ? [summary] : [...summary];
+        // The thread's load config wins over the user's config.toml; the fake's provider is OpenAI's, the one Codex applies the feature to.
+        const override = (thread.launches.at(-1)?.["config"] as JsonObject | undefined)?.["features.concurrent_reasoning_summaries"];
+        const concurrent = typeof override === "boolean" ? override : world.concurrentSummaries === true;
         server.notify("item/started", { threadId: turn.threadId, turnId: turn.id, item: { type: "reasoning", id, summary: [], content: [] }, startedAtMs: Date.now() });
-        server.notify("item/reasoning/summaryTextDelta", { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: summary, summaryIndex: 0 });
-        const done: ThreadItem = { type: "reasoning", id, summary: [summary], content: [] };
+        parts.forEach((part, summaryIndex) => {
+          const at = { threadId: turn.threadId, turnId: turn.id, itemId: id, summaryIndex };
+          if (concurrent) {
+            // Concurrent summaries: a section break before each section after the first, then the section whole (core/src/session/turn.rs:3848–3880).
+            if (summaryIndex > 0) server.notify("item/reasoning/summaryPartAdded", at);
+            server.notify("item/reasoning/summaryTextDelta", { ...at, delta: part });
+            return;
+          }
+          // Each section opens with summaryPartAdded, the first one too, then streams in deltas (core/src/session/turn.rs:3806–3847).
+          server.notify("item/reasoning/summaryPartAdded", at);
+          const middle = Math.ceil(part.length / 2);
+          for (const delta of [part.slice(0, middle), part.slice(middle)]) if (delta !== "") server.notify("item/reasoning/summaryTextDelta", { ...at, delta });
+        });
+        const done: ThreadItem = { type: "reasoning", id, summary: parts, content: [] };
         server.notify("item/completed", { threadId: turn.threadId, turnId: turn.id, item: done, completedAtMs: Date.now() });
         turn.stored.items.push(done);
       },

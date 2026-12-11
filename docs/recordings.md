@@ -686,7 +686,7 @@ each `const` and `enum`. After a schema bump, or when the driver sends
 another request, run `node test/recordings/codex/derive-protocol-words.ts`
 and put the result in the file.
 
-The 60 keys holding words are `access`, `accountRoutingOverride`, `action`, `activeFlags`, `approvalPolicy`, `approvalsReviewer`, `authMode`, `authStatus`, `availableDecisions`, `changeType`, `codexErrorInfo`, `cyber`, `daybreakAvailability`, `decisionSource`, `delivery`, `detail`, `eventName`, `executionMode`, `failureReason`, `format`, `handlerType`, `historyMode`, `inputModalities`, `itemType`, `itemsView`, `kind`, `match_type`, `method`, `mode`, `multiAgentMode`, `multiAgentVersion`, `networkAccess`, `onboardingEntrypoint`, `operation`, `outcome`, `personality`, `phase`, `planType`, `preferredModelDisplayMode`, `protocol`, `rateLimitReachedType`, `reason`, `resetType`, `riskLevel`, `role`, `runtimeStatus`, `scope`, `source`, `status`, `stream`, `subAgent`, `subject`, `summary`, `tool`, `trustedContacts`, `turnKind`, `type`, `userAuthorization`, `verifications`, `version`.
+The 75 keys holding words are `access`, `accountRoutingOverride`, `action`, `activeFlags`, `approvalPolicy`, `approval_policy`, `approvalsReviewer`, `approvals_reviewer`, `authMode`, `authStatus`, `availableDecisions`, `changeType`, `client_search_provider`, `codexErrorInfo`, `context_size`, `cyber`, `daybreakAvailability`, `decisionSource`, `default_app_access`, `default_tools_approval_mode`, `delivery`, `detail`, `downloads`, `eventName`, `executionMode`, `failureReason`, `forced_login_method`, `format`, `full_cdp_access`, `handlerType`, `historyMode`, `inputModalities`, `itemType`, `itemsView`, `kind`, `match_type`, `method`, `mode`, `model_auto_compact_token_limit_scope`, `model_reasoning_summary`, `model_verbosity`, `multiAgentMode`, `multiAgentVersion`, `networkAccess`, `onboardingEntrypoint`, `operation`, `outcome`, `personality`, `phase`, `planType`, `preferredModelDisplayMode`, `protocol`, `rateLimitReachedType`, `reason`, `resetType`, `riskLevel`, `role`, `runtimeStatus`, `sandbox_mode`, `scope`, `source`, `status`, `stream`, `subAgent`, `subject`, `summary`, `tool`, `trustedContacts`, `turnKind`, `type`, `uploads`, `userAuthorization`, `verifications`, `version`, `web_search`.
 
 `pnpm run check:recordings` (`scripts/check-recordings.ts`) is a step of both
 `gate` and `gate:bun`. It scans every file under `test/drivers/*/recordings/`,
@@ -1518,6 +1518,19 @@ The probe response is not captured traffic. Wrong or extra spawns still fail,
 and the existing sequencer matches every original frame in order at its
 original file line. Default replay has no adapter: new tapes must record
 their own admission probes, and a changed or missing probe fails replay.
+
+The six tapes also predate the driver's reasoning-summary request. Before
+each `turn/start` the driver now sends `config/read`, and the `turn/start`
+names the summary the user's config gives, else `"auto"`. The recorder ran
+Codex in a fresh `CODEX_HOME` whose config names no summary. So the same
+adapter answers each `config/read` on the app-server's stdout, with
+`model_reasoning_summary: null`, and never hands it to the sequencer. It
+compares each later request with the id it had on the tape, and gives the
+driver the recorded answer under the driver's own id. It compares each
+`turn/start` without `summary: "auto"`; any other summary still fails
+replay. The answer to `config/read` is not captured traffic either. Record
+the six again on Linux (the recorder takes Codex's locks with util-linux
+`flock`), and this adapter can go.
 
 ## How to record
 

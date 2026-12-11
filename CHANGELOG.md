@@ -2,6 +2,31 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+Reasoning items from the `codex` and `claude` drivers carry text again.
+Before, both drivers asked for none, and the providers' defaults sent none.
+
+Codex. Codex 0.172's model catalogue defaults every model's reasoning
+summary to `"none"`. Before each `turn/start` the driver now reads the
+user's config with `config/read` (a new request in the generated client),
+and the `turn/start` names the user's `model_reasoning_summary`, `"none"`
+included, else `"auto"`. It never picks `"detailed"` itself. On
+`item/reasoning/summaryPartAdded` (also new in the client) each summary
+section after the first starts with a blank line, and the settled item joins
+its sections the same way, so the streamed and the settled text match. The
+six live Codex tapes predate the `config/read`; their replay adapter answers
+it beside the tape (`docs/recordings.md`, "Replaying the pre-admission
+captures").
+
+Claude. Current models send thinking blocks without their text unless the
+request asks for it. Every thread query now passes the SDK's
+`extraArgs: { "thinking-display": "summarized" }`. It sets only the display,
+so whether Claude Code thinks stays with the user's `alwaysThinkingEnabled`.
+The catalog and text generation queries pass none. Claude replay leaves
+`options.extraArgs` out of the comparison, as it does
+`forwardSubagentText`.
+
 ## 0.3.0
 
 The `claude`, `codex`, `cursor`, `opencode` and `muse` drivers now emit a

@@ -128,6 +128,8 @@ export type ClaudeQueryOptions = {
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
   permissionMode?: ClaudePermissionMode;
   allowDangerouslySkipPermissions?: boolean;
+  /** Extra Claude Code command-line arguments, by name without `--`; `null` for a flag without a value. */
+  extraArgs?: Record<string, string | null>;
   canUseTool?: ClaudeCanUseTool;
   systemPrompt?: ClaudeSystemPrompt;
   settingSources?: Array<"user" | "project" | "local">;

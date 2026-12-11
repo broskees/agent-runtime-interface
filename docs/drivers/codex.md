@@ -293,6 +293,25 @@ supported member against the fake app-server.
   `turn/steer` with the native id of the turn the host named. When Codex
   answers `no active turn to steer` or `expected active turn id ...`, the
   driver returns `prompt_required`.
+- **Reasoning summaries.** Codex 0.172's model catalogue sets every model's
+  `default_reasoning_summary` to `"none"`, so a turn that names no summary
+  gets reasoning items with no text. Before each `turn/start` the driver
+  reads the config the thread's directory sees (`config/read` with the
+  thread's `cwd`), and the `turn/start` names the user's
+  `model_reasoning_summary`, `"none"` included, else `"auto"`. It never
+  picks `"detailed"` itself, because some providers refuse it. A failed
+  `config/read` also gives `"auto"`. Codex keeps the turn's summary for
+  later turns, goal turns among them. Each summary section after the first
+  starts with an `item.delta` of a blank line (on
+  `item/reasoning/summaryPartAdded`), and the settled item joins the
+  sections the same way, so the streamed and the settled text match. That
+  also holds when the user's config turns on
+  `[features] concurrent_reasoning_summaries`, under which Codex sends each
+  section whole. The driver does not turn that feature on itself. With
+  Codex 0.172 and a ChatGPT sign-in, a live turn with it on got reasoning
+  items with no summary text at all (on `gpt-6.2-sol` and `gpt-6-luna`),
+  and every thread start got an "Under-development features enabled"
+  warning.
 - **Diffs.** File-change items and file-change approval subjects carry each
   file's unified diff; `openSession({ emitDiffs: false })` leaves them out.
 - **Limits.** `account/rateLimits/updated` becomes `limits.updated`: a 300

@@ -689,6 +689,12 @@ export class CodexSession implements Session {
       return { status: "accepted", turnId: active.id, accepted: "steered" };
     }
 
+    // Codex's model catalogue defaults every model's summary to "none", so reasoning would arrive empty.
+    // Ask for the user's own setting (config/read), "none" included, else "auto": some providers refuse "detailed".
+    const summary = await connection.client.configRead({ cwd: thread.thread.cwd, includeLayers: false }).then(
+      (read) => read.config.model_reasoning_summary ?? "auto",
+      () => "auto" as const,
+    );
     if (thread.active !== undefined || thread.pendingStart !== undefined) throw callErrors.invalidState("previous_turn_active", "A turn is still running on this thread");
     const policy = input.policy === undefined ? undefined : codexPolicy(input.policy);
     // A turn whose policy names no mode sends no approval settings, so the thread keeps its mode.
@@ -709,6 +715,7 @@ export class CodexSession implements Session {
         input: userInput,
         ...(model === undefined ? {} : { model }),
         ...(effort === undefined ? {} : { effort }),
+        summary,
         ...(policy === undefined
           ? {}
           : {
@@ -1548,6 +1555,10 @@ export class CodexSession implements Session {
       case "item/reasoning/summaryTextDelta":
       case "item/reasoning/textDelta":
         this.#delta(params, "reasoning");
+        return;
+      case "item/reasoning/summaryPartAdded":
+        // Each summary section after the first starts on a blank line, as the settled item joins them.
+        if (typeof params["summaryIndex"] === "number" && params["summaryIndex"] > 0) this.#delta({ ...params, delta: "\n\n" }, "reasoning");
         return;
       case "item/plan/delta":
         this.#delta(params, "plan");

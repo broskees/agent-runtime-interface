@@ -150,6 +150,27 @@ test("resume supplies exactly one admission probe before each recorded login, at
   }
 });
 
+test("pre-admission replay answers config/read beside the tape and compares turn/start without the summary auto only: another summary drifts", async () => {
+  const { recording, startReplay } = await readPreAdmissionCodexCapture(SIMPLE);
+  const layout = createCodexLayout("ari-codex-summary-test-");
+  try {
+    const replay = startReplay(transport(layout.root));
+    // A driver that asks for detailed summaries: its turn/start is not the one the capture's config gives.
+    const process = {
+      ...replay.process,
+      async spawn(request: SpawnRequest) {
+        const child = await replay.process.spawn(request);
+        if (request.args?.[0] !== "app-server") return child;
+        return { ...child, write: (data: Uint8Array | string) => child.write((typeof data === "string" ? data : new TextDecoder().decode(data)).replace('"summary":"auto"', '"summary":"detailed"')) };
+      },
+    };
+    await assert.rejects(runCodexScenario({ scenario: scenarioNamed("simple"), layout, process, model: recording.header.model, native: replay.progress, timeoutMs: 10_000 }));
+    driftAt(SIMPLE, 13, /first difference at message\.params\.summary/)(replay.progress.failure());
+  } finally {
+    fs.rmSync(layout.root, { recursive: true, force: true });
+  }
+});
+
 test("the live Codex recordings pass the privacy scan and carry only neutral account and machine details", async () => {
   let sawUsage = false;
   let sawRateLimits = false;

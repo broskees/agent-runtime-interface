@@ -188,12 +188,12 @@ test("each Codex recording holds the spawn requests with the names, never the va
     wire.filter((entry) => entry.direction === "err").map((entry) => entry.line),
     "every stderr line of the app-servers",
   );
-  // The app-server exchange itself: initialize, a thread with the model chosen, turns, approvals, an interrupt, a resume.
+  // The app-server exchange itself: initialize, a thread with the model chosen, turns (each after a config/read for its reasoning summary), approvals, an interrupt, a resume.
   const methods = (name: ScenarioName): unknown[] => recordings.find((recording) => recording.header.scenario === name)!.frames.filter((entry) => entry.frame.kind === "stdin").map((entry) => messageOf(entry.frame)["method"]);
-  assert.deepEqual(methods("simple"), ["initialize", "initialized", "thread/start", "turn/start", "thread/backgroundTerminals/list"]);
-  assert.deepEqual(methods("approval_allowed"), ["initialize", "initialized", "thread/start", "turn/start", undefined, "thread/backgroundTerminals/list"], "the approval answer is a JSON-RPC response");
-  assert.deepEqual(methods("interrupt"), ["initialize", "initialized", "thread/start", "turn/start", "turn/interrupt", "thread/backgroundTerminals/list"]);
-  assert.deepEqual(methods("resume"), ["initialize", "initialized", "thread/start", "turn/start", "thread/backgroundTerminals/list", "initialize", "initialized", "thread/resume", "thread/turns/list", "turn/start", "thread/backgroundTerminals/list"]);
+  assert.deepEqual(methods("simple"), ["initialize", "initialized", "thread/start", "config/read", "turn/start", "thread/backgroundTerminals/list"]);
+  assert.deepEqual(methods("approval_allowed"), ["initialize", "initialized", "thread/start", "config/read", "turn/start", undefined, "thread/backgroundTerminals/list"], "the approval answer is a JSON-RPC response");
+  assert.deepEqual(methods("interrupt"), ["initialize", "initialized", "thread/start", "config/read", "turn/start", "turn/interrupt", "thread/backgroundTerminals/list"]);
+  assert.deepEqual(methods("resume"), ["initialize", "initialized", "thread/start", "config/read", "turn/start", "thread/backgroundTerminals/list", "initialize", "initialized", "thread/resume", "thread/turns/list", "config/read", "turn/start", "thread/backgroundTerminals/list"]);
   for (const recording of recordings) {
     const started = recording.frames.find((entry) => entry.frame.kind === "stdin" && messageOf(entry.frame)["method"] === "thread/start")!;
     assert.equal((messageOf(started.frame)["params"] as { model?: string }).model, "fake-luna", `${recording.header.scenario}: the thread runs with the recorded model`);

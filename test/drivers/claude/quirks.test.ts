@@ -416,6 +416,24 @@ describe("claude driver quirks", () => {
     }
   });
 
+  test("thread queries ask Claude Code to show its thinking, which current models otherwise send without text, and leave whether it thinks to the user's settings; the catalog's query asks for neither", async () => {
+    const rig = await openClaudeRig();
+    try {
+      const thread = await rig.thread();
+      const options = rig.world.queries.at(-1)!.options;
+      assert.deepEqual(options.extraArgs, { "thinking-display": "summarized" });
+      // A thinking option would turn thinking on for a user whose alwaysThinkingEnabled is false; the display flag alone does not.
+      assert.equal((options as { thinking?: unknown }).thinking, undefined);
+      await rig.simpleTurn(thread.id, "Hello.");
+      await rig.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+      assert.deepEqual(rig.world.queries.at(-1)!.options.extraArgs, { "thinking-display": "summarized" }, "a fork asks too");
+      await rig.instance.catalog!.list();
+      assert.equal(rig.world.queries.at(-1)!.options.extraArgs, undefined, "the catalog's query asks for nothing");
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
   test("LaunchContext.mcpServers with alwaysLoad reach the SDK with alwaysLoad, before the thread's first prompt", async () => {
     const rig = await openClaudeRig({ host: { mcpServerName: () => "host-orchestration" } });
     try {

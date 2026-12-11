@@ -267,7 +267,7 @@ result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claud
     }
   });
 
-  test("every query runs the user's claude, with MCP servers delivered in the initialize request, and every thread query asks for subagent text: new, resumed and forked threads, the catalog and text generation", async () => {
+  test("every query runs the user's claude, with MCP servers delivered in the initialize request, and every thread query asks for subagent text and thinking text: new, resumed and forked threads, the catalog and text generation", async () => {
     const rig = await openClaudeRig();
     try {
       const thread = await rig.thread();
@@ -290,6 +290,7 @@ result = { runtime: Object.keys(runtime).sort(), version: runtime.version, claud
         // A thread's query asks for its subagents' text; an isolated query has no tools, so it starts no subagent.
         const isolated = Array.isArray(option.tools) && option.tools.length === 0;
         assert.equal(option.forwardSubagentText, isolated ? undefined : true);
+        assert.deepEqual(option.extraArgs, isolated ? undefined : { "thinking-display": "summarized" });
       }
     } finally {
       await rig.cleanup();

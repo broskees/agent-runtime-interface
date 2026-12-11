@@ -161,6 +161,15 @@ Claude Code.
   and subagent ids from Claude's task id. A turn Claude starts on its own
   (after a background task finishes) has no prompt of ours and uses an
   ordinal and the first frame's uuid (`turnIds: "weak"`).
+- **Thinking text.** Current models send thinking blocks without their text
+  unless the request asks for it. Every thread query sets the SDK's
+  `extraArgs: { "thinking-display": "summarized" }`, which reaches Claude
+  Code as `--thinking-display summarized`. The flag sets only the display.
+  Whether Claude Code thinks stays with the user's own settings
+  (`alwaysThinkingEnabled`), because the driver sets no `thinking` option.
+  The flag outranks the user's `showThinkingSummaries` setting, and setting
+  that alone gave no thinking text in a live SDK session. The catalog and
+  text generation queries pass no `extraArgs`.
 - **Subagents.** Every thread query sets `forwardSubagentText: true`, so
   Claude Code sends a subagent's text and thinking as well as its tool calls.
   Each such frame carries the spawning Agent call's id

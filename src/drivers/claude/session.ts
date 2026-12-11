@@ -797,6 +797,8 @@ export class ClaudeSession implements Session {
     return {
       cwd: thread.cwd,
       env: await this.#context.environment(),
+      // Current models send thinking without its text unless asked. Only the display: whether Claude Code thinks stays the user's choice (alwaysThinkingEnabled).
+      extraArgs: { "thinking-display": "summarized" },
       ...(thread.policy.additionalRoots === undefined || thread.policy.additionalRoots.length === 0 ? {} : { additionalDirectories: [...thread.policy.additionalRoots] }),
       ...(thread.model === undefined ? {} : { model: thread.model }),
       ...(thread.effort === undefined ? {} : { effort: thread.effort }),

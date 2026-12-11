@@ -187,6 +187,7 @@ test("the real SDK starts the user's claude for the driver, emits no MCP argv de
     assert.equal(launches.length, 1, "the SDK launched the user's claude once");
     const [argv] = launches as [string[]];
     // The launch arguments the user's claude received: no --mcp-config, and nothing of the server.
+    // The thread asks for thinking text with the display flag alone, so whether Claude Code thinks stays the user's setting.
     assert.deepEqual(argv, [
       "--output-format",
       "stream-json",
@@ -199,6 +200,8 @@ test("the real SDK starts the user's claude for the driver, emits no MCP argv de
       "--include-hook-events",
       "--include-partial-messages",
       `--session-id=${thread.handle}`,
+      "--thinking-display",
+      "summarized",
     ]);
     assert.equal(argv.some((argument) => argument.includes(SECRET) || argument.includes("fixture-tools")), false, argv.join(" "));
     // It got the server, with its secret, over stdin, before the prompt.

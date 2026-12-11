@@ -83,6 +83,12 @@ export const CLAUDE_IGNORED_FIELDS: readonly IgnoredField[] = [
     field: "options.forwardSubagentText",
     reason: "the driver sets it to true on every thread query since ARI 0.3.0, so Claude Code sends a subagent's text and thinking; recordings made before then have none, and test/drivers/claude/availability.test.ts checks every thread query sets it",
   },
+  {
+    driver: "claude",
+    kind: "query",
+    field: "options.extraArgs",
+    reason: "the driver passes thinking-display summarized on every thread query, so Claude Code sends thinking text; recordings made before it did have none, and test/drivers/claude/availability.test.ts checks every thread query sets exactly that and nothing else",
+  },
 ];
 
 /** A value as a frame holds it: JSON, with functions and abort objects named instead of dropped. */

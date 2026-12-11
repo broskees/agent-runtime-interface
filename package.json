@@ -1,6 +1,6 @@
 {
   "name": "ari",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Provider-neutral runtime contract, host toolkit and drivers for coding agents.",
   "type": "module",
   "sideEffects": false,

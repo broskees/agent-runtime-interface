@@ -2,7 +2,7 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
-## Unreleased
+## 0.3.1
 
 Reasoning items from the `codex` and `claude` drivers carry text again.
 Before, both drivers asked for none, and the providers' defaults sent none.

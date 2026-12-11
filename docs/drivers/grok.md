@@ -4,6 +4,10 @@
 [ACP base driver](acp.md) with Grok's launch and quirks. `ari/meta/grok`
 holds its label, icon, config schema and form hints.
 
+Grok Build's docs name ACP as one way to run it: "Use it interactively,
+headlessly in scripts or bots, or through the Agent Client Protocol (ACP) in
+other apps" ([Grok Build overview](https://docs.grok.com/build/overview)).
+
 ## Launch
 
 Grok takes its permission mode on its command line, and the session's first

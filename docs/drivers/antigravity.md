@@ -5,6 +5,11 @@ over ACP. It is the [ACP base driver](acp.md) with Antigravity's launch and
 quirks. `ari/meta/antigravity` holds its label, icon, config schema and form
 hints. ARI never downloads, installs or updates the Antigravity CLI (`agy`).
 
+Google documents `agy acp` for ACP clients: "The agy acp command starts an
+Agent Client Protocol (ACP) server, so editors that support ACP … can run the
+agent in their own chat panel"
+([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)).
+
 ## Launch
 
 The config's `profile` chooses whose Antigravity profile `agy` uses.

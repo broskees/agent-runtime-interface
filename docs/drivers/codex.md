@@ -7,6 +7,15 @@ is generated from the app-server JSON Schema of Codex tag `rust-v0.172.0`
 `vendor-schemas/codex/`. It is tested against Codex CLI versions
 `>=0.172.0 <0.173.0`.
 
+OpenAI documents app-server for products that embed Codex: "Use it when you
+want a deep integration inside your own product: authentication,
+conversation history, approvals, and streamed agent events"
+([Codex App Server](https://learn.chatgpt.com/docs/app-server)). Its
+["Authentication modes"](https://learn.chatgpt.com/docs/app-server#authentication-modes)
+documents each sign-in the driver uses, including `chatgptAuthTokens`,
+"intended for host apps that already own the user's ChatGPT auth lifecycle"
+([Accounts and sign-in](#accounts-and-sign-in)).
+
 ```ts
 import { codexDriver } from "ari/drivers/codex";
 import { CODEX_CONFIG_SCHEMA, CODEX_LABEL } from "ari/meta/codex";

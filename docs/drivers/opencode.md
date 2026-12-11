@@ -18,6 +18,11 @@ description), so its peer ranges are `^1.19.6` and `^2.1.2`.
 `test/drivers/opencode/SOURCES.md` lists every source the driver and its fake
 follow.
 
+OpenCode documents two interfaces for outside clients: the server's HTTP API
+([API](https://opencode.ai/docs/build/api)), which this driver uses through
+OpenCode's own SDKs, and `opencode acp`, which "runs OpenCode as an Agent
+Client Protocol agent" ([ACP](https://opencode.ai/docs/cli/acp/)).
+
 The standalone `ari-driver` cannot import a package by name, so
 `scripts/build-binary.ts` compiles both pinned SDKs into it and hands the
 driver loaders over those copies: there the driver needs only the `opencode`

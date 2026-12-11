@@ -4,6 +4,11 @@
 [ACP base driver](acp.md) with fx's launch and quirk. `ari/meta/fx` holds its
 label, icon, config schema and form hints.
 
+fx's README offers ACP to outside clients: "fx is meant to be embedded and
+extended", and `fx acp` serves "Editors and other Agent Client Protocol
+clients, over stdio"
+([vercel-labs/fx, "Embed and extend"](https://github.com/vercel-labs/fx#embed-and-extend)).
+
 ## Launch
 
 `fx acp`, the fx executable in ACP mode on stdio. Every fx instance on a

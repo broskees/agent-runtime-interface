@@ -2,28 +2,38 @@
 
 ## Rule one: reach each harness only the way its vendor allows
 
-ARI drives coding agents that other companies build and sell. It talks to
-each harness only through a method the vendor's terms allow: the vendor's
-official SDK, or the [Agent Client Protocol](https://agentclientprotocol.com)
-(ACP). This rule comes before every other rule, test and feature here.
+ARI drives coding agents that other companies build and sell. The test for
+each way ARI reaches a harness is one question: do the vendor's own terms
+allow it? The common answers are the vendor's official SDK and the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP). A protocol
+the vendor documents for outside clients counts too, such as Codex
+`app-server`, Pi's RPC mode, OpenCode's HTTP API and the Muse Session
+Protocol (MSP). This rule comes before every other rule, test and feature
+here.
 
-Never:
+Vendors' terms differ, so read the current terms of the vendor in question
+and do what they allow. For example, OpenAI documents a sign-in mode for host
+apps that already own the user's ChatGPT tokens, but Anthropic forbids third
+parties to collect, store or intermediate Claude.ai credentials. What one
+vendor allows proves nothing about another.
 
-- call an undocumented or private endpoint or API of a harness or its vendor;
-- reverse-engineer a protocol, or depend on behaviour learned only from a
-  binary, its logs or its network traffic;
-- read or write a harness's private files (settings, transcripts, session
-  stores, caches, auth or credential stores) when an SDK or ACP method exists
-  for the job;
-- handle, copy, store or reuse a user's subscription credentials or tokens
-  outside the vendor's own client. The user signs in through the vendor's own
-  flow, and the token stays inside the vendor's client.
+Never call a private or undocumented endpoint of a harness or its vendor, and
+never read or write a harness's private files (settings, transcripts, session
+stores, caches, auth or credential stores), when an SDK, ACP or another
+documented method exists for the job.
 
-When in doubt, stop and ask Joe before you write the code.
+When a case is unclear, read the vendor's terms and what the interface is
+meant for, then decide. Record the quote and its URL in the driver's doc. Ask
+Joe only when the terms truly conflict.
 
-Every driver's doc, `docs/drivers/<name>.md`, names the sanctioned interface
-the driver uses and links the vendor's page that allows it. A new driver, or
-a change of interface, updates that doc in the same change.
+T3 Code (https://github.com/pingdotgg/t3code) is a reference
+implementation. It drives many of the same harnesses, and its public code
+shows how each vendor's interface is used in practice. It does not settle
+what a vendor allows; the vendor's terms do.
+
+Every driver's doc, `docs/drivers/<name>.md`, names the interface the driver
+uses and links the vendor's page that allows it. A new driver, or a change of
+interface, updates that doc in the same change.
 
 `pnpm run check:rules` enforces a small part of this rule. Its rule
 `drivers-no-harness-files` fails when code under `src/drivers/` calls
@@ -32,15 +42,47 @@ variable, or names a harness's home directory or credential file (for example
 `~/.claude`, `.codex/` or `auth.json`). Passing it does not prove a driver
 keeps rule one.
 
-Open questions that wait for Joe's ruling. Do not extend these patterns:
+Rulings (2026-12-11). Joe ruled that any interface the vendor's terms allow
+is fine, and each case below was checked against that vendor's own terms:
 
-- The live recorders under `test/recordings/` copy the user's Claude, Codex
-  and OpenCode sign-ins into a scratch home and write refreshed tokens back.
-- The Codex driver accepts ChatGPT tokens handed over from another machine
-  (`auth.transferProfile`, `chatgptAuthTokens`).
-- The Claude driver runs the Agent SDK on the user's claude.ai sign-in.
-- The Antigravity driver's `profile: "instance"` sets
-  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, which Google does not document.
+- **Claude.** The driver is allowed as it is. Its "Sign in with Claude"
+  method only tells the user to run `claude auth login`, Anthropic's own
+  flow, and its limits come from the SDK's `rate_limit_event` messages.
+  Anthropic allows "an end user … signing in to the unmodified Claude Code
+  binary with their own Claude subscription, including where a platform
+  hosts Claude Code". It forbids third parties to "collect, store, or
+  intermediate Claude.ai credentials or session tokens", and a product that
+  runs Claude Code "may not remove, disable, or restrict any authentication
+  method built into it"
+  (https://code.claude.com/docs/en/legal-and-compliance).
+- **Recorders.** The live recorders under `test/recordings/` are scripts a
+  person runs by hand, with their own sign-in, to record fixtures. CI replays
+  the fixtures with no credentials. That is the person's own use of their
+  own unmodified client, which is allowed; for Claude Code, the Anthropic
+  page above says so.
+- **Codex.** `auth.transferProfile` and the sign-in redirect relay are
+  allowed. OpenAI's app-server docs list three ChatGPT sign-in modes:
+  `chatgpt` (the browser flow, whose redirect the relay hands to Codex's own
+  login listener), `chatgptDeviceCode`, and `chatgptAuthTokens`,
+  "experimental and intended for host apps that already own the user's
+  ChatGPT auth lifecycle"
+  (https://learn.chatgpt.com/docs/app-server#authentication-modes).
+- **Antigravity.** `profile: "instance"` may set
+  `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`. Undocumented is not the same as
+  forbidden. The variable only tells the user's own unmodified `agy` to keep
+  its own token in a file under the instance's folder, and ARI never reads
+  that file. T3 Code uses the same `--gemini-dir` and `--app-data-dir`
+  profile flags. Without the variable, every profile shares one keyring
+  sign-in. Google documents `agy acp` for ACP clients
+  (https://antigravity.google/docs/cli/acp/).
+- **Bundling.** The standalone `ari-driver` may bundle the Claude Agent SDK
+  and the Cursor SDK. Both are SDKs made to be built into other programs.
+  Anthropic's terms cover the Agent SDK "when you use it to power products
+  and services that you make available to your own customers and end users"
+  (https://code.claude.com/docs/en/agent-sdk/overview#license-and-terms).
+  The Cursor SDK "lets you call Grok Build's agent from your own code"
+  (https://docs.grok.com/build/agents-window/sdk/typescript).
+  `THIRD-PARTY-NOTICES.md` ships beside the binaries.
 
 ## Repository rules
 

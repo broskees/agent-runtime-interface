@@ -46,9 +46,10 @@
 //                            `.local/share/opencode`, ...) or a file where a
 //                            harness keeps its sign-in (`auth.json`,
 //                            `.credentials.json`, ...). A driver reaches a
-//                            harness only through the vendor's SDK or ACP and
-//                            keeps its own files under `host.paths`
-//                            (AGENTS.md, rule one). Comments are not checked.
+//                            harness only through an interface its vendor's
+//                            terms allow, and keeps its own files under
+//                            `host.paths` (AGENTS.md, rule one). Comments are
+//                            not checked.
 //                            This catches the easy mistakes; passing it does
 //                            not prove a driver keeps rule one.
 //
@@ -694,7 +695,7 @@ function checkHarnessFiles(root: string): RuleViolation[] {
       violations.push({
         rule: "drivers-no-harness-files",
         file,
-        message: `line ${access.line} ${access.what}; a driver reaches a harness only through the vendor's SDK or ACP and keeps its own files under host.paths (AGENTS.md, rule one)`,
+        message: `line ${access.line} ${access.what}; a driver reaches a harness only through an interface its vendor's terms allow, and keeps its own files under host.paths (AGENTS.md, rule one)`,
       });
     }
   }

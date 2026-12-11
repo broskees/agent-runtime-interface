@@ -4,6 +4,10 @@
 [ACP base driver](acp.md) with Kiro's launch and quirks. `ari/meta/kiro`
 holds its label, icon, config schema and form hints.
 
+Kiro documents `kiro-cli acp` for ACP clients: "Start Kiro CLI as an Agent
+Client Protocol server for an editor or other ACP client"
+([Kiro CLI commands, `kiro-cli acp`](https://kiro.dev/docs/reference/cli-commands/#kiro-cli-acp)).
+
 ## Launch
 
 `kiro-cli acp --agent-engine=v3 --auth-method=cli`

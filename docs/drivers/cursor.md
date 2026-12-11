@@ -1,11 +1,18 @@
 # The Cursor driver (`ari/drivers/cursor`)
 
 The Cursor driver runs Cursor's coding agent through the Cursor TypeScript SDK,
-[`@cursor/sdk`](https://cursor.com/docs/sdk/typescript). The SDK "runs the agent
+[`@cursor/sdk`](https://docs.grok.com/build/agents-window/sdk/typescript). The SDK "runs the agent
 loop inline in your Node process"; files come from disk, and every model call
 goes to Cursor's hosted models. So the driver has no process of its own: its
 session model is `in_process`, and `@cursor/sdk` is an optional peer of ari that
 the driver loads with a dynamic `import()` the first time an instance needs it.
+
+The vendor publishes the SDK for other programs to embed: "The @cursor/sdk
+package lets you call Grok Build's agent from your own code"
+([Grok Build TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript)).
+Cursor's SDK docs now carry the Grok Build name, and the old
+`cursor.com/docs/sdk/typescript` address redirects there. The package keeps
+its published name, `@cursor/sdk`.
 
 The standalone `ari-driver` cannot import a package by name, so
 `scripts/build-binary.ts` compiles the pinned `@cursor/sdk` 1.4.2 into it and
@@ -304,7 +311,7 @@ Cursor's store does not have is replaced by a fresh one with
 
 The third column is the proposal's §1.2 Cursor column (Y or –), "not in §1.2"
 where it has no row. Every difference names its source: the docs page
-<https://cursor.com/docs/sdk/typescript> ("docs") or a file of
+<https://docs.grok.com/build/agents-window/sdk/typescript> ("docs") or a file of
 `@cursor/sdk` 1.4.2 under `dist/esm/`.
 
 | Capability | Declared | §1.2 Cursor column | Notes and sources |

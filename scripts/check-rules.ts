@@ -36,6 +36,21 @@
 //                            src/effect/ (by a relative import or the package's
 //                            own `<name>/effect` specifier). Type-only imports
 //                            are erased and allowed.
+//   drivers-no-harness-files
+//                            no source file under src/drivers/ finds a
+//                            harness's private files on its own: none calls
+//                            `homedir()`, reads `HOME`, `USERPROFILE` or an
+//                            XDG or Windows user directory variable, or holds
+//                            a string that names a harness's home or data
+//                            directory (`~/.claude`, `.codex/`,
+//                            `.local/share/opencode`, ...) or a file where a
+//                            harness keeps its sign-in (`auth.json`,
+//                            `.credentials.json`, ...). A driver reaches a
+//                            harness only through the vendor's SDK or ACP and
+//                            keeps its own files under `host.paths`
+//                            (AGENTS.md, rule one). Comments are not checked.
+//                            This catches the easy mistakes; passing it does
+//                            not prove a driver keeps rule one.
 //
 // Dynamic imports in dist/ whose specifier is not a string literal: the
 // checker resolves the specifier when it provably can, then applies the rule
@@ -67,7 +82,8 @@ export type RuleName =
   | "no-static-optional-imports"
   | "dist-imports"
   | "drivers-no-approval-reviewer"
-  | "effect-only-in-ari-effect";
+  | "effect-only-in-ari-effect"
+  | "drivers-no-harness-files";
 
 export interface RuleViolation {
   readonly rule: RuleName;
@@ -99,6 +115,43 @@ export const EFFECT_SOURCE_DIRECTORY = "src/effect/";
 
 /** The approval reviewer module and the `ari/host` entry that re-exports it; no driver may reach either. */
 export const APPROVAL_REVIEWER_MODULES = ["src/host/approval-reviewer.ts", "src/host/index.ts"];
+
+/** The sources rule drivers-no-harness-files reads. */
+export const HARNESS_FILES_DIRECTORY = "src/drivers";
+
+/** Variables that locate a user's home or per-user directories, which rule drivers-no-harness-files keeps drivers from reading. */
+export const USER_DIRECTORY_VARIABLES: ReadonlySet<string> = new Set([
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CACHE_HOME",
+]);
+
+/** Harnesses whose home or data directory names rule drivers-no-harness-files looks for. */
+const HARNESS_DIRECTORY_NAMES = ["claude", "codex", "cursor", "gemini", "antigravity", "kiro-cli", "kiro", "grok", "muse", "pi", "opencode", "fx"];
+
+/** Files in which harnesses keep a user's sign-in. */
+const HARNESS_CREDENTIAL_FILES = ["auth.json", ".credentials.json", "oauth_creds.json", "antigravity-oauth-token", "opencode.db"];
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// A name counts only as a whole path segment: what comes before and after it must end the segment.
+const SEGMENT_START = "(?:^|[\\s/\\\\~`'\"(=:])";
+const SEGMENT_END = "(?=$|[\\s/\\\\.`'\"):,;])";
+const HARNESS_NAMES_PATTERN = `(?:${HARNESS_DIRECTORY_NAMES.map(escapeRegExp).join("|")})`;
+
+/** Strings that name a harness's private home, data directory or credential file. */
+const HARNESS_PRIVATE_PATHS: readonly RegExp[] = [
+  // ~/.claude, .codex/, ~/.claude.json
+  new RegExp(`${SEGMENT_START}\\.${HARNESS_NAMES_PATTERN}${SEGMENT_END}`),
+  // ~/.config/opencode, ~/.local/share/kiro-cli
+  new RegExp(`\\.(?:config|cache|local[/\\\\](?:share|state))[/\\\\]${HARNESS_NAMES_PATTERN}${SEGMENT_END}`),
+  // auth.json, .credentials.json
+  new RegExp(`${SEGMENT_START}(?:${HARNESS_CREDENTIAL_FILES.map(escapeRegExp).join("|")})${SEGMENT_END}`),
+];
 
 const TSC_REWRITE_HELPER = "__rewriteRelativeImportExtension";
 
@@ -591,6 +644,63 @@ function checkEffectConfinement(root: string, pkg: PackageJson): RuleViolation[]
   return violations;
 }
 
+/** One place a source file finds a harness's private files on its own. */
+export interface HarnessFileAccess {
+  readonly line: number;
+  /** What the line does, for messages: "calls homedir()", "reads HOME", or the private path it names. */
+  readonly what: string;
+}
+
+/**
+ * Every place a TypeScript or JavaScript file finds a harness's private files
+ * on its own: a `homedir()` call or `.homedir` access, a read of a user
+ * directory variable (`env.HOME`, `env["XDG_DATA_HOME"]`), or a string or
+ * template part that names a harness's home, data directory or credential
+ * file. Comments are not code and are not read.
+ */
+export function findHarnessFileAccess(fileName: string, text: string): HarnessFileAccess[] {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, scriptKind(fileName));
+  const found: HarnessFileAccess[] = [];
+  const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "homedir") {
+      found.push({ line: lineOf(node), what: "calls homedir()" });
+    } else if (ts.isPropertyAccessExpression(node) && node.name.text === "homedir") {
+      found.push({ line: lineOf(node), what: `reads ${node.getText(source)}` });
+    } else if (ts.isPropertyAccessExpression(node) && USER_DIRECTORY_VARIABLES.has(node.name.text)) {
+      found.push({ line: lineOf(node), what: `reads ${node.name.text}` });
+    } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && USER_DIRECTORY_VARIABLES.has(node.argumentExpression.text)) {
+      found.push({ line: lineOf(node), what: `reads ${node.argumentExpression.text}` });
+    } else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+      for (const pattern of HARNESS_PRIVATE_PATHS) {
+        const match = pattern.exec(node.text);
+        if (match === null) continue;
+        found.push({ line: lineOf(node), what: `names a harness's private file or directory ("${match[0].trim()}")` });
+        break;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+function checkHarnessFiles(root: string): RuleViolation[] {
+  const violations: RuleViolation[] = [];
+  for (const full of walk(path.join(root, HARNESS_FILES_DIRECTORY))) {
+    if (!hasExtension(full, SOURCE_EXTENSIONS)) continue;
+    const file = toPosix(path.relative(root, full));
+    for (const access of findHarnessFileAccess(file, fs.readFileSync(full, "utf8"))) {
+      violations.push({
+        rule: "drivers-no-harness-files",
+        file,
+        message: `line ${access.line} ${access.what}; a driver reaches a harness only through the vendor's SDK or ACP and keeps its own files under host.paths (AGENTS.md, rule one)`,
+      });
+    }
+  }
+  return violations;
+}
+
 /** Files `npm pack` would put in the tarball, relative to `root`. */
 export function packedFiles(root: string): string[] {
   const result = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" });
@@ -611,6 +721,7 @@ export function checkRepository(options: CheckOptions): RuleViolation[] {
     ...checkDistImports(root, pkg),
     ...checkDriversSkipReviewer(root, pkg),
     ...checkEffectConfinement(root, pkg),
+    ...checkHarnessFiles(root),
   ];
 }
 
@@ -619,7 +730,7 @@ function main(argv: string[]): number {
   const root = rootIndex === -1 ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..") : path.resolve(argv[rootIndex + 1] ?? ".");
   const violations = checkRepository({ root });
   if (violations.length === 0) {
-    process.stdout.write("check:rules passed: all seven repository rules hold.\n");
+    process.stdout.write("check:rules passed: all eight repository rules hold.\n");
     return 0;
   }
   for (const violation of violations) {

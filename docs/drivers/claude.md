@@ -166,9 +166,13 @@ Claude Code.
   `extraArgs: { "thinking-display": "summarized" }`, which reaches Claude
   Code as `--thinking-display summarized`. The flag sets only the display.
   Whether Claude Code thinks stays with the user's own settings
-  (`alwaysThinkingEnabled`), because the driver sets no `thinking` option.
-  The flag outranks the user's `showThinkingSummaries` setting, and setting
-  that alone gave no thinking text in a live SDK session. The catalog and
+  (`alwaysThinkingEnabled`), because the driver sets no `thinking` option;
+  the SDK's documented way to ask for the text,
+  `thinking: { type: "adaptive", display: "summarized" }`, would also turn
+  thinking on. The SDK itself passes this flag for `thinking.display`; the
+  public CLI reference does not list it. In a live SDK session with Claude
+  Code 2.1.332, the flag gave thinking text, and the SDK's
+  `settings: { showThinkingSummaries: true }` alone did not. The catalog and
   text generation queries pass no `extraArgs`.
 - **Subagents.** Every thread query sets `forwardSubagentText: true`, so
   Claude Code sends a subagent's text and thinking as well as its tool calls.

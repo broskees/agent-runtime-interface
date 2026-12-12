@@ -4917,17 +4917,18 @@ type McpServerConfig struct {
 	Headers   map[string]string `json:"headers,omitzero"`
 }
 
-// An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search.
+// An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default.
 type LaunchMcpServer struct {
-	Name       string            `json:"name"`
-	Transport  McpTransport      `json:"transport"`
-	Command    *string           `json:"command,omitzero"`
-	Args       []string          `json:"args,omitzero"`
-	Env        map[string]string `json:"env,omitzero"`
-	Cwd        *string           `json:"cwd,omitzero"`
-	URL        *string           `json:"url,omitzero"`
-	Headers    map[string]string `json:"headers,omitzero"`
-	AlwaysLoad *bool             `json:"alwaysLoad,omitzero"`
+	Name          string            `json:"name"`
+	Transport     McpTransport      `json:"transport"`
+	Command       *string           `json:"command,omitzero"`
+	Args          []string          `json:"args,omitzero"`
+	Env           map[string]string `json:"env,omitzero"`
+	Cwd           *string           `json:"cwd,omitzero"`
+	URL           *string           `json:"url,omitzero"`
+	Headers       map[string]string `json:"headers,omitzero"`
+	AlwaysLoad    *bool             `json:"alwaysLoad,omitzero"`
+	ToolTimeoutMs *int64            `json:"toolTimeoutMs,omitzero"`
 }
 
 // A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`.

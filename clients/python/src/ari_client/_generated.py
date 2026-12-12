@@ -9346,7 +9346,7 @@ class McpServerConfig:
 
 @dataclass(kw_only=True)
 class LaunchMcpServer:
-    """An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search."""
+    """An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default."""
     name: str
     transport: McpTransport
     command: str | None = None
@@ -9356,6 +9356,7 @@ class LaunchMcpServer:
     url: str | None = None
     headers: dict[str, str] | None = None
     always_load: bool | None = None
+    tool_timeout_ms: int | None = None
 
     @classmethod
     def from_json(cls, data: Any) -> LaunchMcpServer:
@@ -9370,6 +9371,7 @@ class LaunchMcpServer:
             url=optional(data, "url", decode_str),
             headers=optional(data, "headers", map_of(decode_str)),
             always_load=optional(data, "alwaysLoad", decode_bool),
+            tool_timeout_ms=optional(data, "toolTimeoutMs", decode_int),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -9390,6 +9392,8 @@ class LaunchMcpServer:
             out["headers"] = encode(self.headers)
         if self.always_load is not None:
             out["alwaysLoad"] = encode(self.always_load)
+        if self.tool_timeout_ms is not None:
+            out["toolTimeoutMs"] = encode(self.tool_timeout_ms)
         return out
 
 

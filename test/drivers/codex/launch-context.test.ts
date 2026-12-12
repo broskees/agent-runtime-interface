@@ -191,6 +191,24 @@ describe("no host prompts and host-chosen names", () => {
     await assert.rejects(second.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch: { mcpServers: [{ name: "old", transport: "sse", url: "http://127.0.0.1:1/sse" }] } }), (error) => isAriError(error, "unsupported"));
   });
 
+  test("a launch server's toolTimeoutMs reaches Codex as that server's tool_timeout_sec, and a server without one keeps Codex's default", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const launch = {
+      mcpServers: [
+        { name: "slow-tools", transport: "http", url: "http://127.0.0.1:4555/mcp", toolTimeoutMs: 1_500_500 },
+        { name: "local-tools", transport: "stdio", command: "local-tools", toolTimeoutMs: 90_000 },
+        { name: "plain-tools", transport: "http", url: "http://127.0.0.1:4556/mcp" },
+      ],
+    };
+    await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    assert.deepEqual(rig.requests("thread/start").at(-1)!["config"], {
+      "mcp_servers.slow-tools": { url: "http://127.0.0.1:4555/mcp", tool_timeout_sec: 1500.5 },
+      "mcp_servers.local-tools": { command: "local-tools", tool_timeout_sec: 90 },
+      "mcp_servers.plain-tools": { url: "http://127.0.0.1:4556/mcp" },
+    });
+  });
+
   test("LaunchContext values are never written to a file under Codex's config directories or the instance's paths", async () => {
     rig = await codexRig();
     const home = path.join(rig.root, "home");

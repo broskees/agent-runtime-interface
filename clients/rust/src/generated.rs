@@ -4751,7 +4751,7 @@ pub struct McpServerConfig {
     pub headers: Option<BTreeMap<String, String>>,
 }
 
-/// An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search.
+/// An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LaunchMcpServer {
     pub name: String,
@@ -4770,6 +4770,8 @@ pub struct LaunchMcpServer {
     pub headers: Option<BTreeMap<String, String>>,
     #[serde(rename = "alwaysLoad", default, skip_serializing_if = "Option::is_none")]
     pub always_load: Option<bool>,
+    #[serde(rename = "toolTimeoutMs", default, skip_serializing_if = "Option::is_none")]
+    pub tool_timeout_ms: Option<i64>,
 }
 
 /// A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`.

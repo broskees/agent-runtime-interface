@@ -67,3 +67,25 @@ describe("claude driver: a host with no tool server", () => {
     }
   });
 });
+
+describe("claude driver: a launch server's tool-call timeout", () => {
+  test("toolTimeoutMs reaches Claude Code as that server's timeout, and a server without one keeps Claude Code's default", async () => {
+    const slow = { name: "slow-tools", transport: "http", url: "http://127.0.0.1:4555/mcp", toolTimeoutMs: 1_500_000 } as const;
+    const local = { ...LAUNCH_SERVER, toolTimeoutMs: 90_000 };
+    const plain = { name: "plain-tools", transport: "http", url: "http://127.0.0.1:4556/mcp" } as const;
+    const rig = await openClaudeRig({ open: { launch: { mcpServers: [slow, local, plain] } }, host: { hostToolServer: "absent" } });
+    try {
+      const thread = await rig.thread();
+      await rig.simpleTurn(thread.id, "Hi.");
+      assert.deepEqual(mcpServerSets(rig), [
+        {
+          [slow.name]: { type: "http", url: slow.url, timeout: 1_500_000 },
+          [local.name]: { type: "stdio", command: local.command, timeout: 90_000 },
+          [plain.name]: { type: "http", url: plain.url },
+        },
+      ]);
+    } finally {
+      await rig.cleanup();
+    }
+  });
+});

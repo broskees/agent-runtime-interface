@@ -273,11 +273,13 @@ function launchShape(launch: LaunchContext | undefined): LaunchContext {
 }
 
 /** Codex config overrides that register each MCP server under its given name. */
-export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport: string; command?: string; args?: string[]; env?: { [key: string]: string }; cwd?: string; url?: string; headers?: { [key: string]: string } }>): {
+export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport: string; command?: string; args?: string[]; env?: { [key: string]: string }; cwd?: string; url?: string; headers?: { [key: string]: string }; toolTimeoutMs?: number }>): {
   [key: string]: unknown;
 } {
   const config: { [key: string]: unknown } = {};
   for (const server of servers) {
+    // Codex's per-server `tool_timeout_sec` (seconds, fractions allowed) bounds each tool call; without it Codex waits its default.
+    const toolTimeout = server.toolTimeoutMs === undefined ? {} : { tool_timeout_sec: server.toolTimeoutMs / 1000 };
     if (server.transport === "stdio") {
       if (server.command === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no command`, path: ["mcpServers"] }]);
       config[`mcp_servers.${server.name}`] = {
@@ -285,10 +287,11 @@ export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport
         ...(server.args === undefined ? {} : { args: [...server.args] }),
         ...(server.env === undefined ? {} : { env: { ...server.env } }),
         ...(server.cwd === undefined ? {} : { cwd: server.cwd }),
+        ...toolTimeout,
       };
     } else if (server.transport === "http") {
       if (server.url === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no url`, path: ["mcpServers"] }]);
-      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }) };
+      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }), ...toolTimeout };
     } else {
       throw callErrors.unsupported(`mcp.acceptsHostServers.${server.transport}`, `Codex does not accept ${server.transport} MCP servers`);
     }

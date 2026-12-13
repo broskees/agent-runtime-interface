@@ -277,6 +277,15 @@ exist for it.
   so tool search does not defer those tools. A resume of a live thread with a
   new `launch` replaces them the same way. Claude Code's stdio config has no
   working directory, so a stdio server with `cwd` is refused.
+- A launch server's `toolTimeoutMs` becomes its `timeout`, the SDK's
+  documented per-server tool-call timeout in milliseconds (`McpHttpServerConfig`
+  and its siblings in `sdk.d.ts`). Without it Claude Code keeps its defaults:
+  `MCP_TOOL_TIMEOUT`, about 28 hours; for HTTP and SSE servers, 60 seconds for
+  each request to answer; and an idle limit of 5 minutes (30 for stdio). A
+  per-server `timeout` raises the request limit and the idle limit to at least
+  its value
+  ([MCP docs](https://code.claude.com/docs/en/mcp), "Time limits on MCP tool
+  calls"; [environment variables](https://code.claude.com/docs/en/env-vars)).
 - `hostTools.mcpServerFor` is optional. A host with no tools of its own
   leaves it out, and Claude Code gets only the launch servers. A host that
   answers `unsupported` is skipped the same way, with an `info` diagnostic;

@@ -159,7 +159,8 @@ const instance = await acpDriver.create(host, {
   `session/new`, before an ARI thread id exists, so the driver does not call
   `hostTools.mcpServerFor` itself: a host that wants per-thread host tools
   calls it and passes the result in `launch`. A host with no tools of its
-  own needs neither.
+  own needs neither. ACP's `McpServer` has no tool-call timeout, so a
+  server's `toolTimeoutMs` is left out.
 - **Subagents.** An agent can expose a subagent as a child session
   ([v1 subagents](https://agentclientprotocol.com/protocol/v1/subagents.md),
   [v2 subagents](https://agentclientprotocol.com/protocol/v2/subagents.md)).

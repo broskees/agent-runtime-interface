@@ -32,9 +32,10 @@ export type McpServerConfig = {
   headers?: { [key: string]: string };
 };
 
-/** An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. */
+/** An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default. */
 export type LaunchMcpServer = McpServerConfig & {
   alwaysLoad?: boolean;
+  toolTimeoutMs?: number;
 };
 
 /** A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`. */
@@ -291,7 +292,7 @@ export const sessionDocument: SchemaDocument = {
       ]
     },
     "LaunchMcpServer": {
-      "description": "An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search.",
+      "description": "An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default.",
       "allOf": [
         {
           "$ref": "#/$defs/McpServerConfig"
@@ -301,6 +302,10 @@ export const sessionDocument: SchemaDocument = {
           "properties": {
             "alwaysLoad": {
               "type": "boolean"
+            },
+            "toolTimeoutMs": {
+              "type": "integer",
+              "minimum": 1000
             }
           }
         }

@@ -2,6 +2,25 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+A launch MCP server can say how long the agent waits for one of its tool
+calls: `LaunchMcpServer.toolTimeoutMs`, in milliseconds, at least 1000. A
+host whose tools can wait on a person (an approval, a question) sets it so
+the agent does not give up first.
+
+Codex. The driver passes it as the server's `tool_timeout_sec`. Without it,
+Codex 0.172 waits 300 seconds for each call.
+
+Claude. The driver passes it as the server's `timeout`. Without it, Claude
+Code gives an HTTP or SSE server's request 60 seconds to answer, and aborts a
+call that hears nothing for 5 minutes.
+
+The other drivers leave it out. Cursor's inline server config and ACP's
+`McpServer` have no such setting; the Muse, OpenCode and Pi drivers do not map
+one yet. The Go,
+Python and Rust clients carry the new field.
+
 ## 0.3.1
 
 Reasoning items from the `codex` and `claude` drivers carry text again.

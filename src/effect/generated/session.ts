@@ -26,7 +26,7 @@ export const McpServerConfigSchema: Effect.Schema.Codec<Wire.McpServerConfig> = 
   [kit.OtherFields],
 ).annotate({ identifier: "McpServerConfig" });
 
-/** An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. */
+/** An MCP server injected at launch. `alwaysLoad` keeps providers from deferring its tools behind tool search. `toolTimeoutMs` is how long, in milliseconds, the agent should wait for one tool call to this server before it gives up; a driver passes it to its vendor's documented per-server setting, and a driver whose vendor has none leaves it out (each driver's doc says which). Without it the agent keeps its own default. */
 export const LaunchMcpServerSchema: Effect.Schema.Codec<Wire.LaunchMcpServer> = Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
@@ -38,6 +38,7 @@ export const LaunchMcpServerSchema: Effect.Schema.Codec<Wire.LaunchMcpServer> = 
     url: Schema.optional(Schema.String),
     headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     alwaysLoad: Schema.optional(Schema.Boolean),
+    toolTimeoutMs: Schema.optional(kit.Integer.check(Schema.isGreaterThanOrEqualTo(1000))),
   }),
   [kit.OtherFields],
 ).annotate({ identifier: "LaunchMcpServer" });

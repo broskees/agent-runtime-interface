@@ -192,7 +192,8 @@ would a `full_access` one. A host's mode is reported with `source: "host"`.
   there are none). A host that answers `unsupported` is skipped the same way,
   with an `info` diagnostic; any other error is a `warn` diagnostic, and the
   thread starts either way. `alwaysLoad` has nothing to set: Cursor's inline server
-  config has no tool-search setting. A `read_only` thread offers the model no
+  config has no tool-search setting. Nor does `toolTimeoutMs`: it has no
+  tool-call timeout either, so the driver leaves it out. A `read_only` thread offers the model no
   MCP tools (below).
 - **Where Cursor writes them.** The driver writes no `LaunchContext` value to
   any file: not to `~/.cursor/mcp.json`, rules, hooks or any other Cursor

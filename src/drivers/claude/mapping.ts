@@ -8,7 +8,7 @@ import type { EffectiveMode, RuntimePolicy } from "../../generated/config.ts";
 import type { Failure } from "../../generated/errors.ts";
 import type { FileChange, ItemKind, ItemPatch, TodoEntry } from "../../generated/item.ts";
 import type { Question, RequestKind, RequestOption } from "../../generated/request.ts";
-import type { McpServerConfig } from "../../generated/session.ts";
+import type { LaunchMcpServer } from "../../generated/session.ts";
 import type { LimitStatus, LimitWindow, UsageSnapshot } from "../../generated/usage.ts";
 import type {
   ClaudeMcpServerConfig,
@@ -466,17 +466,19 @@ export function usageFromResult(result: ClaudeResultMessage, model: string | und
  * no working directory, so a stdio server that names one is refused rather
  * than started somewhere else.
  */
-export function claudeMcpConfig(server: McpServerConfig, alwaysLoad: boolean): ClaudeMcpServerConfig {
+export function claudeMcpConfig(server: LaunchMcpServer, alwaysLoad: boolean): ClaudeMcpServerConfig {
   const load = alwaysLoad ? { alwaysLoad: true } : {};
+  // The SDK's per-server `timeout` (milliseconds) bounds each tool call and, for HTTP and SSE, each request's wait for its first byte; without it Claude Code waits its defaults.
+  const timeout = server.toolTimeoutMs === undefined ? {} : { timeout: server.toolTimeoutMs };
   if (server.transport === "stdio") {
     if (server.command === undefined || server.command === "") throw new TypeError(`MCP server ${server.name} has no command`);
     if (server.cwd !== undefined) throw new TypeError(`MCP server ${server.name} sets a working directory, which Claude Code's stdio config cannot carry`);
-    return { type: "stdio", command: server.command, ...(server.args === undefined ? {} : { args: [...server.args] }), ...(server.env === undefined ? {} : { env: { ...server.env } }), ...load };
+    return { type: "stdio", command: server.command, ...(server.args === undefined ? {} : { args: [...server.args] }), ...(server.env === undefined ? {} : { env: { ...server.env } }), ...timeout, ...load };
   }
   if (server.transport === "http" || server.transport === "sse") {
     if (server.url === undefined || server.url === "") throw new TypeError(`MCP server ${server.name} has no url`);
     const headers = server.headers === undefined ? {} : { headers: { ...server.headers } };
-    return server.transport === "http" ? { type: "http", url: server.url, ...headers, ...load } : { type: "sse", url: server.url, ...headers, ...load };
+    return server.transport === "http" ? { type: "http", url: server.url, ...headers, ...timeout, ...load } : { type: "sse", url: server.url, ...headers, ...timeout, ...load };
   }
   throw new TypeError(`MCP server ${server.name} uses transport ${server.transport}, which Claude Code does not support`);
 }

@@ -429,7 +429,11 @@ context into `additionalContext` entries of `untrusted` kind. MCP servers go
 into the thread's config overrides as `mcp_servers.<name>`, under the name
 the host gave: `launch.mcpServers` in `thread/start`, `thread/fork` and every
 `thread/resume`, and the host's tool server from
-`hostTools.mcpServerFor(threadId)` in every `thread/resume`.
+`hostTools.mcpServerFor(threadId)` in every `thread/resume`. A launch
+server's `toolTimeoutMs` becomes its `tool_timeout_sec`, in seconds, the
+documented `[mcp_servers.<name>]` key of `config.toml`. Without it, Codex
+0.172 waits 300 seconds for each tool call (`DEFAULT_TOOL_TIMEOUT` in
+`codex-rs/codex-mcp/src/rmcp_client.rs` at `rust-v0.172.0`).
 
 `hostTools.mcpServerFor` is optional. A host with no tools of its own leaves
 it out, and a resume passes only the launch servers. A host that answers

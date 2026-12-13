@@ -86,9 +86,9 @@ export type ClaudeCanUseTool = (toolName: string, input: Record<string, unknown>
 
 /** An MCP server Claude Code runs or connects to. `alwaysLoad` keeps its tools out of tool search's deferral. */
 export type ClaudeMcpServerConfig =
-  | { type?: "stdio"; command: string; args?: string[]; env?: Record<string, string>; alwaysLoad?: boolean }
-  | { type: "sse"; url: string; headers?: Record<string, string>; alwaysLoad?: boolean }
-  | { type: "http"; url: string; headers?: Record<string, string>; alwaysLoad?: boolean };
+  | { type?: "stdio"; command: string; args?: string[]; env?: Record<string, string>; timeout?: number; alwaysLoad?: boolean }
+  | { type: "sse"; url: string; headers?: Record<string, string>; timeout?: number; alwaysLoad?: boolean }
+  | { type: "http"; url: string; headers?: Record<string, string>; timeout?: number; alwaysLoad?: boolean };
 
 /** One settings-file command hook (`Settings.hooks[event][].hooks[]`), the only kind the `claude.hooks` extension passes. */
 export type ClaudeCommandHook = { type: "command"; command: string; args?: string[]; timeout?: number; statusMessage?: string; once?: boolean; async?: boolean };

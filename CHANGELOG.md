@@ -2,7 +2,7 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
-## Unreleased
+## 0.3.2
 
 A launch MCP server can say how long the agent waits for one of its tool
 calls: `LaunchMcpServer.toolTimeoutMs`, in milliseconds, at least 1000. A

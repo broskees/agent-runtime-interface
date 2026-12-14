@@ -2,6 +2,16 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## 0.3.3
+
+Antigravity. A host's HTTP MCP server reaches `agy` again. `agy` 1.5.x
+answers a v1 `initialize` with no `mcpCapabilities`, which ACP reads as stdio
+only, so 0.3.2 refused the server and the chat never started. With no
+`mcpCapabilities` in a v1 answer, the driver now accepts `stdio` and `http`
+servers. An `agy` that sends `mcpCapabilities` is taken at its word, SSE and
+ACP v2 gain nothing, and the generic `acp` driver is unchanged. See "HTTP MCP
+servers" in `docs/drivers/antigravity.md`.
+
 ## 0.3.2
 
 A launch MCP server can say how long the agent waits for one of its tool

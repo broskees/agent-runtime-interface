@@ -22,7 +22,7 @@ import type { CreateInstanceRequest, Driver, HostServices, Instance, Session } f
 import { ARI_VERSION } from "../../version.ts";
 import { ACP_TESTED_PROTOCOL_RANGE, ACP_TESTED_PROTOCOL_VERSIONS, ACP_TESTED_SCHEMA_RELEASE } from "../../meta/acp.ts";
 import type { AcpBaseConfig } from "../../meta/acp.ts";
-import type { AcpLaunch } from "./connection.ts";
+import type { AcpHandshake, AcpLaunch } from "./connection.ts";
 import { AcpSession } from "./session.ts";
 import type { AcpAgentModes, AcpChildTranscripts, AcpSubagentReader } from "./session.ts";
 import { ACP_IDENTITY_VERSION } from "./capabilities.ts";
@@ -79,7 +79,8 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
    * names one, and always undefined for other flavors.
    */
   launch(context: AcpFlavorContext<Config>, input: OpenSessionInput, mode: string | undefined): Promise<AcpLaunch>;
-  adjustCapabilities?(capabilities: Capabilities, config: Config): Capabilities;
+  /** The flavor's changes to the capabilities the ACP base declares from the agent's `initialize` answer (`handshake`). */
+  adjustCapabilities?(capabilities: Capabilities, config: Config, handshake: AcpHandshake): Capabilities;
   /**
    * What the flavor knows of its agent's own modes, from evidence: which of
    * the agent's mode ids is which ARI mode. The driver sets the agent's mode
@@ -303,7 +304,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
           const model = options.find((option) => option.category === "model");
           if (model !== undefined) this.#modelOption = model;
         },
-        ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities) => adjust(capabilities, config) }),
+        ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities, handshake: AcpHandshake) => adjust(capabilities, config, handshake) }),
         ...(agentModes === undefined ? {} : { agentModes }),
         ...(this.#flavor.subagents === undefined ? {} : { subagents: this.#flavor.subagents }),
         ...(this.#flavor.childTranscripts === undefined ? {} : { childTranscripts: this.#flavor.childTranscripts }),

@@ -25,6 +25,8 @@
 //   --answer-protocol <n>   answer initialize with protocol version n (in the --protocol version's shape)
 //   --resume-state <state>  v2: the current state a resume reports (default idle), as if work were already running
 //   --echo-prompt-chunks    v2: report the inserted prompt as user_message_chunk updates, one per block, not one user_message
+//   --mcp-capabilities <json|absent>  the MCP transports initialize advertises, in the --protocol version's shape (v1
+//                           `mcpCapabilities`, v2 `session.mcp`); `absent` leaves the field out, as agy 1.5.x does on v1
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -252,10 +254,19 @@ function echo(params: unknown): unknown {
   return result;
 }
 
+/** The `--mcp-capabilities` field, or the default when the flag is not given; `absent` leaves the field out. */
+function mcpCapabilitiesFor<T>(fallback: T): { value?: T } {
+  const given = option("--mcp-capabilities");
+  if (given === undefined) return { value: fallback };
+  return given === "absent" ? {} : { value: JSON.parse(given) as T };
+}
+const mcpV1 = mcpCapabilitiesFor<NonNullable<acp1.AgentCapabilities["mcpCapabilities"]>>({ http: true, sse: false });
+const mcpV2 = mcpCapabilitiesFor<NonNullable<NonNullable<acp2.AgentCapabilities["session"]>["mcp"]>>({ stdio: {}, http: {} });
+
 const capabilitiesV1: acp1.AgentCapabilities = {
   loadSession: flag("--load"),
   promptCapabilities: { image: false, embeddedContext: false },
-  mcpCapabilities: { http: true, sse: false },
+  ...(mcpV1.value === undefined ? {} : { mcpCapabilities: mcpV1.value }),
   sessionCapabilities: {
     ...(flag("--load") ? {} : { resume: {} }),
     close: {},
@@ -267,7 +278,7 @@ const capabilitiesV1: acp1.AgentCapabilities = {
 
 const capabilitiesV2: acp2.AgentCapabilities = {
   session: {
-    mcp: { stdio: {}, http: {} },
+    ...(mcpV2.value === undefined ? {} : { mcp: mcpV2.value }),
     ...(flag("--fork") ? { fork: {} } : {}),
     ...(flag("--system-prompt") ? { systemPrompt: {} } : {}),
   },

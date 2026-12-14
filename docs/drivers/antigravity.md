@@ -138,6 +138,49 @@ section).
   watches all three). `checkpointing.workspace` stays false: the driver
   exposes no checkpoint extension.
 
+## HTTP MCP servers
+
+`agy` takes the host's HTTP MCP servers although its v1 `initialize` does
+not say so. ACP v1 reads an answer without `mcpCapabilities` as stdio only,
+and `agy` 1.5.x sends no `mcpCapabilities` at all (the committed recordings,
+1.5.17; a live run of 1.5.24). ARI 0.3.2 therefore refused an HTTP server
+before `session/new`, and a chat that gave one never started.
+
+The driver makes one exception, in its `adjustCapabilities`: when a v1
+`initialize` answer has no `mcpCapabilities` field, `mcp.acceptsHostServers`
+is `["stdio", "http"]`. The server then reaches `session/new` and a native
+`session/resume` (the same check guards both) with its name, URL and
+headers as the host gave them. Nothing else changes:
+
+- an `agy` that sends `mcpCapabilities` is taken at its word, so
+  `http: false` stays refused;
+- SSE is never added, and ACP v2 uses only the `session.mcp` it advertises;
+- the generic ACP driver and every other flavor keep ACP's reading, stdio
+  only.
+
+The driver still talks to the user's own unmodified `agy acp` over ACP,
+which Google documents for ACP clients
+([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)).
+`mcpServers` on `session/new` is ACP's own way to give an agent MCP servers.
+The driver writes no setting. ARI holds the server's definition in memory
+for the thread, does not persist it, and logs no header.
+
+Evidence:
+
+- A live run, 2026-12-14, of the unmodified `agy acp` 1.5.24 on the user's
+  normal profile, in a temporary empty directory, with one HTTP MCP stub on
+  the loopback address. The v1 `initialize` answer had no
+  `mcpCapabilities`, and `session/new` with the stub succeeded. The stub got
+  `initialize`, `notifications/initialized` and `tools/list`, each with the
+  synthetic `Authorization` header it was given. No prompt was sent to a
+  model.
+- `test/drivers/antigravity/http-mcp.test.ts` replays that handshake with
+  the fake agent (`--mcp-capabilities absent`) and checks each case above.
+- For reference only, T3 Code accepts the same servers from `agy` 1.5.22:
+  "agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP
+  servers" (`acceptsUnadvertisedHttpMcp: true`,
+  https://github.com/pingdotgg/t3code/blob/be97dbc73dc463b45ebbf2db21160be5468c766a/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L150-L151).
+
 ## Config
 
 | Field | Default | Meaning |
@@ -289,6 +332,7 @@ with the differences in the last rows.
 | Steer by interrupt + restart | Y | – | ACP has no method that changes a running prompt: cancel with `session/cancel`, then a new `session/prompt` ([v1 prompt turn, "Cancellation"](https://agentclientprotocol.com/protocol/v1/prompt-turn.md#cancellation)); the host does that through `planFallback` |
 | Queued messages / interrupt | Y/Y | –/Y | ACP has no native queue; the host queues |
 | MCP tools | – | Y | `session/new` takes `mcpServers` |
+| Host MCP transports | (not in §1.2) | stdio; http when advertised, or when a v1 `initialize` has no `mcpCapabilities` | `agy` 1.5.x advertises none but takes HTTP servers ([HTTP MCP servers](#http-mcp-servers)) |
 | Structured questions | Y | – | The driver does not advertise ACP elicitation |
 | Todo list / proposed plan | Y/– | Y/v2 | v2 markdown plans |
 | Accepts system / developer context | –/– | agent/first message | `systemPrompt` capability of `session/new` |

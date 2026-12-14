@@ -98,7 +98,7 @@ const instance = await acpDriver.create(host, {
   The item's `output` is the agent's `rawOutput` when it sent one, else the
   text of the tool's content; its `tool` field always carries the stored
   input and `rawOutput` (as `result`), because an ARI patch replaces `tool`
-  whole. A v2 `user_message` replaces a user message's content and a
+  whole. See "Tool identity" below for `tool.name`. A v2 `user_message` replaces a user message's content and a
   `user_message_chunk` appends to it (`UserMessage`): the first one in a
   turn the host started is the agent's copy of the prompt, so it updates the
   turn's user item rather than opening another. That item shows only the
@@ -112,6 +112,33 @@ const instance = await acpDriver.create(host, {
   others to `tool_call`); diff content becomes `changes` (with diff text
   unless `openSession({ emitDiffs: false })`). Plans become `todo_list`
   items; v2 markdown plans become `proposed_plan` items.
+- **Tool identity.** A host can match a tool item by what ACP says of the
+  call, and by nothing the driver guesses:
+  - The item's native id is the call's `toolCallId` (`strong`).
+  - `tool.name` is ACP's `name`, "the programmatic name of the invoked
+    tool, such as `read_file`. This identifies which tool is being used",
+    while `title` "describes this invocation for users"
+    ([v2 Tool Calls, "Reporting"](https://agentclientprotocol.com/protocol/v2/tool-calls.md#reporting);
+    `ToolCall.name` in the v1 schema too). The title is the item's `title`,
+    and a new title renames nothing. A later `name` replaces the name; under
+    v2 a `null` name clears it. A call with no name is named by its title,
+    as through 0.3.4.
+  - `tool.input` is the latest `rawInput`, and `tool.result` the latest
+    `rawOutput`, from the frame that opens the call through every update.
+  - ACP has no field that names a tool's MCP server, in either version. So
+    no ACP item has `tool.server` and none is `mcp_tool_call`. The driver
+    reads no server from a title, a name, an input key or `_meta`. A vendor's
+    `_meta` reaches the host unchanged as `x:acp.meta`, with the call id as
+    `nativeEntityId`. No flavor maps a vendor's own MCP mark to a server:
+    Antigravity's `_meta.is_mcp_tool_call` names no server, and Kiro
+    documents its server identity only on permission requests
+    ([kiro.md](kiro.md#mcp-tool-identity)). A host that must link an
+    interactive call of its own MCP server, such as a question, to a tool
+    item cannot do it from the item alone, and shows such a call by itself.
+
+  `test/drivers/acp/tool-identity.test.ts` checks this for both versions,
+  and `test/drivers/antigravity/live-recordings.test.ts` checks it against
+  the live `agy` captures.
 - **Requests.** `session/request_permission` becomes a `live` request whose
   options keep the agent's own option ids; `respond` answers with that id,
   never a label. Its tool call's `rawInput.command`, a string or an array of

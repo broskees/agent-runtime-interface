@@ -404,8 +404,9 @@ interface ToolState {
   readonly toolCallId: string;
   readonly itemId: string;
   kind: ItemKind;
+  /** The call's label: its latest title, else the name it opened with, else `tool`. A flavor reads it as the title. */
   name: string;
-  /** The agent's programmatic name for the tool (ACP `name`). */
+  /** The agent's programmatic name for the tool (ACP `name`): the item's `tool.name` whenever the agent gave one. */
   nativeName: string | undefined;
   /** What every frame of the call said of it (`AcpSeenToolCall`), for a flavor's permission reader; undefined without one. */
   readonly seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; marked: boolean } | undefined;
@@ -1586,9 +1587,13 @@ export class AcpSession implements Session {
     transcript.send({ type: "item.upsert", item: { id: message.itemId, [field]: text, ...(settles ? { status: "completed" } : {}) } });
   }
 
-  /** The item's `tool` field, whole: an ARI patch replaces it, so it always carries the stored input and result. */
+  /**
+   * The item's `tool` field, whole: an ARI patch replaces it, so it always carries the stored input and result. Its
+   * name is the agent's programmatic name (ACP `name`), which "identifies which tool is being used"; only a call with
+   * none is named by its title, display text. ACP has no field that names a tool's MCP server, so there is no `server`.
+   */
   #toolInvocation(tool: ToolState): { name: string; input?: unknown; result?: unknown } {
-    return { name: tool.name, ...(tool.input === undefined ? {} : { input: tool.input }), ...(tool.rawOutput === undefined ? {} : { result: tool.rawOutput }) };
+    return { name: tool.nativeName ?? tool.name, ...(tool.input === undefined ? {} : { input: tool.input }), ...(tool.rawOutput === undefined ? {} : { result: tool.rawOutput }) };
   }
 
   /**
@@ -1653,16 +1658,15 @@ export class AcpSession implements Session {
     }
     const wasSettled = tool.settled;
     const patch: ItemPatch = { id: tool.itemId };
+    const invokedAs = this.#toolInvocation(tool).name;
     let toolChanged = false;
     if (update.title !== undefined) {
-      // A new title also names the tool; a cleared title leaves the name it had.
+      // A new title is the call's label, and names the tool only while the agent gave no name; a cleared title leaves the label it had.
       patch.title = update.title;
-      if (update.title !== null && update.title !== tool.name) {
-        tool.name = update.title;
-        toolChanged = true;
-      }
+      if (update.title !== null) tool.name = update.title;
     }
     if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
+    if (this.#toolInvocation(tool).name !== invokedAs) toolChanged = true;
     if (tool.seen !== undefined) {
       if (update.name !== undefined) tool.seen.names.add(update.name ?? undefined);
       if (update.kind !== undefined) tool.seen.kinds.add(update.kind ?? undefined);

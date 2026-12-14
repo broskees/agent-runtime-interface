@@ -268,6 +268,20 @@ refusal above (each disagreement either way round, partial requests for a
 known `run_command`, later updates and a reused call id), MCP tools, other
 tools and the generic `acp` driver against the fake agent.
 
+## Tool identity
+
+Tool items follow the [ACP base driver](acp.md) ("Tool identity"). The
+live captures show `agy`'s shell call with `name: "run_command"` and the
+command line as its `title`, so its item's `tool.name` is `run_command`,
+not the command. Google's ACP page for `agy`
+([ACP server (agy acp)](https://antigravity.google/docs/cli/acp/), read
+2026-12-14) defines no tool call field beyond ACP's, so none names an MCP
+server and no item has `tool.server`. Whatever an MCP call's `rawInput`
+holds stays in `tool.input` as sent; the driver reads no server from it, nor
+from the MCP mark `_meta.is_mcp_tool_call`, which is a flag.
+`test/drivers/antigravity/live-recordings.test.ts` checks the captured
+call's item.
+
 ## Config
 
 | Field | Default | Meaning |

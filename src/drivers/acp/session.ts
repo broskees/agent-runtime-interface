@@ -285,28 +285,30 @@ export interface AcpSubagentLaunch {
  */
 export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
 
-/** What the session saw of a tool call before a permission request about it: ACP `name` and `kind`, unset when a frame left them out. */
-export interface AcpKnownToolCall {
-  /** The `name` and `kind` of the frame that opened the call. */
-  readonly opening: { readonly name: string | undefined; readonly kind: string | undefined };
-  /** The `name` and `kind` as the latest frame that sent each left them. */
-  readonly latest: { readonly name: string | undefined; readonly kind: string | undefined };
-  /** The `_meta` of the frame that opened the call. */
-  readonly meta: unknown;
+/**
+ * What every frame of a tool call said of it, for a permission request about it: each ACP `name` and `kind` a frame
+ * sent, and each `_meta` a frame carried. The frame that opened the call adds its name and kind even when it left one
+ * out (as undefined): it is the whole call, not a patch. A call id the agent opens again in the same turn adds to the
+ * same record.
+ */
+export interface AcpSeenToolCall {
+  readonly names: ReadonlySet<string | undefined>;
+  readonly kinds: ReadonlySet<string | undefined>;
+  readonly metas: readonly unknown[];
 }
 
 /**
  * Reads the command a permission request's tool call asks to run, for a
  * flavor whose agent puts it somewhere other than ACP's `rawInput.command`.
  * `toolCall` is the request's own tool call as the agent sent it (v1
- * `toolCall`, v2 `subject.toolCall`); `known` is what the session saw of the
- * call before, when it saw the call. Undefined: not the flavor's call, and the
+ * `toolCall`, v2 `subject.toolCall`); `seen` is what the call's frames said of
+ * it, when the session saw the call. Undefined: not the flavor's call, and the
  * base reads `rawInput.command` as for any agent. An object: the flavor's call,
  * read by the flavor alone and never by the base; with no `command` the
  * request goes out without one, and `cwd` (only beside a command) replaces the
  * thread's directory.
  */
-export type AcpPermissionCommandReader = (toolCall: unknown, known: AcpKnownToolCall | undefined) => { readonly command?: readonly string[]; readonly cwd?: string } | undefined;
+export type AcpPermissionCommandReader = (toolCall: unknown, seen: AcpSeenToolCall | undefined) => { readonly command?: readonly string[]; readonly cwd?: string } | undefined;
 
 /** A call that a flavor knows spawned a subagent, and what it says of the child. */
 export interface AcpSpawn {
@@ -401,10 +403,8 @@ interface ToolState {
   name: string;
   /** The agent's programmatic name for the tool (ACP `name`). */
   nativeName: string | undefined;
-  /** The agent's kind for the tool (ACP `kind`), as the latest frame that sent one left it. */
-  nativeKind: string | undefined;
-  /** The ACP `name` and `kind` of the frame that opened the call. */
-  readonly opening: { readonly name: string | undefined; readonly kind: string | undefined };
+  /** What every frame of the call said of it (`AcpSeenToolCall`), for a flavor's permission reader. */
+  readonly seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; readonly metas: unknown[] };
   /** The `_meta` of the frame that opened the call. */
   readonly meta: unknown;
   status: ItemStatus;
@@ -1612,8 +1612,7 @@ export class AcpSession implements Session {
         kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
         nativeName: update.name ?? undefined,
-        nativeKind: update.kind ?? undefined,
-        opening: { name: update.name ?? undefined, kind: update.kind ?? undefined },
+        seen: { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), metas: update._meta === undefined || update._meta === null ? [] : [update._meta] },
         meta: update._meta ?? undefined,
         status,
         input: update.rawInput ?? undefined,
@@ -1660,7 +1659,9 @@ export class AcpSession implements Session {
       }
     }
     if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
-    if (update.kind !== undefined) tool.nativeKind = update.kind ?? undefined;
+    if (update.name !== undefined) tool.seen.names.add(update.name ?? undefined);
+    if (update.kind !== undefined) tool.seen.kinds.add(update.kind ?? undefined);
+    if (update._meta !== undefined && update._meta !== null) tool.seen.metas.push(update._meta);
     if (update.rawInput !== undefined) {
       tool.input = update.rawInput ?? undefined;
       toolChanged = true;
@@ -2455,8 +2456,7 @@ export class AcpSession implements Session {
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
     // A flavor that knows its agent's own command tool reads that call alone; any other call gets ACP's `rawInput.command`.
-    const seen: AcpKnownToolCall | undefined = known === undefined ? undefined : { opening: known.opening, latest: { name: known.nativeName, kind: known.nativeKind }, meta: known.meta };
-    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.(toolCall, seen) : undefined;
+    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.(toolCall, known?.seen) : undefined;
     if (flavorCommand !== undefined) {
       if (flavorCommand.command !== undefined) {
         command = [...flavorCommand.command];

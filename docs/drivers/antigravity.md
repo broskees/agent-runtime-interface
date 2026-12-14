@@ -200,11 +200,26 @@ with no `Cwd`. Through 0.3.3 such a request reached the host with no
 asking the user.
 
 The driver reads that call itself (`readAntigravityPermissionCommand`,
-given to the ACP base driver as its `permissionCommand` reader). The call is
-the driver's once the permission request, or the frame that opened the call,
-names `run_command` without the MCP mark (`_meta.is_mcp_tool_call`). From
-then on the base never reads its `rawInput.command`. When everything agrees
-and is well formed:
+given to the ACP base driver as its `permissionCommand` reader). The session
+keeps, for each call id in a turn, every ACP `name` and `kind` its frames
+sent and every `_meta` they carried: the opening `tool_call`, each update,
+and a second `tool_call` that reuses the id. An opening frame that leaves
+out `name` or `kind` counts as one that names no tool or kind, since it is
+the whole call, not a patch. One rule then covers those frames and the
+permission request together:
+
+1. **An MCP tool.** An MCP mark (`_meta.is_mcp_tool_call`) on any of them,
+   and no `CommandLine` key in the request's `rawInput`: the ACP base
+   driver reads `rawInput.command`, as for any agent.
+2. **`agy`'s shell tool.** Otherwise, `run_command` named by any of them, or
+   a `CommandLine` key in the request's `rawInput`: the driver alone reads
+   the call, and the base never reads its `rawInput.command`.
+3. **Anything else.** The ACP base driver reads `rawInput.command`, as
+   before.
+
+Under rule 2, when the request names `run_command` with kind `execute`,
+every name seen is `run_command`, every kind seen is `execute`, no MCP mark
+was seen, and the input is well formed:
 
 - `subject.command` is `[CommandLine]`: the whole command as one string,
   exactly as `agy` sent it, never split, trimmed or quoted again;
@@ -216,28 +231,26 @@ and is well formed:
   under `full_access` the driver still answers with the narrowest accepting
   option.
 
-The request goes out with no `command`, so a host that needs one refuses,
-when:
+Otherwise the request goes out with no `command`, so a host that needs one
+refuses. That covers:
 
-- the request and the call disagree, or one leaves a piece out: the request
-  must say `name: "run_command"` and `kind: "execute"` without the MCP mark;
-  the frame that opened the call, when the session saw one, must say the
-  same; and no later frame may have changed the name or kind;
-- `rawInput` is not an object, or `CommandLine` is missing, not a string,
-  empty, only whitespace or holds a NUL byte;
-- `rawInput` also has a `command`, so two fields name a command;
-- `Cwd` is there but is not an absolute path (`path.isAbsolute` on the
-  machine where `agy` runs), such as an empty, padded or relative string, a
-  number or `null`, or it holds a NUL byte. No process runs a command line,
+- frames or a request that disagree on the name, the kind or the MCP mark,
+  or leave one out, such as a partial request for a known `run_command`, a
+  later update that renames the call or marks it MCP, or a call id opened
+  again as an MCP tool;
+- a `rawInput` that is not an object, or a `CommandLine` that is missing,
+  not a string, empty, only whitespace or holds a NUL byte;
+- a `command` beside `CommandLine`, so two fields name a command;
+- a `Cwd` that is not an absolute path (`path.isAbsolute` on the machine
+  where `agy` runs), such as an empty, padded or relative string, a number
+  or `null`, or one that holds a NUL byte. No process runs a command line,
   and no file system opens a path, with a NUL byte in it.
 
 The title and `toolSummary` never become a command: they describe the call,
 and `run_command` runs `CommandLine`. Only the permission request's own
-`rawInput` holds the command; the opening frame only has to agree on what
-the call is. A call whose request and opening frame both name another
-tool, and an MCP tool named `run_command` that both mark as one, keep the
-ACP base driver's reading of `rawInput.command`. The generic `acp` driver
-and the other flavors have no such reader, so nothing changes for them.
+`rawInput` holds the command; the other frames only have to agree on what
+the call is. The generic `acp` driver and the other flavors have no such
+reader, so nothing changes for them.
 
 The driver still talks to the user's own unmodified `agy acp` over ACP
 ([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)),
@@ -247,9 +260,9 @@ and reads only `kind`, `name`, `rawInput` and `_meta`, fields of ACP's own
 Evidence: `test/drivers/antigravity/live-recordings.test.ts` replays both
 recordings and checks each request's subject, and
 `test/drivers/antigravity/command-permissions.test.ts` checks `Cwd`, each
-refusal above (each disagreement either way round, and partial requests for
-a known `run_command`), other tools and the generic `acp` driver against
-the fake agent.
+refusal above (each disagreement either way round, partial requests for a
+known `run_command`, later updates and a reused call id), MCP tools, other
+tools and the generic `acp` driver against the fake agent.
 
 ## Config
 

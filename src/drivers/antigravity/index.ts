@@ -60,7 +60,7 @@ import type { Capabilities } from "../../generated/capabilities.ts";
 import type { AcpHandshake } from "../acp/connection.ts";
 import { createAcpDriver } from "../acp/driver.ts";
 import type * as V1 from "../acp/generated/v1.ts";
-import type { AcpAgentModes, AcpKnownToolCall, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
+import type { AcpAgentModes, AcpSeenToolCall, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
 import type { SubagentOutcome } from "../../generated/subagent.ts";
 
 export type { AntigravityConfig } from "../../meta/antigravity.ts";
@@ -192,10 +192,6 @@ function swarmWorkers(input: { readonly [key: string]: unknown }): Array<{ name?
 /** The programmatic name of `agy`'s own shell tool. */
 const RUN_COMMAND = "run_command";
 
-function isMcpToolCall(meta: unknown): boolean {
-  return asRecord(meta)?.["is_mcp_tool_call"] === true;
-}
-
 /**
  * The command a permission request for `agy`'s own shell tool asks to run,
  * and where (docs/drivers/antigravity.md, "Command permissions"). `agy` 1.5.17
@@ -204,36 +200,37 @@ function isMcpToolCall(meta: unknown): boolean {
  * `CommandLine` and, when it names one, the directory in `Cwd`; it leaves
  * `rawInput.command`, ACP's usual place, empty.
  *
- * Once the request or the frame that opened the call names `run_command`
- * without the MCP mark (`_meta.is_mcp_tool_call`), the call is this reader's
- * alone, and the base never reads its `rawInput.command`. It gives a command
- * only when the request and every frame the session saw agree: name
- * `run_command`, kind `execute`, no MCP mark, and nothing left out. Then the
- * command goes to the host as one string, exactly as sent, and `Cwd` exactly
- * as sent; with no `Cwd` the base keeps the thread's directory. Only the
- * request's `rawInput` counts: the title and `toolSummary` describe the call
- * and are never a command.
+ * One rule over every frame the session saw for the call id (`seen`) and the
+ * request itself:
+ * 1. an MCP mark (`_meta.is_mcp_tool_call`) on any of them, and no
+ *    `CommandLine` key in the request's `rawInput`: an MCP tool, which the
+ *    base reads as it reads any agent's (`rawInput.command`);
+ * 2. else, `run_command` named by any of them, or a `CommandLine` key in the
+ *    request's `rawInput`: this reader's call alone, never the base's. It
+ *    gives `[CommandLine]` only when the request names `run_command` with
+ *    kind `execute`, every name seen is `run_command`, every kind seen is
+ *    `execute`, no MCP mark was seen, and `CommandLine` and `Cwd` pass the
+ *    checks below; anything else gives no command;
+ * 3. else, not `agy`'s shell tool: the base reads it.
  *
- * A call this reader owns but cannot trust gives no command, so a host that
- * needs one to approve a command refuses: frames that disagree or leave a
- * piece out; a `CommandLine` that is missing, not a string, blank or holds a
- * NUL byte; a `command` beside it, since then two fields name a command; a
- * `Cwd` that is not an absolute path or holds a NUL byte. No process runs a
+ * The command goes to the host as one string, exactly as sent, and `Cwd`
+ * exactly as sent; with no `Cwd` the base keeps the thread's directory. The
+ * title and `toolSummary` describe the call and are never a command. A
+ * `CommandLine` that is missing, not a string, blank or holds a NUL byte, a
+ * `command` beside it (two fields would name a command), or a `Cwd` that is
+ * not an absolute path or holds a NUL byte gives no command: no process runs a
  * command line, and no file system opens a path, with a NUL byte in it.
- *
- * Any other call, an MCP tool that both the request and the opening frame
- * mark as one included, is not `agy`'s shell tool, and the base reads it as it
- * reads any agent's.
  */
-function readAntigravityPermissionCommand(toolCall: unknown, known: AcpKnownToolCall | undefined): { command?: string[]; cwd?: string } | undefined {
-  const call = asRecord(toolCall);
-  const requestSaysNative = call?.["name"] === RUN_COMMAND && !isMcpToolCall(call["_meta"]);
-  const openingSaysNative = known?.opening.name === RUN_COMMAND && !isMcpToolCall(known.meta);
-  if (!requestSaysNative && !openingSaysNative) return undefined;
-  const requestAgrees = requestSaysNative && call?.["kind"] === "execute";
-  const knownAgrees = known === undefined || (openingSaysNative && known.opening.kind === "execute" && known.latest.name === RUN_COMMAND && known.latest.kind === "execute");
-  if (!requestAgrees || !knownAgrees) return {};
-  const input = asRecord(call?.["rawInput"]);
+function readAntigravityPermissionCommand(toolCall: unknown, seen: AcpSeenToolCall | undefined): { command?: string[]; cwd?: string } | undefined {
+  const call = asRecord(toolCall) ?? {};
+  const input = asRecord(call["rawInput"]);
+  const hasCommandLine = input !== undefined && Object.hasOwn(input, "CommandLine");
+  const names = [...(seen?.names ?? []), call["name"]];
+  const kinds = [...(seen?.kinds ?? []), call["kind"]];
+  const mcp = [...(seen?.metas ?? []), call["_meta"]].some((meta) => asRecord(meta)?.["is_mcp_tool_call"] === true);
+  if (mcp && !hasCommandLine) return undefined;
+  if (!hasCommandLine && !names.includes(RUN_COMMAND)) return undefined;
+  if (mcp || !names.every((name) => name === RUN_COMMAND) || !kinds.every((kind) => kind === "execute")) return {};
   const commandLine = input?.["CommandLine"];
   if (input === undefined || typeof commandLine !== "string" || commandLine.trim() === "" || commandLine.includes("\0") || Object.hasOwn(input, "command")) return {};
   if (!Object.hasOwn(input, "Cwd")) return { command: [commandLine] };

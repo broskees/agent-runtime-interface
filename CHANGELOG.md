@@ -11,14 +11,17 @@ permission request reached the host with no `command`, and a host that needs
 one refused without asking. For `agy`'s own `run_command` execute call, the
 driver now sends `CommandLine` as the request's `command`, one string, and
 `Cwd`, else the thread's directory, as its `cwd`, both exactly as sent.
-Once the request or the frame that opened the call names `run_command`, the
-two must agree on name, kind and MCP mark, or the request carries no
-command and `rawInput.command` is never read. A missing, blank or malformed
+One rule covers every frame of the call id and the request. An MCP mark on
+any of them, with no `CommandLine`, is an MCP tool and keeps ACP's
+`rawInput.command`. Otherwise `run_command` or a `CommandLine` anywhere
+makes it `agy`'s call, and `rawInput.command` is never read. It gets a
+command only when the request names `run_command` and `execute`, every
+frame agrees, and none carries the MCP mark. A missing, blank or malformed
 `CommandLine`, a `command` beside it, a `Cwd` that is not an absolute path,
 or a NUL byte in either also gives no command, and the title and
-`toolSummary` never become one. Other tools, an MCP tool named `run_command`
-and the generic `acp` driver are unchanged, as are approvals and modes. See
-"Command permissions" in `docs/drivers/antigravity.md`.
+`toolSummary` never become one. Other tools and the generic `acp` driver
+are unchanged, as are approvals and modes. See "Command permissions" in
+`docs/drivers/antigravity.md`.
 
 ## 0.3.3
 

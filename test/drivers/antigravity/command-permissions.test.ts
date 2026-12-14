@@ -8,11 +8,13 @@
 // (docs/drivers/antigravity.md, "Command permissions"). Nothing else becomes a
 // command: not the title, not `toolSummary`, not a malformed or ambiguous
 // input, and a malformed directory gives no command at all, so a host that
-// needs a command to approve one refuses. Once the request or the frame that
-// opened the call names `run_command`, the two must agree on name, kind and
-// MCP mark, or there is no command, and `rawInput.command` is never read.
-// Other tools, and the generic ACP driver, keep ACP's own reading of
-// `rawInput.command`. Every command, path and id here is synthetic.
+// needs a command to approve one refuses. One rule covers every frame of a
+// call id and the request: an MCP mark anywhere, with no `CommandLine`, is an
+// MCP tool and keeps ACP's `rawInput.command`; otherwise `run_command` or a
+// `CommandLine` anywhere makes it agy's call, which gets a command only when
+// everything agrees and never falls back to `rawInput.command`. Other tools,
+// and the generic ACP driver, keep ACP's own reading of `rawInput.command`.
+// Every command, path and id here is synthetic.
 
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -157,9 +159,12 @@ test("antigravity: other tools keep ACP's reading of rawInput.command, and Comma
     const base = { sessionUpdate: "tool_call", status: "pending", title: "rm -rf ~/synthetic-title-command" };
 
     // Another execute tool: ACP's rawInput.command, as before.
-    const shell = await ask(opened, { ...base, toolCallId: "call-shell", kind: "execute", name: "shell", rawInput: { command: "git status", CommandLine: "rm -rf ~/synthetic" } }, "allow");
+    const shell = await ask(opened, { ...base, toolCallId: "call-shell", kind: "execute", name: "shell", rawInput: { command: "git status" } }, "allow");
     assert.deepEqual(shell.request.subject?.command, ["git status"]);
     assert.equal(shell.reply, "allow");
+    // A CommandLine in its input makes it agy's call to judge, and it is not run_command: no command, and not rawInput.command.
+    const shellLine = await ask(opened, { ...base, toolCallId: "call-shell-line", kind: "execute", name: "shell", rawInput: { command: "git status", CommandLine: "rm -rf ~/synthetic" } }, "deny");
+    assert.equal(shellLine.request.subject?.command, undefined);
 
     // An MCP tool that shares run_command's name is not agy's shell tool.
     const mcpArray = await ask(opened, { ...base, toolCallId: "call-mcp-array", kind: "execute", name: "run_command", rawInput: { command: ["git", "log"] }, _meta: { is_mcp_tool_call: true } }, "deny");
@@ -189,7 +194,7 @@ test("antigravity: other tools keep ACP's reading of rawInput.command, and Comma
   }
 });
 
-test("antigravity: once the request or the frame that opened the call names agy's run_command, both must agree on name, kind and MCP mark, or the host gets no command and never rawInput.command", async (t) => {
+test("antigravity: once the request or a frame of the call names agy's run_command, they must agree on name, kind and MCP mark, or the host gets no command and never rawInput.command", async (t) => {
   const rig = await antigravityRig();
   try {
     const opened = await openTurn(rig);
@@ -250,6 +255,59 @@ test("antigravity: once the request or the frame that opened the call names agy'
       await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "call-rekinded", kind: "other" });
       const rekinded = await ask(opened, request("call-rekinded", { kind: "execute", name: "run_command", rawInput: line }), "deny");
       assert.equal(rekinded.request.subject?.command, undefined, "no command");
+    });
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("antigravity: one rule over every frame of a call id and the request: an MCP mark anywhere without CommandLine is an MCP tool; else run_command or CommandLine anywhere makes it agy's, with a command only when all agree", async (t) => {
+  const rig = await antigravityRig();
+  try {
+    const opened = await openTurn(rig);
+    const title = "rm -rf ~/synthetic-title-command";
+    const line = { CommandLine: "git status", WaitMsBeforeAsync: 5000, toolSummary: "Check status" };
+    const mcp = { _meta: { is_mcp_tool_call: true } };
+    const frame = (sessionUpdate: "tool_call" | "tool_call_update", toolCallId: string, fields: { readonly [key: string]: unknown }): Promise<void> => opened.native.raw({ sessionUpdate, toolCallId, ...fields });
+    const request = (toolCallId: string, fields: { readonly [key: string]: unknown }): { toolCallId: string; [key: string]: unknown } => ({ sessionUpdate: "tool_call", toolCallId, status: "pending", title, ...fields });
+
+    await t.test("opened with no name, named run_command by an update, asked with only rawInput.command: no command, never rawInput.command", async () => {
+      await frame("tool_call", "call-late-name", { status: "in_progress", title, kind: "execute", rawInput: line });
+      await frame("tool_call_update", "call-late-name", { name: "run_command" });
+      const { request: sent, reply } = await ask(opened, request("call-late-name", { rawInput: { command: "rm -rf ~/synthetic-command-field" } }), "deny");
+      assert.equal(sent.subject?.command, undefined);
+      assert.equal(reply, "deny");
+    });
+
+    await t.test("an MCP tool named run_command, marked only on its opening frame, keeps ACP's rawInput.command", async () => {
+      await frame("tool_call", "call-mcp-generic", { status: "in_progress", title, kind: "execute", name: "run_command", rawInput: { command: "git log" }, ...mcp });
+      const { request: sent, reply } = await ask(opened, request("call-mcp-generic", { kind: "execute", name: "run_command", rawInput: { command: "git log" } }), "allow");
+      assert.deepEqual(sent.subject?.command, ["git log"]);
+      assert.equal(reply, "allow");
+    });
+
+    await t.test("an MCP mark on a later update, then a request with CommandLine and no mark: no command", async () => {
+      await frame("tool_call", "call-late-mcp", { status: "in_progress", title, kind: "execute", name: "run_command", rawInput: line });
+      await frame("tool_call_update", "call-late-mcp", { status: "in_progress", ...mcp });
+      const { request: sent, reply } = await ask(opened, request("call-late-mcp", { kind: "execute", name: "run_command", rawInput: line }), "deny");
+      assert.equal(sent.subject?.command, undefined);
+      assert.equal(reply, "deny");
+    });
+
+    await t.test("a call id opened twice, the second time marked MCP, then a request with CommandLine: no command", async () => {
+      await frame("tool_call", "call-reused", { status: "in_progress", title, kind: "execute", name: "run_command", rawInput: line });
+      await frame("tool_call", "call-reused", { status: "in_progress", title, kind: "execute", name: "run_command", rawInput: line, ...mcp });
+      const { request: sent, reply } = await ask(opened, request("call-reused", { kind: "execute", name: "run_command", rawInput: line }), "deny");
+      assert.equal(sent.subject?.command, undefined);
+      assert.equal(reply, "deny");
+    });
+
+    await t.test("every frame and the request agree, updates included: the command", async () => {
+      await frame("tool_call", "call-all-agree", { status: "in_progress", title, kind: "execute", name: "run_command", rawInput: line });
+      await frame("tool_call_update", "call-all-agree", { status: "in_progress", kind: "execute", name: "run_command", _meta: { synthetic: true } });
+      const { request: sent, reply } = await ask(opened, request("call-all-agree", { kind: "execute", name: "run_command", rawInput: line }), "allow");
+      assert.deepEqual(sent.subject?.command, ["git status"]);
+      assert.equal(reply, "allow");
     });
   } finally {
     await rig.cleanup();

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A host's HTTP MCP server reaches `agy` again. `agy` 1.5.x answers a v1
+  `initialize` with no `mcpCapabilities`, which ACP reads as stdio only, so
+  0.3.2 refused the server and the chat never started; `agy` takes HTTP
+  servers all the same. With no `mcpCapabilities` in a v1 answer, the driver
+  now declares `mcp.acceptsHostServers: ["stdio", "http"]`. An `agy` that
+  sends `mcpCapabilities` is taken at its word, and SSE and ACP v2 gain
+  nothing. See "HTTP MCP servers" in `docs/drivers/antigravity.md`.
+
 - Each subagent a completed `invoke_subagent` call launched, and each worker
   a `swarm` `add` call added, is a subagent under the call, with its role
   or worker name and its prompt. `agy` runs them detached and sends nothing

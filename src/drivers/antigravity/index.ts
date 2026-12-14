@@ -31,7 +31,9 @@
 //   each record settles with its launch (`readAntigravitySubagents`);
 // - its v1 `initialize` does not advertise `subagents`: the live `agy`
 //   recordings pin the handshake, and nobody has recorded what `agy` sends a
-//   client that advertises it (docs/drivers/antigravity.md, "Subagents").
+//   client that advertises it (docs/drivers/antigravity.md, "Subagents");
+// - a v1 `agy` that answers `initialize` with no `mcpCapabilities` at all
+//   still takes the host's HTTP MCP servers (`antigravityMcpTransports`).
 
 import * as fs from "node:fs/promises";
 import { callErrors } from "../../errors.ts";
@@ -49,7 +51,10 @@ import {
 } from "../../meta/antigravity.ts";
 import type { AntigravityConfig } from "../../meta/antigravity.ts";
 import type { Driver } from "../../runtime.ts";
+import type { Capabilities } from "../../generated/capabilities.ts";
+import type { AcpHandshake } from "../acp/connection.ts";
 import { createAcpDriver } from "../acp/driver.ts";
+import type * as V1 from "../acp/generated/v1.ts";
 import type { AcpAgentModes, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
 import type { SubagentOutcome } from "../../generated/subagent.ts";
 
@@ -179,6 +184,22 @@ function swarmWorkers(input: { readonly [key: string]: unknown }): Array<{ name?
   });
 }
 
+/**
+ * The host MCP transports `agy` takes. ACP v1 reads an `initialize` without
+ * `mcpCapabilities` as stdio only, but `agy` 1.5.x sends none and still takes
+ * HTTP servers on `session/new` and `session/resume`: a live run of the
+ * unmodified `agy acp` 1.5.24 did (docs/drivers/antigravity.md, "HTTP MCP
+ * servers"). So a v1 answer with no `mcpCapabilities` at all adds `http`. An
+ * `agy` that sends `mcpCapabilities` is taken at its word, so `http: false`
+ * stays refused; SSE and ACP v2 gain nothing.
+ */
+function antigravityMcpTransports(accepted: Capabilities["mcp"]["acceptsHostServers"], handshake: AcpHandshake): Capabilities["mcp"]["acceptsHostServers"] {
+  if (handshake.version !== 1 || accepted.includes("http")) return accepted;
+  const advertised = (handshake.agentCapabilities as V1.AgentCapabilities | undefined)?.mcpCapabilities;
+  if (advertised !== undefined && advertised !== null) return accepted;
+  return [...accepted, "http"];
+}
+
 /** An Antigravity driver. */
 export function createAntigravityDriver(): Driver<AntigravityConfig> {
   const driver = createAcpDriver<AntigravityConfig>({
@@ -208,8 +229,9 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
     // Its handshake stays as the live recordings pin it until someone records `agy` with `subagents` advertised.
     advertiseSubagents: false,
 
-    adjustCapabilities: (capabilities) => ({
+    adjustCapabilities: (capabilities, _config, handshake) => ({
       ...capabilities,
+      mcp: { ...capabilities.mcp, acceptsHostServers: antigravityMcpTransports(capabilities.mcp.acceptsHostServers, handshake) },
       // Launches only: a record settles with its launch, and agy says nothing of a subagent over ACP after that.
       subagents: { supported: true, exposesThreadIds: false, lifecycle: false, wait: false, stop: false },
       // Antigravity's permission prompts take one of their fixed choices, never a typed answer.

@@ -65,7 +65,7 @@ import type { Thread } from "../../generated/thread.ts";
 import type { HostServices, Session } from "../../runtime.ts";
 import { ACP_EXTENSION, ACP_IDENTITY_VERSION, ARI_RUNTIME_MODES, acpCapabilities, agentTakesSystemPrompt, v1ResumeMethod } from "./capabilities.ts";
 import { ACP_ERRORS, AcpConnection, callErrorFrom } from "./connection.ts";
-import type { AcpLaunch } from "./connection.ts";
+import type { AcpHandshake, AcpLaunch } from "./connection.ts";
 import type * as V1 from "./generated/v1.ts";
 import type * as V2 from "./generated/v2.ts";
 import {
@@ -330,8 +330,8 @@ export interface AcpSessionSettings {
   readonly launch: (mode: string | undefined) => Promise<AcpLaunch>;
   /** The canonical form of a directory, so a workspace reached through a symbolic link gives the same thread. */
   readonly canonicalPath: (directory: string) => Promise<string>;
-  /** A flavor's changes to the declared capabilities. */
-  readonly adjustCapabilities?: (capabilities: Capabilities) => Capabilities;
+  /** A flavor's changes to the declared capabilities, given the agent's `initialize` answer. */
+  readonly adjustCapabilities?: (capabilities: Capabilities, handshake: AcpHandshake) => Capabilities;
   /** What the flavor knows of its agent's modes; `ARI_NAMED_MODES` when it knows nothing. */
   readonly agentModes?: AcpAgentModes;
   /** Told the config options each time the agent sends a new list. */
@@ -1024,7 +1024,7 @@ export class AcpSession implements Session {
     const runtimeModes = this.#declaredModes();
     const childSessions = this.#current.version === 2 || this.#settings.advertiseSubagents !== false;
     const base = acpCapabilities(this.#current.handshake, { forkAcrossDirectories: this.#forkAcrossDirectories, childSessions, offersModel, ...(runtimeModes === undefined ? {} : { runtimeModes }) });
-    const next = this.#settings.adjustCapabilities?.(base) ?? base;
+    const next = this.#settings.adjustCapabilities?.(base, this.#current.handshake) ?? base;
     const changed = this.#capabilities !== undefined && JSON.stringify(next) !== JSON.stringify(this.#capabilities);
     this.#capabilities = next;
     if (changed) this.#emit({ type: "capabilities.updated", capabilities: next });

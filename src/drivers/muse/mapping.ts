@@ -195,22 +195,28 @@ export function itemFromMuse(item: MuseItem, context: ItemContext): Item {
   }
 }
 
+/**
+ * A `toolCall` item's kind and payload. Whatever its kind, the item keeps the call's tool name (MSP `tool`) and
+ * arguments (`args`, parsed when they are a JSON object, else the string as sent) as `tool`, so a host can tell the
+ * call apart from others. MSP's `Item` has no field that names a tool's MCP server, so there is no `server`.
+ */
 function toolItem(item: MuseItem, cwd: string): Partial<Item> {
   const name = item.tool ?? "tool";
   const args = parseArgs(item.args);
   const output = item.visibleOutput ?? "";
+  const tool = { name, input: args ?? item.args ?? null };
   if (/shell|bash|exec_command/i.test(name)) {
     const command = stringArg(args, "command", "cmd");
-    return { kind: "command_execution", command: [command ?? item.args ?? ""], cwd, output, ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }) };
+    return { kind: "command_execution", command: [command ?? item.args ?? ""], cwd, tool, output, ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }) };
   }
   const path = stringArg(args, "file_path", "path", "filePath");
-  if (path !== undefined && /write|edit|patch/i.test(name)) return { kind: "file_change", changes: [{ kind: "modify", path: absolutePath(cwd, path) }], output };
-  if (path !== undefined && /read|list|view|cat/i.test(name)) return { kind: "file_read", paths: [absolutePath(cwd, path)], output };
+  if (path !== undefined && /write|edit|patch/i.test(name)) return { kind: "file_change", changes: [{ kind: "modify", path: absolutePath(cwd, path) }], tool, output };
+  if (path !== undefined && /read|list|view|cat/i.test(name)) return { kind: "file_read", paths: [absolutePath(cwd, path)], tool, output };
   if (/web|browse|fetch/i.test(name)) {
     const query = stringArg(args, "query", "url", "pattern");
-    return { kind: "web_search", ...(query === undefined ? {} : { query }), output };
+    return { kind: "web_search", ...(query === undefined ? {} : { query }), tool, output };
   }
-  return { kind: "tool_call", tool: { name, input: args ?? item.args ?? null }, output };
+  return { kind: "tool_call", tool, output };
 }
 
 /** The ARI delta field for an MSP delta field path: `text`, `output` and `summary.<n>` (reasoning summary parts). */

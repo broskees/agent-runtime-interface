@@ -60,7 +60,10 @@ for (const scenario of SCENARIO_NAMES) {
     assert.equal(run.scenario.name, scenario);
     assert.equal(prompts, run.scenario.prompts.length);
     assert.deepEqual(replay.sequencer.recording, recording);
-    if (scenario === "approval_allowed" || scenario === "approval_denied") assertCommandSubject(recording.frames, run);
+    if (scenario === "approval_allowed" || scenario === "approval_denied") {
+      assertCommandSubject(recording.frames, run);
+      assertToolIdentity(recording.frames, run);
+    }
   });
 }
 
@@ -94,4 +97,49 @@ function assertCommandSubject(frames: ReadonlyArray<{ frame: { [key: string]: un
   assert.equal(subject?.cwd, threadCwd, "no Cwd: the thread's directory");
   assert.deepEqual(subject?.tool, { name: toolCall.title, input: toolCall.rawInput }, "the agent's input, untouched");
   assert.notEqual(commands[0]!.optionId, undefined, "the host answered");
+}
+
+/**
+ * agy 1.5.17's `run_command` call, frame by frame as the capture has it: its
+ * `name` is the programmatic name and its `title` the command line. The
+ * call's item keeps the call id as its native id, `run_command` as its
+ * `tool.name` whatever the title says, and the latest `rawInput` and
+ * `rawOutput` as its `tool.input` and `tool.result`. ACP has no field that names a tool's MCP server, and agy sends
+ * none, so the item names no server.
+ */
+function assertToolIdentity(frames: ReadonlyArray<{ frame: { [key: string]: unknown } }>, run: ScenarioRun): void {
+  const sent = new Map<string, { name?: string; title?: string; rawInput?: unknown; rawOutput?: unknown }>();
+  for (const { frame } of frames) {
+    const message = frame["message"] as { method?: string; params?: { update?: { sessionUpdate?: string; toolCallId?: string; name?: string; title?: string; rawInput?: unknown; rawOutput?: unknown } } } | undefined;
+    const update = message?.params?.update;
+    if (frame["dir"] !== "in" || message?.method !== "session/update" || update?.toolCallId === undefined) continue;
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") continue;
+    const known = sent.get(update.toolCallId) ?? {};
+    sent.set(update.toolCallId, {
+      ...known,
+      ...(update.name === undefined ? {} : { name: update.name }),
+      ...(update.title === undefined ? {} : { title: update.title }),
+      ...(update.rawInput === undefined ? {} : { rawInput: update.rawInput }),
+      ...(update.rawOutput === undefined ? {} : { rawOutput: update.rawOutput }),
+    });
+  }
+  assert.equal(sent.size, 1, "one tool call");
+  for (const [toolCallId, call] of sent) {
+    assert.equal(call.name, "run_command");
+    assert.notEqual(call.title, call.name, "the title is the command line, not the name");
+    const itemIds = new Set(run.events.flatMap((event) => (event.body.type === "item.upsert" && event.body.item.native?.id === toolCallId ? [event.body.item.id] : [])));
+    assert.equal(itemIds.size, 1, `one item for ${toolCallId}`);
+    const item: { [field: string]: unknown } = {};
+    for (const event of run.events) {
+      if (event.body.type !== "item.upsert" || !itemIds.has(event.body.item.id)) continue;
+      for (const [field, value] of Object.entries(event.body.item)) {
+        if (value === null) delete item[field];
+        else item[field] = value;
+      }
+    }
+    assert.deepEqual(item["native"], { id: toolCallId, strength: "strong" });
+    assert.equal(item["title"], call.title);
+    assert.ok(call.rawInput !== undefined && call.rawOutput !== undefined, "agy sent the input and the output");
+    assert.deepEqual(item["tool"], { name: "run_command", input: call.rawInput, result: call.rawOutput }, "the programmatic name, the input and the result, no server");
+  }
 }

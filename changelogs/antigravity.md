@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Over ACP v2, a `command` permission subject that names a call the driver
+  reads as `agy`'s `run_command` now gives the host no command: the driver
+  reads that call alone. Before, the subject's command and directory reached
+  the host as sent, a directory with a NUL byte included. `agy` 1.5 speaks
+  v1, so its requests are unchanged.
 - A host now gets the command `agy` asks to run. `agy`'s shell tool,
   `run_command`, asks permission with the command in `rawInput.CommandLine`
   and the directory, when it names one, in `rawInput.Cwd`; through 0.3.3 the

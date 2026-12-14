@@ -27,6 +27,7 @@
 // of them over ACP reads its calls (`AcpSubagentReader`), and the session
 // shows each launch as a subagent under its call.
 
+import * as path from "node:path";
 import { callErrors, toCallError } from "../../errors.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
 import type { JsonRpcId, JsonRpcRequestContext } from "../../driver-kit/json-rpc.ts";
@@ -304,10 +305,12 @@ export interface AcpPermissionCommandReader {
   readonly marked: (meta: unknown) => boolean;
   /**
    * `toolCall` is the request's own tool call as the agent sent it (v1
-   * `toolCall`, v2 `subject.toolCall`); `seen` is what the call's frames said
-   * of it, when the session saw the call. Undefined: not the flavor's call,
-   * and the base reads `rawInput.command` as for any agent. An object: the
-   * flavor's call, read by the flavor alone and never by the base; with no
+   * `toolCall`, v2 `subject.toolCall`), or only `{ toolCallId }` for a v2
+   * `command` subject that names its call; `seen` is what the call's frames
+   * said of it, when the session saw the call. Undefined: not the flavor's
+   * call, and the base reads it as for any agent (`rawInput.command`, or a
+   * command subject's own command). An object: the flavor's call, read by the
+   * flavor alone and never by the base, whatever the subject holds; with no
    * `command` the request goes out without one, and `cwd` (only beside a
    * command) replaces the thread's directory.
    */
@@ -625,6 +628,24 @@ function stopOutcome(stopReason: string | null | undefined, error: { code?: unkn
  */
 function v1ToolUpdate(update: AcpToolCall): AcpToolCall {
   return Object.fromEntries(Object.entries(update).filter(([, value]) => value !== null)) as unknown as AcpToolCall;
+}
+
+/** A v2 command subject's command and directory, both or neither. */
+type SubjectCommand = { readonly command: string; readonly cwd: string } | { readonly command?: undefined; readonly cwd?: undefined };
+
+/**
+ * The command and directory of an ACP v2 `command` permission subject (`CommandPermissionSubject`: `command`, a
+ * string, and `cwd`, an absolute path, both required), or `{}` when either is malformed. The command must be a string
+ * that is not blank and holds no NUL byte, and goes to the host exactly as sent; the directory must be a string that
+ * is an absolute path (`path.isAbsolute` on the machine where the agent runs) and holds no NUL byte. No process runs a
+ * command line, and no file system opens a path, with a NUL byte in it. A subject without a directory gives no
+ * command either: nobody would know where it runs.
+ */
+function commandSubject(subject: { readonly command?: unknown; readonly cwd?: unknown }): SubjectCommand {
+  const { command, cwd } = subject;
+  if (typeof command !== "string" || command.trim() === "" || command.includes("\0")) return {};
+  if (typeof cwd !== "string" || cwd.includes("\0") || !path.isAbsolute(cwd)) return {};
+  return { command, cwd };
 }
 
 /**
@@ -2448,6 +2469,8 @@ export class AcpSession implements Session {
     let command: string[] | undefined;
     let cwd = thread.cwd;
     let title: string | undefined;
+    // A v2 `command` subject: ACP's own command and directory, when both are well formed (`commandSubject`).
+    let subjectCommand: SubjectCommand | undefined;
     if (version === 1) toolCall = (params as V1.RequestPermissionRequest).toolCall;
     else {
       const v2 = params as V2.RequestPermissionRequest;
@@ -2455,18 +2478,27 @@ export class AcpSession implements Session {
       const subject = v2.subject as { type?: string; toolCall?: V2.ToolCallUpdate; command?: unknown; cwd?: unknown; toolCallId?: unknown } | null | undefined;
       if (subject?.type === "tool_call") toolCall = subject.toolCall;
       if (subject?.type === "command") {
-        if (typeof subject.command === "string") command = [subject.command];
-        if (typeof subject.cwd === "string") cwd = subject.cwd;
+        subjectCommand = commandSubject(subject);
+        // The call it belongs to; ACP reads a `toolCallId` that is not a string as one left out.
         if (typeof subject.toolCallId === "string") toolCall = { toolCallId: subject.toolCallId };
       }
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
-    // A flavor that knows its agent's own command tool reads that call alone; any other call gets ACP's `rawInput.command`.
-    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.read(toolCall, known?.seen) : undefined;
+    // A flavor that knows its agent's own command tool reads that call alone, whatever the request's subject; any
+    // other call gets ACP's reading.
+    const flavorCommand = toolCall === undefined ? undefined : this.#settings.permissionCommand?.read(toolCall, known?.seen);
     if (flavorCommand !== undefined) {
       if (flavorCommand.command !== undefined) {
         command = [...flavorCommand.command];
         cwd = flavorCommand.cwd ?? cwd;
+      }
+    } else if (subjectCommand !== undefined) {
+      // The subject's command, standalone or for a call the session never saw, or for one it saw open as a command
+      // execution. A call the session saw as anything else contradicts the subject, and the request names no command.
+      const contradicted = known !== undefined && known.kind !== "command_execution";
+      if (subjectCommand.command !== undefined && !contradicted) {
+        command = [subjectCommand.command];
+        cwd = subjectCommand.cwd;
       }
     } else {
       const rawCommand = (toolCall?.rawInput as { command?: unknown } | undefined)?.command;
@@ -2475,7 +2507,8 @@ export class AcpSession implements Session {
     }
     const toolKind = toolCall?.kind ?? undefined;
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
-    const kind = toolKind === undefined && knownKind === undefined && command !== undefined ? "command" : requestKindForTool(toolKind ?? knownKind);
+    // A command subject asks to run a command, with or without a command the host can use.
+    const kind = subjectCommand !== undefined || (toolKind === undefined && knownKind === undefined && command !== undefined) ? "command" : requestKindForTool(toolKind ?? knownKind);
     const options = requestOptions(params.options);
     const scope = child?.transcript.idScope ?? turn?.id ?? thread.thread.id;
     const ordinal = child !== undefined ? child.nextRequestOrdinal++ : turn === undefined ? 0 : turn.nextRequestOrdinal++;

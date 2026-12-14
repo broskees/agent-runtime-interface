@@ -117,7 +117,17 @@ const instance = await acpDriver.create(host, {
   never a label. Its tool call's `rawInput.command`, a string or an array of
   strings, becomes the request's `command`; a flavor may read its own
   agent's command tool instead (Antigravity's `run_command`,
-  [antigravity.md](antigravity.md#command-permissions)). `allow_once` is `accept` reaching `once`; `allow_always`
+  [antigravity.md](antigravity.md#command-permissions)). A v2 `command`
+  subject (`CommandPermissionSubject`: `command`, `cwd` and, when the agent
+  knows it, the `toolCallId` of its call) makes a `command` request whatever
+  it holds. Its `command`, one string exactly as sent, and its `cwd` become
+  the request's only when the command is a string that is not blank and holds
+  no NUL byte, the directory is an absolute path with no NUL byte, and the
+  named call, if the session saw it, opened as an `execute` call and is not
+  one a flavor reads itself. Otherwise the request goes out with no command
+  and the thread's directory, so a host that needs a command refuses. The
+  title never becomes a command, and the named call keeps its own kind.
+  `allow_once` is `accept` reaching `once`; `allow_always`
   is `accept_always` reaching `project` (ACP says the choice is remembered,
   not how widely, so the driver claims the widest reach a local agent can
   have). Under `full_access` the driver answers itself with the narrowest
@@ -452,6 +462,12 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
   (the v1 opt-in), nesting and fan-out, `session` references that prove no
   spawn (a wait call, a child no open call references), both arrival
   orders, a child's permission request, and a `session/load` replay.
+- `test/drivers/acp/command-subjects.test.ts`: v2 `command` permission
+  subjects, well formed and malformed, with no call, linked to an `execute`
+  call or to a call of another kind, on the generic driver and on
+  Antigravity's `run_command`. It is a file of its own, outside
+  `acp-drivers.test.ts`, because its malformed subjects break ACP's schema
+  on purpose.
 - `test/drivers/acp/frames.suite.ts`: every recording the ACP suites make
   (conformance, protocol, rules, flavor and standalone runs) checked against
   ACP's schema, with the number of recordings per test file pinned.

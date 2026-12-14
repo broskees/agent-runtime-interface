@@ -204,8 +204,9 @@ given to the ACP base driver as its `permissionCommand` reader). The session
 keeps, for each call id in a turn, every distinct ACP `name` and `kind` its
 frames sent and whether any frame carried the MCP mark: the opening
 `tool_call`, each update, and a second `tool_call` that reuses the id. That
-record stays the same size however many frames arrive, and a flavor without
-a permission reader keeps none. An opening frame that leaves out `name` or
+record grows only when a frame sends a name or kind not seen before, never
+with the number of frames, and a flavor without a permission reader keeps
+none. An opening frame that leaves out `name` or
 `kind` counts as one that names no tool or kind, since it is the whole call,
 not a patch. One rule then covers those frames and the permission request
 together:

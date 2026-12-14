@@ -10,10 +10,10 @@
   its `cwd` is `Cwd`, else the thread's directory, both exactly as sent.
   One rule covers every frame of the call id and the request. An MCP mark on
   any of them, with no `CommandLine`, is an MCP tool and keeps ACP's
-  `rawInput.command`. Otherwise `run_command` or a `CommandLine` anywhere
-  makes it `agy`'s call, and `rawInput.command` is never read; it gets a
-  command only when the request names `run_command` and `execute`, every
-  frame agrees, and none carries the MCP mark. A missing, blank or
+  `rawInput.command`. Otherwise `run_command` named anywhere makes it
+  `agy`'s call, and `rawInput.command` is never read; it gets a command only
+  when the request names `run_command` and `execute`, every frame agrees,
+  and none carries the MCP mark. A missing, blank or
   malformed `CommandLine`, a `command` beside it, a `Cwd` that is not an
   absolute path, or a NUL byte in either also gives no command; the title
   and `toolSummary` never become one. Other tools keep ACP's

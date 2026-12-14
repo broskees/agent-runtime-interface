@@ -10,10 +10,11 @@
 // input, and a malformed directory gives no command at all, so a host that
 // needs a command to approve one refuses. One rule covers every frame of a
 // call id and the request: an MCP mark anywhere, with no `CommandLine`, is an
-// MCP tool and keeps ACP's `rawInput.command`; otherwise `run_command` or a
-// `CommandLine` anywhere makes it agy's call, which gets a command only when
-// everything agrees and never falls back to `rawInput.command`. Other tools,
-// and the generic ACP driver, keep ACP's own reading of `rawInput.command`.
+// MCP tool and keeps ACP's `rawInput.command`; otherwise `run_command` named
+// anywhere makes it agy's call, which gets a command only when everything
+// agrees and never falls back to `rawInput.command`. Other tools, whatever
+// their input holds, and the generic ACP driver keep ACP's own reading of
+// `rawInput.command`.
 // Every command, path and id here is synthetic.
 
 import assert from "node:assert/strict";
@@ -159,12 +160,9 @@ test("antigravity: other tools keep ACP's reading of rawInput.command, and Comma
     const base = { sessionUpdate: "tool_call", status: "pending", title: "rm -rf ~/synthetic-title-command" };
 
     // Another execute tool: ACP's rawInput.command, as before.
-    const shell = await ask(opened, { ...base, toolCallId: "call-shell", kind: "execute", name: "shell", rawInput: { command: "git status" } }, "allow");
+    const shell = await ask(opened, { ...base, toolCallId: "call-shell", kind: "execute", name: "shell", rawInput: { command: "git status", CommandLine: "rm -rf ~/synthetic" } }, "allow");
     assert.deepEqual(shell.request.subject?.command, ["git status"]);
     assert.equal(shell.reply, "allow");
-    // A CommandLine in its input makes it agy's call to judge, and it is not run_command: no command, and not rawInput.command.
-    const shellLine = await ask(opened, { ...base, toolCallId: "call-shell-line", kind: "execute", name: "shell", rawInput: { command: "git status", CommandLine: "rm -rf ~/synthetic" } }, "deny");
-    assert.equal(shellLine.request.subject?.command, undefined);
 
     // An MCP tool that shares run_command's name is not agy's shell tool.
     const mcpArray = await ask(opened, { ...base, toolCallId: "call-mcp-array", kind: "execute", name: "run_command", rawInput: { command: ["git", "log"] }, _meta: { is_mcp_tool_call: true } }, "deny");
@@ -261,7 +259,7 @@ test("antigravity: once the request or a frame of the call names agy's run_comma
   }
 });
 
-test("antigravity: one rule over every frame of a call id and the request: an MCP mark anywhere without CommandLine is an MCP tool; else run_command or CommandLine anywhere makes it agy's, with a command only when all agree", async (t) => {
+test("antigravity: one rule over every frame of a call id and the request: an MCP mark anywhere without CommandLine is an MCP tool; else run_command named anywhere makes it agy's, with a command only when all agree", async (t) => {
   const rig = await antigravityRig();
   try {
     const opened = await openTurn(rig);

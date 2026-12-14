@@ -205,13 +205,14 @@ const RUN_COMMAND = "run_command";
  * 1. an MCP mark (`_meta.is_mcp_tool_call`) on any of them, and no
  *    `CommandLine` key in the request's `rawInput`: an MCP tool, which the
  *    base reads as it reads any agent's (`rawInput.command`);
- * 2. else, `run_command` named by any of them, or a `CommandLine` key in the
- *    request's `rawInput`: this reader's call alone, never the base's. It
+ * 2. else, `run_command` named by any of them: this reader's call alone,
+ *    never the base's, whatever its input holds. It
  *    gives `[CommandLine]` only when the request names `run_command` with
  *    kind `execute`, every name seen is `run_command`, every kind seen is
  *    `execute`, no MCP mark was seen, and `CommandLine` and `Cwd` pass the
  *    checks below; anything else gives no command;
- * 3. else, not `agy`'s shell tool: the base reads it.
+ * 3. else, not `agy`'s shell tool, whatever its input holds: the base reads
+ *    it.
  *
  * The command goes to the host as one string, exactly as sent, and `Cwd`
  * exactly as sent; with no `Cwd` the base keeps the thread's directory. The
@@ -221,15 +222,19 @@ const RUN_COMMAND = "run_command";
  * not an absolute path or holds a NUL byte gives no command: no process runs a
  * command line, and no file system opens a path, with a NUL byte in it.
  */
+function isMcpToolCall(meta: unknown): boolean {
+  return asRecord(meta)?.["is_mcp_tool_call"] === true;
+}
+
 function readAntigravityPermissionCommand(toolCall: unknown, seen: AcpSeenToolCall | undefined): { command?: string[]; cwd?: string } | undefined {
   const call = asRecord(toolCall) ?? {};
   const input = asRecord(call["rawInput"]);
   const hasCommandLine = input !== undefined && Object.hasOwn(input, "CommandLine");
   const names = [...(seen?.names ?? []), call["name"]];
   const kinds = [...(seen?.kinds ?? []), call["kind"]];
-  const mcp = [...(seen?.metas ?? []), call["_meta"]].some((meta) => asRecord(meta)?.["is_mcp_tool_call"] === true);
+  const mcp = seen?.marked === true || isMcpToolCall(call["_meta"]);
   if (mcp && !hasCommandLine) return undefined;
-  if (!hasCommandLine && !names.includes(RUN_COMMAND)) return undefined;
+  if (!names.includes(RUN_COMMAND)) return undefined;
   if (mcp || !names.every((name) => name === RUN_COMMAND) || !kinds.every((kind) => kind === "execute")) return {};
   const commandLine = input?.["CommandLine"];
   if (input === undefined || typeof commandLine !== "string" || commandLine.trim() === "" || commandLine.includes("\0") || Object.hasOwn(input, "command")) return {};
@@ -283,7 +288,7 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
 
     subagents: readAntigravitySubagents,
 
-    permissionCommand: readAntigravityPermissionCommand,
+    permissionCommand: { marked: isMcpToolCall, read: readAntigravityPermissionCommand },
 
     // Its handshake stays as the live recordings pin it until someone records `agy` with `subagents` advertised.
     advertiseSubagents: false,

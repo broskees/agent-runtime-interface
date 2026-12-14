@@ -201,21 +201,24 @@ asking the user.
 
 The driver reads that call itself (`readAntigravityPermissionCommand`,
 given to the ACP base driver as its `permissionCommand` reader). The session
-keeps, for each call id in a turn, every ACP `name` and `kind` its frames
-sent and every `_meta` they carried: the opening `tool_call`, each update,
-and a second `tool_call` that reuses the id. An opening frame that leaves
-out `name` or `kind` counts as one that names no tool or kind, since it is
-the whole call, not a patch. One rule then covers those frames and the
-permission request together:
+keeps, for each call id in a turn, every distinct ACP `name` and `kind` its
+frames sent and whether any frame carried the MCP mark: the opening
+`tool_call`, each update, and a second `tool_call` that reuses the id. That
+record stays the same size however many frames arrive, and a flavor without
+a permission reader keeps none. An opening frame that leaves out `name` or
+`kind` counts as one that names no tool or kind, since it is the whole call,
+not a patch. One rule then covers those frames and the permission request
+together:
 
 1. **An MCP tool.** An MCP mark (`_meta.is_mcp_tool_call`) on any of them,
    and no `CommandLine` key in the request's `rawInput`: the ACP base
    driver reads `rawInput.command`, as for any agent.
-2. **`agy`'s shell tool.** Otherwise, `run_command` named by any of them, or
-   a `CommandLine` key in the request's `rawInput`: the driver alone reads
-   the call, and the base never reads its `rawInput.command`.
+2. **`agy`'s shell tool.** Otherwise, `run_command` named by any of them:
+   the driver alone reads the call, and the base never reads its
+   `rawInput.command`.
 3. **Anything else.** The ACP base driver reads `rawInput.command`, as
-   before.
+   before, whatever else the input holds: a `CommandLine` field does not
+   make another tool `agy`'s shell tool.
 
 Under rule 2, when the request names `run_command` with kind `execute`,
 every name seen is `run_command`, every kind seen is `execute`, no MCP mark

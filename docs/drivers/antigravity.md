@@ -131,6 +131,10 @@ section).
   `AGY_CLI_DISABLE_AUTO_UPDATE`, to `agy --version`.
 - **Fixed-choice prompts.** `requests.allowCustomAnswer` is false; a
   `custom` answer rejects with `unsupported`.
+- **Commands in `CommandLine`.** `agy`'s shell tool, `run_command`, asks
+  permission with the command in `rawInput.CommandLine` and the directory
+  in `rawInput.Cwd`; the host gets them as the request's `command` and `cwd`
+  ([Command permissions](#command-permissions)).
 - **No conversation rollback.** Antigravity can checkpoint the workspace but
   cannot roll back its conversation. `rollbackThread` is present and rejects
   with `unsupported{threads.rollback}` before it reads or writes any file,
@@ -180,6 +184,61 @@ Evidence:
   "agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP
   servers" (`acceptsUnadvertisedHttpMcp: true`,
   https://github.com/pingdotgg/t3code/blob/be97dbc73dc463b45ebbf2db21160be5468c766a/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L150-L151).
+
+## Command permissions
+
+`agy` asks before it runs a shell command, with an ACP v1
+`session/request_permission`. The request's tool call is `agy`'s own shell
+tool: `kind: "execute"`, `name: "run_command"`, and a `rawInput` that holds
+the whole command in `CommandLine` and, when `agy` names one, the directory
+in `Cwd`. `rawInput.command`, where ACP agents usually put a command, is not
+there. The committed live recordings of `agy` 1.5.17 (`approval_allowed`
+and `approval_denied` in `test/drivers/antigravity/recordings/`) show this,
+with no `Cwd`. Through 0.3.3 such a request reached the host with no
+`command`, so a host that needs a command to approve one refused it without
+asking the user.
+
+The driver reads that one call itself (`readAntigravityPermissionCommand`,
+given to the ACP base driver as its `permissionCommand` reader):
+
+- `subject.command` is `[CommandLine]`: the whole command as one string,
+  exactly as `agy` sent it, never split, trimmed or quoted again;
+- `subject.cwd` is `Cwd` exactly as sent, or the thread's directory when
+  `rawInput` has no `Cwd`;
+- `subject.tool` keeps the call's title and its whole `rawInput`, unchanged;
+- the request's kind, options and answers are as before: the host's
+  allow-once and decline reach `agy` as its own `allow` and `deny`, and
+  under `full_access` the driver still answers with the narrowest accepting
+  option.
+
+The request goes out with no `command`, so a host that needs one refuses,
+when:
+
+- `rawInput` is not an object, or `CommandLine` is missing, not a string,
+  empty or only whitespace;
+- `rawInput` also has a `command`, so two fields name a command;
+- `Cwd` is there but is not an absolute path (`path.isAbsolute` on the
+  machine where `agy` runs), such as an empty, padded or relative string, a
+  number or `null`.
+
+The title and `toolSummary` never become a command: they describe the call,
+and `run_command` runs `CommandLine`. Only the permission request's own tool
+call counts. A call of another tool, a `run_command` call whose kind is not
+`execute`, and an MCP tool that shares the name (`_meta.is_mcp_tool_call`
+on the request or on the frame that opened the call) keep the ACP base
+driver's reading of `rawInput.command`. The generic `acp` driver and the
+other flavors have no such reader, so nothing changes for them.
+
+The driver still talks to the user's own unmodified `agy acp` over ACP
+([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)),
+and reads only `kind`, `name`, `rawInput` and `_meta`, fields of ACP's own
+`ToolCallUpdate`. It changes no approval rule, mode, setting or credential.
+
+Evidence: `test/drivers/antigravity/live-recordings.test.ts` replays both
+recordings and checks each request's subject, and
+`test/drivers/antigravity/command-permissions.test.ts` checks `Cwd`, each
+refusal above, other tools and the generic `acp` driver against the fake
+agent.
 
 ## Config
 

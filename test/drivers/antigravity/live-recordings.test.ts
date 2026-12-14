@@ -8,6 +8,7 @@ import { REPO_ROOT } from "../../helpers/spec.ts";
 import { replayAntigravity } from "../../recordings/antigravity/replay.ts";
 import { readRecording } from "../../recordings/format.ts";
 import { SCENARIO_NAMES } from "../../recordings/scenarios.ts";
+import type { ScenarioRun } from "../../recordings/scenarios.ts";
 import { NEUTRAL_TIME, PLACEHOLDERS } from "../../recordings/sanitiser.ts";
 
 const DIRECTORY = path.join(REPO_ROOT, "test", "drivers", "antigravity", "recordings");
@@ -59,5 +60,38 @@ for (const scenario of SCENARIO_NAMES) {
     assert.equal(run.scenario.name, scenario);
     assert.equal(prompts, run.scenario.prompts.length);
     assert.deepEqual(replay.sequencer.recording, recording);
+    if (scenario === "approval_allowed" || scenario === "approval_denied") assertCommandSubject(recording.frames, run);
   });
+}
+
+/**
+ * agy 1.5.17 asks to run its shell tool, `run_command`, with the whole command
+ * in `rawInput.CommandLine` and no `Cwd`. The host must see that command as
+ * one string, in the thread's directory, beside the agent's input untouched;
+ * without it a host that requires a command to approve one refuses with no
+ * prompt. The scenario checks in replayAntigravity already prove the host's
+ * allow-once or decline reached agy as a recorded outbound frame.
+ */
+function assertCommandSubject(frames: ReadonlyArray<{ frame: { [key: string]: unknown } }>, run: ScenarioRun): void {
+  const asked = frames.flatMap(({ frame }) => {
+    const message = frame["message"] as { method?: string; params?: { toolCall?: { kind?: string; name?: string; title?: string; rawInput?: { [key: string]: unknown } } } } | undefined;
+    return frame["dir"] === "in" && message?.method === "session/request_permission" ? [message.params!.toolCall!] : [];
+  });
+  assert.equal(asked.length, 1, "agy asked once");
+  const toolCall = asked[0]!;
+  assert.equal(toolCall.kind, "execute");
+  assert.equal(toolCall.name, "run_command");
+  assert.equal(typeof toolCall.rawInput?.["CommandLine"], "string");
+  assert.equal(Object.hasOwn(toolCall.rawInput!, "Cwd"), false, "agy 1.5.17 leaves Cwd out");
+
+  const threadCwd = run.events.flatMap((event) => (event.body.type === "thread.upsert" && event.body.thread.id === run.threadId && event.body.thread.cwd !== undefined ? [event.body.thread.cwd] : []))[0];
+  assert.ok(threadCwd !== undefined && threadCwd !== "", "the thread has a working directory");
+  const commands = run.requests.filter((entry) => entry.request.kind === "command");
+  assert.equal(commands.length, 1, "one command request reached the host");
+  const subject = commands[0]!.request.subject;
+  assert.deepEqual(subject?.command, [toolCall.rawInput!["CommandLine"]], "the entire CommandLine, as one string");
+  assert.deepEqual(subject?.command, [run.scenario.command], "the scenario's own command");
+  assert.equal(subject?.cwd, threadCwd, "no Cwd: the thread's directory");
+  assert.deepEqual(subject?.tool, { name: toolCall.title, input: toolCall.rawInput }, "the agent's input, untouched");
+  assert.notEqual(commands[0]!.optionId, undefined, "the host answered");
 }

@@ -2,6 +2,21 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## 0.3.4
+
+Antigravity. A host now gets the command `agy` asks to run. `agy` 1.5.x puts
+a shell command in `rawInput.CommandLine`, and its directory, when it names
+one, in `rawInput.Cwd`, not in ACP's `rawInput.command`. So through 0.3.3 its
+permission request reached the host with no `command`, and a host that needs
+one refused without asking. For `agy`'s own `run_command` execute call, the
+driver now sends `CommandLine` as the request's `command`, one string, and
+`Cwd`, else the thread's directory, as its `cwd`, both exactly as sent. A
+missing, blank or malformed `CommandLine`, a `command` beside it, or a `Cwd`
+that is not an absolute path gives no command, and the title and
+`toolSummary` never become one. Other tools, an MCP tool named `run_command`
+and the generic `acp` driver are unchanged, as are approvals and modes. See
+"Command permissions" in `docs/drivers/antigravity.md`.
+
 ## 0.3.3
 
 Antigravity. A host's HTTP MCP server reaches `agy` again. `agy` 1.5.x

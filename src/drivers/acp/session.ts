@@ -285,6 +285,19 @@ export interface AcpSubagentLaunch {
  */
 export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
 
+/**
+ * Reads the command a permission request's tool call asks to run, for a
+ * flavor whose agent puts it somewhere other than ACP's `rawInput.command`.
+ * `toolCall` is the request's own tool call as the agent sent it (v1
+ * `toolCall`, v2 `subject.toolCall`); `openingMeta` is the `_meta` of the
+ * frame that opened the call, when the session saw one. Undefined: not the
+ * flavor's call, and the base reads `rawInput.command` as for any agent. An
+ * object: the flavor's call, read by the flavor alone; with no `command` the
+ * request goes out without one, and `cwd` (only beside a command) replaces the
+ * thread's directory.
+ */
+export type AcpPermissionCommandReader = (toolCall: unknown, openingMeta: unknown) => { readonly command?: readonly string[]; readonly cwd?: string } | undefined;
+
 /** A call that a flavor knows spawned a subagent, and what it says of the child. */
 export interface AcpSpawn {
   /** The key the child's frames carry: its ACP session id, or the id of a subtask that runs in its parent's session. Undefined until the call names it. */
@@ -340,6 +353,8 @@ export interface AcpSessionSettings {
   readonly onProtocolAnswer?: (protocolVersion: unknown) => void;
   /** Reads the subagents the flavor's agent launches with a tool; without it, every tool call is only a tool call. */
   readonly subagents?: AcpSubagentReader;
+  /** Reads the command of a permission request for the flavor's own command tool; without it, only `rawInput.command` is a command. */
+  readonly permissionCommand?: AcpPermissionCommandReader;
   /** How the flavor's agent streams its subagents' own frames beyond ACP's own child sessions. */
   readonly childTranscripts?: AcpChildTranscripts;
   /** False keeps `subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. */
@@ -2422,9 +2437,18 @@ export class AcpSession implements Session {
       }
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
-    const rawCommand = (toolCall?.rawInput as { command?: unknown } | undefined)?.command;
-    if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
-    if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
+    // A flavor that knows its agent's own command tool reads that call alone; any other call gets ACP's `rawInput.command`.
+    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.(toolCall, known?.meta) : undefined;
+    if (flavorCommand !== undefined) {
+      if (flavorCommand.command !== undefined) {
+        command = [...flavorCommand.command];
+        cwd = flavorCommand.cwd ?? cwd;
+      }
+    } else {
+      const rawCommand = (toolCall?.rawInput as { command?: unknown } | undefined)?.command;
+      if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
+      if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
+    }
     const toolKind = toolCall?.kind ?? undefined;
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
     const kind = toolKind === undefined && knownKind === undefined && command !== undefined ? "command" : requestKindForTool(toolKind ?? knownKind);

@@ -22,6 +22,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { ACP_DEFAULT_CONFIG, acpDriver } from "../../../src/drivers/acp/index.ts";
 import { ANTIGRAVITY_DEFAULT_CONFIG, antigravityDriver } from "../../../src/drivers/antigravity/index.ts";
+import { fullAccessAutoReply } from "../../../src/host/approval-reviewer.ts";
 import type { AriEvent, Item, Request, RuntimePolicy, Session } from "../../../src/index.ts";
 import type { FakeNativeTurn } from "./harness.ts";
 import { openRig, until } from "./rig.ts";
@@ -334,6 +335,7 @@ test("acp v2 under full_access: the driver accepts a command subject only with a
       assert.equal(request.kind, "command", `${label}: a command request`);
       assert.equal(request.status, "pending", `${label}: the driver did not answer it`);
       assert.equal(request.fullAccessOverride, "provider_check", `${label}: it must reach the user under full_access`);
+      assert.equal(fullAccessAutoReply(request, "auto-reply"), undefined, `${label}: a host's full_access auto-reply does not accept it`);
       assert.equal(request.subject?.command, undefined, `${label}: no command`);
       assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
     }
@@ -436,6 +438,7 @@ test("antigravity over acp v2 under full_access: a command subject linked to agy
     assert.equal(linked.request.kind, "command", label);
     assert.equal(linked.request.status, "pending", `${label}: the driver did not answer it`);
     assert.equal(linked.request.fullAccessOverride, "provider_check", label);
+    assert.equal(fullAccessAutoReply(linked.request, "auto-reply"), undefined, `${label}: a host's full_access auto-reply does not accept it`);
     assert.equal(linked.request.subject?.command, undefined, label);
     assert.equal(linked.reply, "deny", `${label}: the host's decline reached agy`);
 

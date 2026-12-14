@@ -139,6 +139,20 @@ Events:
   `systemNotice` keep their kinds; any other kind is `x:muse.<kind>` with the
   Muse item as `data`. `item/delta` on `text`, `output` and `summary.<n>` is
   `item.delta` on `text`, `output` and `reasoning`.
+- **Tool identity.** A host can match a `toolCall` item by what MSP says of
+  the call. Its native id is the `itemId` ("the item's identity across its
+  whole lifecycle"). Whatever kind the driver gives it, the item's `tool`
+  is the call's `tool` ("tool name") as `name` and its `args` ("the tool
+  call's arguments as a string, usually JSON") as `input`: the parsed object
+  when they are one, else the string as sent. Every revision carries both,
+  so arguments that arrive after the item opened reach it, though the item
+  keeps the kind it opened with. MSP's `Item` has no field that names a
+  tool's MCP server (`dist/src/msp.d.ts` 1.4.25), so no Muse item has
+  `tool.server` and none is `mcp_tool_call`. The driver reads no server from
+  a tool's name or arguments. A host that must link an interactive call of
+  its own MCP server, such as a question, to a tool item cannot do it from
+  the item alone, and shows such a call by itself.
+  `test/drivers/muse/tool-identity.test.ts` checks this.
 - Approvals and questions arrive as `approval/requested` and
   `userInput/requested` and, for a client that must answer, as the server
   requests `approval/request` and `userInput/request`; after a resume only the

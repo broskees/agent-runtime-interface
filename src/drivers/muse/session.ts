@@ -1521,8 +1521,12 @@ export class MuseSession implements Session {
       this.#emit({ type: "item.upsert", item: mapped }, envelope);
     } else {
       // An item keeps the kind it opened with (tool arguments can stream in later), and a settled item stays settled: only its payload may change.
+      // The tool's name and arguments go with every revision, so arguments that arrive after the item opened still reach it.
       const { kind: _kind, native: _native, ...full } = mapped;
-      const patch = mapped.kind === record.ariKind ? full : { id: mapped.id, status: mapped.status, ...(mapped.output === undefined ? {} : { output: mapped.output }), ...(mapped.text === undefined ? {} : { text: mapped.text }) };
+      const patch =
+        mapped.kind === record.ariKind
+          ? full
+          : { id: mapped.id, status: mapped.status, ...(mapped.output === undefined ? {} : { output: mapped.output }), ...(mapped.text === undefined ? {} : { text: mapped.text }), ...(mapped.tool === undefined ? {} : { tool: mapped.tool }) };
       const body = record.open ? patch : (({ status: _status, ...rest }) => rest)(patch);
       record.revision = item.revision;
       record.open = record.open && open;

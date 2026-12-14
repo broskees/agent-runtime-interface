@@ -87,6 +87,19 @@ test("an agy that sends mcpCapabilities is taken at its word: http false refuses
   }
 });
 
+test("an agy that sends mcpCapabilities: null has sent the field, malformed, not left it out: no unadvertised HTTP", async () => {
+  const rig = await antigravityRig(["--print-version", "1.5.24", "--mcp-capabilities", "null"]);
+  try {
+    const { session } = await rig.open();
+    assert.equal(initializeResult(rig.harness.frames).agentCapabilities["mcpCapabilities"], null, "the fake sends the field as null");
+    assert.deepEqual(session.capabilities().mcp.acceptsHostServers, ["stdio"]);
+    await assert.rejects(session.createThread({ cwd: rig.cwd, policy: rig.policy(), launch: { mcpServers: [HTTP_SERVER] } }), refusedTransport);
+    assert.deepEqual(requests(rig.harness.frames, "session/new"), [], "agy never saw the server");
+  } finally {
+    await rig.cleanup();
+  }
+});
+
 test("an agy that advertises http keeps it, once", async () => {
   const rig = await antigravityRig(["--print-version", "1.5.24", "--mcp-capabilities", JSON.stringify({ http: true })]);
   try {

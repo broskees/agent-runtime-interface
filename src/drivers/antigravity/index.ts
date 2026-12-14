@@ -187,16 +187,18 @@ function swarmWorkers(input: { readonly [key: string]: unknown }): Array<{ name?
 /**
  * The host MCP transports `agy` takes. ACP v1 reads an `initialize` without
  * `mcpCapabilities` as stdio only, but `agy` 1.5.x sends none and still takes
- * HTTP servers on `session/new` and `session/resume`: a live run of the
- * unmodified `agy acp` 1.5.24 did (docs/drivers/antigravity.md, "HTTP MCP
- * servers"). So a v1 answer with no `mcpCapabilities` at all adds `http`. An
- * `agy` that sends `mcpCapabilities` is taken at its word, so `http: false`
- * stays refused; SSE and ACP v2 gain nothing.
+ * HTTP servers on `session/new`: a live run of the unmodified `agy acp`
+ * 1.5.24 found that (docs/drivers/antigravity.md, "HTTP MCP servers"). A
+ * native `session/resume` goes through the same check; a regression test
+ * covers it, not a live run. So a v1 answer with no `mcpCapabilities` field
+ * adds `http`. An `agy` that sends the field is taken at its word, so
+ * `http: false` and a malformed `null` stay refused; SSE and ACP v2 gain
+ * nothing.
  */
 function antigravityMcpTransports(accepted: Capabilities["mcp"]["acceptsHostServers"], handshake: AcpHandshake): Capabilities["mcp"]["acceptsHostServers"] {
   if (handshake.version !== 1 || accepted.includes("http")) return accepted;
   const advertised = (handshake.agentCapabilities as V1.AgentCapabilities | undefined)?.mcpCapabilities;
-  if (advertised !== undefined && advertised !== null) return accepted;
+  if (advertised !== undefined) return accepted;
   return [...accepted, "http"];
 }
 

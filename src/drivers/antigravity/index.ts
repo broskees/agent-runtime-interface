@@ -33,9 +33,14 @@
 //   recordings pin the handshake, and nobody has recorded what `agy` sends a
 //   client that advertises it (docs/drivers/antigravity.md, "Subagents");
 // - a v1 `agy` that answers `initialize` with no `mcpCapabilities` at all
-//   still takes the host's HTTP MCP servers (`antigravityMcpTransports`).
+//   still takes the host's HTTP MCP servers (`antigravityMcpTransports`);
+// - its shell tool, `run_command`, asks permission with the command in
+//   `rawInput.CommandLine` and the directory in `rawInput.Cwd`, which the
+//   host gets as the request's command and directory
+//   (`readAntigravityPermissionCommand`).
 
 import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { callErrors } from "../../errors.ts";
 import type { RollbackThreadInput } from "../../generated/session.ts";
 import type { ThreadSnapshot } from "../../generated/thread.ts";
@@ -55,7 +60,7 @@ import type { Capabilities } from "../../generated/capabilities.ts";
 import type { AcpHandshake } from "../acp/connection.ts";
 import { createAcpDriver } from "../acp/driver.ts";
 import type * as V1 from "../acp/generated/v1.ts";
-import type { AcpAgentModes, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
+import type { AcpAgentModes, AcpSeenToolCall, AcpSubagentLaunch, AcpToolCallView } from "../acp/session.ts";
 import type { SubagentOutcome } from "../../generated/subagent.ts";
 
 export type { AntigravityConfig } from "../../meta/antigravity.ts";
@@ -184,6 +189,61 @@ function swarmWorkers(input: { readonly [key: string]: unknown }): Array<{ name?
   });
 }
 
+/** The programmatic name of `agy`'s own shell tool. */
+const RUN_COMMAND = "run_command";
+
+/**
+ * The command a permission request for `agy`'s own shell tool asks to run,
+ * and where (docs/drivers/antigravity.md, "Command permissions"). `agy` 1.5.17
+ * opens an execute call named `run_command`, then asks about it with the same
+ * name and kind and a `rawInput` that holds the whole command in
+ * `CommandLine` and, when it names one, the directory in `Cwd`; it leaves
+ * `rawInput.command`, ACP's usual place, empty.
+ *
+ * One rule over every frame the session saw for the call id (`seen`) and the
+ * request itself:
+ * 1. an MCP mark (`_meta.is_mcp_tool_call`) on any of them, and no
+ *    `CommandLine` key in the request's `rawInput`: an MCP tool, which the
+ *    base reads as it reads any agent's (`rawInput.command`);
+ * 2. else, `run_command` named by any of them: this reader's call alone,
+ *    never the base's, whatever its input holds. It
+ *    gives `[CommandLine]` only when the request names `run_command` with
+ *    kind `execute`, every name seen is `run_command`, every kind seen is
+ *    `execute`, no MCP mark was seen, and `CommandLine` and `Cwd` pass the
+ *    checks below; anything else gives no command;
+ * 3. else, not `agy`'s shell tool, whatever its input holds: the base reads
+ *    it.
+ *
+ * The command goes to the host as one string, exactly as sent, and `Cwd`
+ * exactly as sent; with no `Cwd` the base keeps the thread's directory. The
+ * title and `toolSummary` describe the call and are never a command. A
+ * `CommandLine` that is missing, not a string, blank or holds a NUL byte, a
+ * `command` beside it (two fields would name a command), or a `Cwd` that is
+ * not an absolute path or holds a NUL byte gives no command: no process runs a
+ * command line, and no file system opens a path, with a NUL byte in it.
+ */
+function isMcpToolCall(meta: unknown): boolean {
+  return asRecord(meta)?.["is_mcp_tool_call"] === true;
+}
+
+function readAntigravityPermissionCommand(toolCall: unknown, seen: AcpSeenToolCall | undefined): { command?: string[]; cwd?: string } | undefined {
+  const call = asRecord(toolCall) ?? {};
+  const input = asRecord(call["rawInput"]);
+  const hasCommandLine = input !== undefined && Object.hasOwn(input, "CommandLine");
+  const names = [...(seen?.names ?? []), call["name"]];
+  const kinds = [...(seen?.kinds ?? []), call["kind"]];
+  const mcp = seen?.marked === true || isMcpToolCall(call["_meta"]);
+  if (mcp && !hasCommandLine) return undefined;
+  if (!names.includes(RUN_COMMAND)) return undefined;
+  if (mcp || !names.every((name) => name === RUN_COMMAND) || !kinds.every((kind) => kind === "execute")) return {};
+  const commandLine = input?.["CommandLine"];
+  if (input === undefined || typeof commandLine !== "string" || commandLine.trim() === "" || commandLine.includes("\0") || Object.hasOwn(input, "command")) return {};
+  if (!Object.hasOwn(input, "Cwd")) return { command: [commandLine] };
+  const cwd = input["Cwd"];
+  if (typeof cwd !== "string" || cwd.includes("\0") || !path.isAbsolute(cwd)) return {};
+  return { command: [commandLine], cwd };
+}
+
 /**
  * The host MCP transports `agy` takes. ACP v1 reads an `initialize` without
  * `mcpCapabilities` as stdio only, but `agy` 1.5.x sends none and still takes
@@ -227,6 +287,8 @@ export function createAntigravityDriver(): Driver<AntigravityConfig> {
     agentModes: () => ANTIGRAVITY_MODES,
 
     subagents: readAntigravitySubagents,
+
+    permissionCommand: { marked: isMcpToolCall, read: readAntigravityPermissionCommand },
 
     // Its handshake stays as the live recordings pin it until someone records `agy` with `subagents` advertised.
     advertiseSubagents: false,

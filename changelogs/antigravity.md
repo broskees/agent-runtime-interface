@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- A host now gets the command `agy` asks to run. `agy`'s shell tool,
+  `run_command`, asks permission with the command in `rawInput.CommandLine`
+  and the directory, when it names one, in `rawInput.Cwd`; through 0.3.3 the
+  request reached the host with no `command`, and a host that needs one
+  refused without asking. The request's `command` is now `[CommandLine]` and
+  its `cwd` is `Cwd`, else the thread's directory, both exactly as sent.
+  One rule covers every frame of the call id and the request. An MCP mark on
+  any of them, with no `CommandLine`, is an MCP tool and keeps ACP's
+  `rawInput.command`. Otherwise `run_command` named anywhere makes it
+  `agy`'s call, and `rawInput.command` is never read; it gets a command only
+  when the request names `run_command` and `execute`, every frame agrees,
+  and none carries the MCP mark. A missing, blank or
+  malformed `CommandLine`, a `command` beside it, a `Cwd` that is not an
+  absolute path, or a NUL byte in either also gives no command; the title
+  and `toolSummary` never become one. Other tools keep ACP's
+  `rawInput.command`. See "Command permissions" in
+  `docs/drivers/antigravity.md`.
+
 - A host's HTTP MCP server reaches `agy` again. `agy` 1.5.x answers a v1
   `initialize` with no `mcpCapabilities`, which ACP reads as stdio only, so
   0.3.2 refused the server and the chat never started; `agy` takes HTTP

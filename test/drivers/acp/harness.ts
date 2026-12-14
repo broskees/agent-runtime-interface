@@ -133,6 +133,8 @@ export interface FakeNativeTurn extends NativeTurn {
   recordHistory(sessionId: string, frames: ReadonlyArray<{ sessionId: string; update: { readonly [key: string]: unknown } }>): Promise<void>;
   /** Asks for permission on a tool call of a child session. */
   childApproval(sessionId: string, toolCallId: string, options: ReadonlyArray<{ optionId: string; label: string; decision: string }>): Promise<{ nextReply(): Promise<string> }>;
+  /** Asks for permission on the turn's session, sending `toolCall` exactly as given. */
+  rawApproval(toolCall: { readonly toolCallId: string; readonly [key: string]: unknown }, options: ReadonlyArray<{ optionId: string; label: string; decision: string }>): Promise<{ nextReply(): Promise<string> }>;
 }
 
 function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: string; mode: string | null; options: { [configId: string]: unknown } }): FakeNativeTurn {
@@ -147,6 +149,10 @@ function childTurn(channel: PuppetChannel, turn: { turnId: string; prompt: strin
     recordHistory: (sessionId, frames) => channel.call("recordHistory", sessionId, frames),
     childApproval: async (sessionId, toolCallId, options) => {
       const approvalId = await channel.call<string>("childApproval", sessionId, toolCallId, options);
+      return { nextReply: () => channel.call<string>("nextApprovalReply", approvalId) };
+    },
+    rawApproval: async (toolCall, options) => {
+      const approvalId = await channel.call<string>("rawApproval", turnId, toolCall, options);
       return { nextReply: () => channel.call<string>("nextApprovalReply", approvalId) };
     },
     say: (text) => channel.call("say", turnId, text),

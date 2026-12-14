@@ -536,6 +536,26 @@ const puppet: { [method: string]: (...args: never[]) => unknown } = {
     );
     return approvalId;
   },
+  // A permission request on the turn's session whose tool call is sent exactly as given; the reply is the option id chosen, or "cancelled".
+  rawApproval: (turnId: string, toolCall: { toolCallId: string; [key: string]: unknown }, options: NativeApprovalOption[]) => {
+    const turn = liveTurn(turnId);
+    approvalCounter += 1;
+    const approvalId = `approval-${approvalCounter}`;
+    const record = { toolCallId: toolCall.toolCallId, replies: [] as string[], waiters: [] as Array<(reply: string) => void> };
+    approvals.set(approvalId, record);
+    const choices = options.map((entry) => ({ optionId: entry.optionId, name: entry.label, kind: OPTION_KINDS[entry.decision] ?? "reject_once" }));
+    const params = version === 1 ? { sessionId: turn.sessionId, toolCall, options: choices } : { sessionId: turn.sessionId, title: "Allow it?", subject: { type: "tool_call", toolCall }, options: choices };
+    void client!.request("session/request_permission", params).then(
+      (response) => {
+        const outcome = (response as { outcome: { outcome: string; optionId?: string } }).outcome;
+        const reply = outcome.outcome === "selected" ? (outcome.optionId ?? "") : "cancelled";
+        record.replies.push(reply);
+        for (const waiter of record.waiters.splice(0)) waiter(reply);
+      },
+      () => undefined,
+    );
+    return approvalId;
+  },
   // An update outside any prompt, for a session this process holds; false when it holds none.
   sessionUpdate: async (sessionId: string, value: { [key: string]: unknown }) => {
     if (!loaded.has(sessionId)) return false;

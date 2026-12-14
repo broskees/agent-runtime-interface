@@ -114,7 +114,10 @@ const instance = await acpDriver.create(host, {
   items; v2 markdown plans become `proposed_plan` items.
 - **Requests.** `session/request_permission` becomes a `live` request whose
   options keep the agent's own option ids; `respond` answers with that id,
-  never a label. `allow_once` is `accept` reaching `once`; `allow_always`
+  never a label. Its tool call's `rawInput.command`, a string or an array of
+  strings, becomes the request's `command`; a flavor may read its own
+  agent's command tool instead (Antigravity's `run_command`,
+  [antigravity.md](antigravity.md#command-permissions)). `allow_once` is `accept` reaching `once`; `allow_always`
   is `accept_always` reaching `project` (ACP says the choice is remembered,
   not how widely, so the driver claims the widest reach a local agent can
   have). Under `full_access` the driver answers itself with the narrowest

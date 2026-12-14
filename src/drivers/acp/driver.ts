@@ -24,7 +24,7 @@ import { ACP_TESTED_PROTOCOL_RANGE, ACP_TESTED_PROTOCOL_VERSIONS, ACP_TESTED_SCH
 import type { AcpBaseConfig } from "../../meta/acp.ts";
 import type { AcpHandshake, AcpLaunch } from "./connection.ts";
 import { AcpSession } from "./session.ts";
-import type { AcpAgentModes, AcpChildTranscripts, AcpSubagentReader } from "./session.ts";
+import type { AcpAgentModes, AcpChildTranscripts, AcpPermissionCommandReader, AcpSubagentReader } from "./session.ts";
 import { ACP_IDENTITY_VERSION } from "./capabilities.ts";
 
 /** What a flavor sees of one instance. */
@@ -90,6 +90,8 @@ export interface AcpFlavor<Config extends AcpBaseConfig> {
   agentModes?(config: Config): AcpAgentModes;
   /** Reads the subagents the agent launches with a tool (`AcpSubagentReader`). A flavor with one declares `subagents` in `adjustCapabilities`. */
   readonly subagents?: AcpSubagentReader;
+  /** Reads the command of a permission request for the agent's own command tool when it is not in ACP's `rawInput.command` (`AcpPermissionCommandReader`). */
+  readonly permissionCommand?: AcpPermissionCommandReader;
   /** How the flavor's agent streams its subagents' own frames beyond ACP's own child sessions (`subagent_update`). */
   readonly childTranscripts?: AcpChildTranscripts;
   /** False keeps `clientCapabilities.subagents` out of a v1 `initialize`, so a v1 agent exposes no child sessions. Defaults to true. */
@@ -307,6 +309,7 @@ class AcpInstance<Config extends AcpBaseConfig> implements Instance {
         ...(adjust === undefined ? {} : { adjustCapabilities: (capabilities: Capabilities, handshake: AcpHandshake) => adjust(capabilities, config, handshake) }),
         ...(agentModes === undefined ? {} : { agentModes }),
         ...(this.#flavor.subagents === undefined ? {} : { subagents: this.#flavor.subagents }),
+        ...(this.#flavor.permissionCommand === undefined ? {} : { permissionCommand: this.#flavor.permissionCommand }),
         ...(this.#flavor.childTranscripts === undefined ? {} : { childTranscripts: this.#flavor.childTranscripts }),
         ...(this.#flavor.advertiseSubagents === undefined ? {} : { advertiseSubagents: this.#flavor.advertiseSubagents }),
       },

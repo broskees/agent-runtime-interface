@@ -162,8 +162,8 @@ The driver still talks to the user's own unmodified `agy acp` over ACP,
 which Google documents for ACP clients
 ([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)).
 `mcpServers` on `session/new` is ACP's own way to give an agent MCP servers.
-The driver writes no setting, keeps nothing of the server, and logs no
-header.
+The driver writes no setting. ARI holds the server's definition in memory
+for the thread, does not persist it, and logs no header.
 
 Evidence:
 

@@ -7,12 +7,16 @@
   Its `command` and `cwd` become the request's only when the command is a
   string that is not blank and holds no NUL byte, the directory is an
   absolute path with no NUL byte, and the call its `toolCallId` names, if
-  the session saw it, opened as an `execute` call and is not one a flavor
-  reads itself (Antigravity's `run_command`). Before, both went out as sent,
-  a malformed directory included, and the flavor's reader was skipped.
+  the session saw it, is not one a flavor reads itself (Antigravity's
+  `run_command`) and was an `execute` call in every frame that set its
+  `kind` (a later update to another kind, or a v2 `null`, which resets it to
+  `other`, contradicts the subject). Before, both went out as sent, a
+  malformed directory included, and the flavor's reader was skipped.
   Otherwise the request goes out with no command and the thread's
-  directory, so a host that needs a command refuses. v1 requests and v2
-  tool-call subjects are unchanged.
+  directory, so a host that needs a command refuses. Under `full_access`
+  the driver no longer accepts such a request itself: it reaches the host
+  with `fullAccessOverride: "provider_check"`. v1 requests and v2 tool-call
+  subjects are unchanged.
 - Subagents: a v1 `initialize` advertises `clientCapabilities.subagents`.
   A child session that a `subagent_update` announces nests under the call of
   its owner that was open when it was announced and references it with

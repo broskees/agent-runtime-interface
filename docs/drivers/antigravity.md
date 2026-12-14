@@ -254,8 +254,10 @@ refuses. That covers:
 names a call the driver reads as `agy`'s (rule 2) gives no command either,
 whatever the subject holds: the driver reads that call alone, the subject
 has no `rawInput` of its own, and the subject and `CommandLine` would both
-name a command. A subject with no call, or one that names any other call,
-gets the ACP base driver's reading of a command subject
+name a command. Under `full_access` such a request reaches the host with
+`fullAccessOverride: "provider_check"` instead of the driver's own answer.
+A subject with no call, or one that names any other call, gets the ACP base
+driver's reading of a command subject
 ([acp.md](acp.md#how-acp-maps-onto-ari), "Requests").
 
 The title and `toolSummary` never become a command: they describe the call,

@@ -410,6 +410,12 @@ interface ToolState {
   name: string;
   /** The agent's programmatic name for the tool (ACP `name`). */
   nativeName: string | undefined;
+  /**
+   * Whether every frame that set the call's ACP `kind` set `execute`. The frame that opened the call sets it even when
+   * it leaves it out (ACP's `other`), and a v2 update's `null` resets it to `other`. A v2 command permission subject
+   * gets its command only for a call that was always an execute call.
+   */
+  everyKindExecute: boolean;
   /** What every frame of the call said of it (`AcpSeenToolCall`), for a flavor's permission reader; undefined without one. */
   readonly seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; marked: boolean } | undefined;
   /** The `_meta` of the frame that opened the call. */
@@ -1637,6 +1643,7 @@ export class AcpSession implements Session {
         kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
         nativeName: update.name ?? undefined,
+        everyKindExecute: update.kind === "execute",
         seen: this.#settings.permissionCommand === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: this.#settings.permissionCommand.marked(update._meta ?? undefined) },
         meta: update._meta ?? undefined,
         status,
@@ -1684,6 +1691,7 @@ export class AcpSession implements Session {
       }
     }
     if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
+    if (update.kind !== undefined && update.kind !== "execute") tool.everyKindExecute = false;
     if (tool.seen !== undefined) {
       if (update.name !== undefined) tool.seen.names.add(update.name ?? undefined);
       if (update.kind !== undefined) tool.seen.kinds.add(update.kind ?? undefined);
@@ -2493,9 +2501,10 @@ export class AcpSession implements Session {
         cwd = flavorCommand.cwd ?? cwd;
       }
     } else if (subjectCommand !== undefined) {
-      // The subject's command, standalone or for a call the session never saw, or for one it saw open as a command
-      // execution. A call the session saw as anything else contradicts the subject, and the request names no command.
-      const contradicted = known !== undefined && known.kind !== "command_execution";
+      // The subject's command, standalone or for a call the session never saw, or for one it saw only ever as an execute
+      // call. A call the session saw as anything else, opening or later, contradicts the subject, and the request
+      // names no command.
+      const contradicted = known !== undefined && (known.kind !== "command_execution" || !known.everyKindExecute);
       if (subjectCommand.command !== undefined && !contradicted) {
         command = [subjectCommand.command];
         cwd = subjectCommand.cwd;
@@ -2516,6 +2525,10 @@ export class AcpSession implements Session {
     // ACP permission requests have no id of their own; the tool call they guard and their order identify them.
     const native: NativeRef = { id: toolCall?.toolCallId ?? null, strength: "weak", ordinal };
     const paths = (toolCall?.locations ?? []).map((location) => location.path);
+    const policy = turn?.policy ?? thread.policy;
+    // A command subject whose command the host does not get (malformed, or its call contradicts it) is never accepted
+    // for the host: under full_access it still reaches the user, who must answer it.
+    const mustAsk = policy.mode === "full_access" && subjectCommand !== undefined && command === undefined;
     const request: Request = {
       id: deriveId({ kind: "request", native, identityVersion: ACP_IDENTITY_VERSION, scope }),
       native,
@@ -2538,14 +2551,14 @@ export class AcpSession implements Session {
       response: { mode: "live" },
       survivesRestart: false,
       status: "pending",
+      ...(mustAsk ? { fullAccessOverride: "provider_check" } : {}),
     };
     const envelope = place;
     this.#passMeta(params._meta, "session/request_permission", "params", params.sessionId, envelope);
     for (const option of params.options) this.#passMeta(option._meta, "session/request_permission", "option", params.sessionId, { nativeEntityId: option.optionId, ...envelope });
 
     // Under full_access the driver answers itself, with the narrowest accepting option only.
-    const policy = turn?.policy ?? thread.policy;
-    if (policy.mode === "full_access") {
+    if (policy.mode === "full_access" && !mustAsk) {
       const narrowest = narrowestAccepting(options);
       if (narrowest !== undefined) {
         this.#emit({ type: "request.upsert", request: { ...request, status: "resolved" } }, envelope);

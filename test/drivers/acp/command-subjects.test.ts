@@ -7,12 +7,14 @@
 // whole and exactly as sent, and its directory, only when both are well
 // formed: a command that is a string, not blank, with no NUL byte, and a
 // directory that is an absolute path with no NUL byte. A subject linked to a
-// call the session saw also needs that call to be a command execution, and
-// not a call a flavor reads itself (Antigravity's own `run_command`). Anything
-// else reaches the host with no command and the thread's directory, so a host
-// that needs a command to approve one refuses; the title never becomes a
-// command, and the linked call stays what it was. The host still answers every
-// such request: none is accepted for it.
+// call the session saw also needs that call to have been an execute call in
+// every frame that set its kind, later updates included, and not a call a
+// flavor reads itself (Antigravity's own `run_command`). Anything else
+// reaches the host with no command and the thread's directory, so a host that
+// needs a command to approve one refuses; the title never becomes a command,
+// and the linked call stays what it was. The host still answers every such
+// request: none is accepted for it, not even under `full_access`, where it
+// carries `fullAccessOverride: "provider_check"`.
 // Every command, path and id here is synthetic.
 
 import assert from "node:assert/strict";
@@ -20,7 +22,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { ACP_DEFAULT_CONFIG, acpDriver } from "../../../src/drivers/acp/index.ts";
 import { ANTIGRAVITY_DEFAULT_CONFIG, antigravityDriver } from "../../../src/drivers/antigravity/index.ts";
-import type { AriEvent, Item, Request, Session } from "../../../src/index.ts";
+import type { AriEvent, Item, Request, RuntimePolicy, Session } from "../../../src/index.ts";
 import type { FakeNativeTurn } from "./harness.ts";
 import { openRig, until } from "./rig.ts";
 import type { TestRig } from "./rig.ts";
@@ -48,9 +50,9 @@ interface Asked {
   readonly reply: string;
 }
 
-async function openTurn<Config>(rig: TestRig<Config>): Promise<Opened> {
+async function openTurn<Config>(rig: TestRig<Config>, mode: RuntimePolicy["mode"] = "approval_required"): Promise<Opened> {
   const { session, events } = await rig.open();
-  const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy() });
+  const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy(mode) });
   await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Run something" }] });
   const native = (await rig.nextTurn()) as FakeNativeTurn;
   return { session, events, threadCwd: thread.cwd, native };
@@ -223,6 +225,123 @@ test("acp v2: a command subject linked to a call that is not a command execution
   }
 });
 
+test("acp v2: a later frame that changes a linked execute call's kind, or clears it to ACP's other, contradicts a command subject; a later frame that keeps or leaves out the kind does not", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    const subject = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const opening = { kind: "execute", name: "shell", status: "pending", rawInput: { command: "printf hello" } };
+    /** Opens `toolCallId` as an execute call, then sends each later v2 `tool_call_update` patch in order. */
+    const openThenPatch = async (toolCallId: string, patches: ReadonlyArray<{ readonly [key: string]: unknown }>): Promise<void> => {
+      await open(opened, toolCallId, opening);
+      for (const patch of patches) await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId, ...patch });
+    };
+
+    // ACP v2 ToolCallUpdate.kind: "Omission leaves the kind unchanged, `null` resets it to `other`, and a value replaces it."
+    const contradicted: ReadonlyArray<readonly [string, ReadonlyArray<{ readonly [key: string]: unknown }>]> = [
+      ["patched to a read, renamed", [{ kind: "read", name: "read_file" }]],
+      ["patched to a read", [{ kind: "read" }]],
+      ["kind cleared with null (other)", [{ kind: null }]],
+      ["patched to other", [{ kind: "other" }]],
+      ["patched to an edit", [{ kind: "edit" }]],
+      ["patched to a read, then back to execute", [{ kind: "read" }, { kind: "execute" }]],
+    ];
+    let index = 0;
+    for (const [label, patches] of contradicted) {
+      index += 1;
+      const toolCallId = `call-patched-${index}`;
+      await openThenPatch(toolCallId, patches);
+      const { request, reply } = await ask(opened, subject(toolCallId), "deny", label);
+      assert.equal(request.kind, "command", `${label}: a command request`);
+      assert.equal(request.status, "pending", `${label}: the host answers it`);
+      assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(request.subject?.cwd, opened.threadCwd, `${label}: the thread's directory`);
+      assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
+      const upserts = itemUpserts(opened.events, toolCallId);
+      assert.equal(upserts[0]?.kind, "command_execution", `${label}: the call opened as a command execution`);
+      assert.ok(upserts.slice(1).every((upsert) => upsert.kind === undefined), `${label}: the request turned the call into no other kind`);
+    }
+
+    const kept: ReadonlyArray<readonly [string, ReadonlyArray<{ readonly [key: string]: unknown }>]> = [
+      ["no later frame", []],
+      ["a later frame that leaves the kind out", [{ status: "in_progress", title: "Run printf" }]],
+      ["a later frame that sends execute again", [{ kind: "execute", status: "in_progress" }]],
+    ];
+    for (const [label, patches] of kept) {
+      index += 1;
+      const toolCallId = `call-kept-${index}`;
+      await openThenPatch(toolCallId, patches);
+      const { request, reply } = await ask(opened, subject(toolCallId), "allow", label);
+      assert.equal(request.kind, "command", label);
+      assert.deepEqual(request.subject?.command, ["printf hello"], `${label}: the command`);
+      assert.equal(request.subject?.cwd, rig.otherCwd, `${label}: the directory`);
+      assert.equal(reply, "allow", `${label}: allow-once reached the agent`);
+    }
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+/** The upsert that opened each request, pending or already resolved by the driver, in order. */
+function openedRequests(events: readonly AriEvent[]): Request[] {
+  const opened = new Map<string, Request>();
+  for (const event of events) if (event.body.type === "request.upsert" && !opened.has(event.body.request.id)) opened.set(event.body.request.id, event.body.request as Request);
+  return [...opened.values()];
+}
+
+/** The agent asks with `subject`; when the request reaches the host pending, the host declines it. */
+async function askUnderFullAccess(opened: Opened, subject: unknown, label: string): Promise<Asked> {
+  const before = openedRequests(opened.events).length;
+  const asked = await opened.native.rawPermission({ title: TITLE, subject }, OPTIONS);
+  const request = await until(() => openedRequests(opened.events)[before], `the request for ${label}`);
+  if (request.status === "pending") await opened.session.respond({ requestId: request.id, responseKey: `answer-${before}`, optionId: "deny" });
+  return { request, reply: await asked.nextReply() };
+}
+
+test("acp v2 under full_access: the driver accepts a command subject only with a command the host gets; one without reaches the host, which must answer it", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig, "full_access");
+    await open(opened, "call-shell", { kind: "execute", name: "shell", rawInput: { command: "printf hello" } });
+
+    const accepted: ReadonlyArray<readonly [string, { readonly [key: string]: unknown }]> = [
+      ["standalone", { type: "command", command: "printf hello", cwd: rig.otherCwd }],
+      ["linked to its execute call", { type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId: "call-shell" }],
+      // Not a command subject: a tool-call subject keeps the full_access reply it always had.
+      ["a tool-call subject for an edit", { type: "tool_call", toolCall: { toolCallId: "call-edit", kind: "edit", title: "Edit file", rawInput: { path: "/synthetic/file.txt" } } }],
+    ];
+    for (const [label, subject] of accepted) {
+      const { request, reply } = await askUnderFullAccess(opened, subject, label);
+      assert.equal(request.status, "resolved", `${label}: the driver answered it`);
+      assert.equal(request.fullAccessOverride, undefined, label);
+      assert.equal(reply, "allow", `${label}: the narrowest accepting option`);
+    }
+
+    await open(opened, "call-read", { kind: "read", name: "read_file", rawInput: { path: "/synthetic/file.txt" } });
+    await open(opened, "call-repurposed", { kind: "execute", name: "shell", rawInput: { command: "printf hello" } });
+    await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "call-repurposed", kind: "read" });
+    const withheld: ReadonlyArray<readonly [string, { readonly [key: string]: unknown }]> = [
+      ["an empty command and a relative directory", { type: "command", command: "", cwd: "src" }],
+      ["no command", { type: "command", cwd: rig.otherCwd }],
+      ["a command with a NUL byte", { type: "command", command: "ls\u0000; rm -rf ~/synthetic", cwd: rig.otherCwd }],
+      ["a directory with a NUL byte", { type: "command", command: "printf hello", cwd: `${rig.otherCwd}\u0000/synthetic` }],
+      ["no directory, linked to its execute call", { type: "command", command: "printf hello", toolCallId: "call-shell" }],
+      ["linked to a read", { type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId: "call-read" }],
+      ["linked to an execute call a later frame made a read", { type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId: "call-repurposed" }],
+    ];
+    for (const [label, subject] of withheld) {
+      const { request, reply } = await askUnderFullAccess(opened, subject, label);
+      assert.equal(request.kind, "command", `${label}: a command request`);
+      assert.equal(request.status, "pending", `${label}: the driver did not answer it`);
+      assert.equal(request.fullAccessOverride, "provider_check", `${label}: it must reach the user under full_access`);
+      assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
+    }
+  } finally {
+    await rig.cleanup();
+  }
+});
+
 test("antigravity over acp v2: a command subject linked to agy's own run_command gives no command, NUL directory or not, as the flavor reads that call alone; other links and standalone subjects get ACP's reading", async () => {
   const rig = await openRig({
     name: "antigravity-v2-command-subjects",
@@ -284,6 +403,47 @@ test("antigravity over acp v2: a command subject linked to agy's own run_command
     const malformed = await ask(opened, { type: "command", command: "git status", cwd: "synthetic/relative" }, "deny", label);
     assert.equal(malformed.request.subject?.command, undefined, label);
     assert.equal(malformed.request.subject?.cwd, opened.threadCwd, label);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+/** agy 1.5's `mode` option in ACP v2's shape, in its `default` mode. */
+const AGY_V2_MODE_OPTION = {
+  configId: "mode",
+  name: "Mode",
+  category: "mode",
+  type: "select",
+  currentValue: "default",
+  options: ["default", "accept-edits", "auto", "plan"].map((value) => ({ value, name: value })),
+};
+
+test("antigravity over acp v2 under full_access: a command subject linked to agy's own run_command reaches the host, which must answer it; a standalone one is accepted", async () => {
+  const rig = await openRig({
+    name: "antigravity-v2-command-subjects-full-access",
+    driver: antigravityDriver,
+    config: { ...ANTIGRAVITY_DEFAULT_CONFIG, maxProtocolVersion: 2 },
+    executable: "agy",
+    protocol: 2,
+    agentArgs: ["--print-version", "1.5.17", "--config-options", JSON.stringify([AGY_V2_MODE_OPTION])],
+  });
+  try {
+    const opened = await openTurn(rig, "full_access");
+    await open(opened, "call-run", { kind: "execute", name: "run_command", rawInput: { CommandLine: "git status" } });
+
+    let label = "linked to agy's run_command";
+    const linked = await askUnderFullAccess(opened, { type: "command", command: "git status", cwd: rig.otherCwd, toolCallId: "call-run" }, label);
+    assert.equal(linked.request.kind, "command", label);
+    assert.equal(linked.request.status, "pending", `${label}: the driver did not answer it`);
+    assert.equal(linked.request.fullAccessOverride, "provider_check", label);
+    assert.equal(linked.request.subject?.command, undefined, label);
+    assert.equal(linked.reply, "deny", `${label}: the host's decline reached agy`);
+
+    label = "standalone";
+    const standalone = await askUnderFullAccess(opened, { type: "command", command: "git status", cwd: rig.otherCwd }, label);
+    assert.equal(standalone.request.status, "resolved", `${label}: the driver answered it`);
+    assert.deepEqual(standalone.request.subject?.command, ["git status"], label);
+    assert.equal(standalone.reply, "allow", `${label}: the narrowest accepting option`);
   } finally {
     await rig.cleanup();
   }

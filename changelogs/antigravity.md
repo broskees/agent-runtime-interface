@@ -7,9 +7,12 @@
   and the directory, when it names one, in `rawInput.Cwd`; through 0.3.3 the
   request reached the host with no `command`, and a host that needs one
   refused without asking. The request's `command` is now `[CommandLine]` and
-  its `cwd` is `Cwd`, else the thread's directory, both exactly as sent. A
-  missing, blank or malformed `CommandLine`, a `command` beside it, or a
-  `Cwd` that is not an absolute path gives no command; the title and
+  its `cwd` is `Cwd`, else the thread's directory, both exactly as sent.
+  Once the request or the frame that opened the call names `run_command`,
+  the two must agree on name, kind and MCP mark, or there is no command and
+  `rawInput.command` is never read. A missing, blank or malformed
+  `CommandLine`, a `command` beside it, a `Cwd` that is not an absolute
+  path, or a NUL byte in either also gives no command; the title and
   `toolSummary` never become one. Other tools and an MCP tool named
   `run_command` keep ACP's `rawInput.command`. See "Command permissions" in
   `docs/drivers/antigravity.md`.

@@ -285,18 +285,28 @@ export interface AcpSubagentLaunch {
  */
 export type AcpSubagentReader = (call: AcpToolCallView) => readonly AcpSubagentLaunch[] | undefined;
 
+/** What the session saw of a tool call before a permission request about it: ACP `name` and `kind`, unset when a frame left them out. */
+export interface AcpKnownToolCall {
+  /** The `name` and `kind` of the frame that opened the call. */
+  readonly opening: { readonly name: string | undefined; readonly kind: string | undefined };
+  /** The `name` and `kind` as the latest frame that sent each left them. */
+  readonly latest: { readonly name: string | undefined; readonly kind: string | undefined };
+  /** The `_meta` of the frame that opened the call. */
+  readonly meta: unknown;
+}
+
 /**
  * Reads the command a permission request's tool call asks to run, for a
  * flavor whose agent puts it somewhere other than ACP's `rawInput.command`.
  * `toolCall` is the request's own tool call as the agent sent it (v1
- * `toolCall`, v2 `subject.toolCall`); `openingMeta` is the `_meta` of the
- * frame that opened the call, when the session saw one. Undefined: not the
- * flavor's call, and the base reads `rawInput.command` as for any agent. An
- * object: the flavor's call, read by the flavor alone; with no `command` the
+ * `toolCall`, v2 `subject.toolCall`); `known` is what the session saw of the
+ * call before, when it saw the call. Undefined: not the flavor's call, and the
+ * base reads `rawInput.command` as for any agent. An object: the flavor's call,
+ * read by the flavor alone and never by the base; with no `command` the
  * request goes out without one, and `cwd` (only beside a command) replaces the
  * thread's directory.
  */
-export type AcpPermissionCommandReader = (toolCall: unknown, openingMeta: unknown) => { readonly command?: readonly string[]; readonly cwd?: string } | undefined;
+export type AcpPermissionCommandReader = (toolCall: unknown, known: AcpKnownToolCall | undefined) => { readonly command?: readonly string[]; readonly cwd?: string } | undefined;
 
 /** A call that a flavor knows spawned a subagent, and what it says of the child. */
 export interface AcpSpawn {
@@ -391,6 +401,10 @@ interface ToolState {
   name: string;
   /** The agent's programmatic name for the tool (ACP `name`). */
   nativeName: string | undefined;
+  /** The agent's kind for the tool (ACP `kind`), as the latest frame that sent one left it. */
+  nativeKind: string | undefined;
+  /** The ACP `name` and `kind` of the frame that opened the call. */
+  readonly opening: { readonly name: string | undefined; readonly kind: string | undefined };
   /** The `_meta` of the frame that opened the call. */
   readonly meta: unknown;
   status: ItemStatus;
@@ -1598,6 +1612,8 @@ export class AcpSession implements Session {
         kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
         nativeName: update.name ?? undefined,
+        nativeKind: update.kind ?? undefined,
+        opening: { name: update.name ?? undefined, kind: update.kind ?? undefined },
         meta: update._meta ?? undefined,
         status,
         input: update.rawInput ?? undefined,
@@ -1644,6 +1660,7 @@ export class AcpSession implements Session {
       }
     }
     if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
+    if (update.kind !== undefined) tool.nativeKind = update.kind ?? undefined;
     if (update.rawInput !== undefined) {
       tool.input = update.rawInput ?? undefined;
       toolChanged = true;
@@ -2438,7 +2455,8 @@ export class AcpSession implements Session {
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
     // A flavor that knows its agent's own command tool reads that call alone; any other call gets ACP's `rawInput.command`.
-    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.(toolCall, known?.meta) : undefined;
+    const seen: AcpKnownToolCall | undefined = known === undefined ? undefined : { opening: known.opening, latest: { name: known.nativeName, kind: known.nativeKind }, meta: known.meta };
+    const flavorCommand = command === undefined && toolCall !== undefined ? this.#settings.permissionCommand?.(toolCall, seen) : undefined;
     if (flavorCommand !== undefined) {
       if (flavorCommand.command !== undefined) {
         command = [...flavorCommand.command];

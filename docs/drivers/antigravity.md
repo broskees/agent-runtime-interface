@@ -188,18 +188,23 @@ Evidence:
 ## Command permissions
 
 `agy` asks before it runs a shell command, with an ACP v1
-`session/request_permission`. The request's tool call is `agy`'s own shell
-tool: `kind: "execute"`, `name: "run_command"`, and a `rawInput` that holds
-the whole command in `CommandLine` and, when `agy` names one, the directory
-in `Cwd`. `rawInput.command`, where ACP agents usually put a command, is not
+`session/request_permission`. It first opens the call with a `tool_call`
+frame, then asks about it. Both name `agy`'s own shell tool:
+`kind: "execute"`, `name: "run_command"`, and a `rawInput` that holds the
+whole command in `CommandLine` and, when `agy` names one, the directory in
+`Cwd`. `rawInput.command`, where ACP agents usually put a command, is not
 there. The committed live recordings of `agy` 1.5.17 (`approval_allowed`
 and `approval_denied` in `test/drivers/antigravity/recordings/`) show this,
 with no `Cwd`. Through 0.3.3 such a request reached the host with no
 `command`, so a host that needs a command to approve one refused it without
 asking the user.
 
-The driver reads that one call itself (`readAntigravityPermissionCommand`,
-given to the ACP base driver as its `permissionCommand` reader):
+The driver reads that call itself (`readAntigravityPermissionCommand`,
+given to the ACP base driver as its `permissionCommand` reader). The call is
+the driver's once the permission request, or the frame that opened the call,
+names `run_command` without the MCP mark (`_meta.is_mcp_tool_call`). From
+then on the base never reads its `rawInput.command`. When everything agrees
+and is well formed:
 
 - `subject.command` is `[CommandLine]`: the whole command as one string,
   exactly as `agy` sent it, never split, trimmed or quoted again;
@@ -214,20 +219,25 @@ given to the ACP base driver as its `permissionCommand` reader):
 The request goes out with no `command`, so a host that needs one refuses,
 when:
 
+- the request and the call disagree, or one leaves a piece out: the request
+  must say `name: "run_command"` and `kind: "execute"` without the MCP mark;
+  the frame that opened the call, when the session saw one, must say the
+  same; and no later frame may have changed the name or kind;
 - `rawInput` is not an object, or `CommandLine` is missing, not a string,
-  empty or only whitespace;
+  empty, only whitespace or holds a NUL byte;
 - `rawInput` also has a `command`, so two fields name a command;
 - `Cwd` is there but is not an absolute path (`path.isAbsolute` on the
   machine where `agy` runs), such as an empty, padded or relative string, a
-  number or `null`.
+  number or `null`, or it holds a NUL byte. No process runs a command line,
+  and no file system opens a path, with a NUL byte in it.
 
 The title and `toolSummary` never become a command: they describe the call,
-and `run_command` runs `CommandLine`. Only the permission request's own tool
-call counts. A call of another tool, a `run_command` call whose kind is not
-`execute`, and an MCP tool that shares the name (`_meta.is_mcp_tool_call`
-on the request or on the frame that opened the call) keep the ACP base
-driver's reading of `rawInput.command`. The generic `acp` driver and the
-other flavors have no such reader, so nothing changes for them.
+and `run_command` runs `CommandLine`. Only the permission request's own
+`rawInput` holds the command; the opening frame only has to agree on what
+the call is. A call whose request and opening frame both name another
+tool, and an MCP tool named `run_command` that both mark as one, keep the
+ACP base driver's reading of `rawInput.command`. The generic `acp` driver
+and the other flavors have no such reader, so nothing changes for them.
 
 The driver still talks to the user's own unmodified `agy acp` over ACP
 ([Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/)),
@@ -237,8 +247,9 @@ and reads only `kind`, `name`, `rawInput` and `_meta`, fields of ACP's own
 Evidence: `test/drivers/antigravity/live-recordings.test.ts` replays both
 recordings and checks each request's subject, and
 `test/drivers/antigravity/command-permissions.test.ts` checks `Cwd`, each
-refusal above, other tools and the generic `acp` driver against the fake
-agent.
+refusal above (each disagreement either way round, and partial requests for
+a known `run_command`), other tools and the generic `acp` driver against
+the fake agent.
 
 ## Config
 

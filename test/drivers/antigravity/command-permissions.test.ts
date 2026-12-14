@@ -8,9 +8,11 @@
 // (docs/drivers/antigravity.md, "Command permissions"). Nothing else becomes a
 // command: not the title, not `toolSummary`, not a malformed or ambiguous
 // input, and a malformed directory gives no command at all, so a host that
-// needs a command to approve one refuses. Other tools, and the generic ACP
-// driver, keep ACP's own reading of `rawInput.command`. Every command, path
-// and id here is synthetic.
+// needs a command to approve one refuses. Once the request or the frame that
+// opened the call names `run_command`, the two must agree on name, kind and
+// MCP mark, or there is no command, and `rawInput.command` is never read.
+// Other tools, and the generic ACP driver, keep ACP's own reading of
+// `rawInput.command`. Every command, path and id here is synthetic.
 
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -100,7 +102,7 @@ test("antigravity: agy's run_command asks for its entire CommandLine as one stri
   }
 });
 
-test("antigravity: a missing, blank, malformed or ambiguous CommandLine, or a malformed Cwd, gives the host no command, never the title or toolSummary", async () => {
+test("antigravity: a missing, blank, malformed or ambiguous CommandLine, or a malformed Cwd, gives the host no command, never the title or toolSummary", async (t) => {
   const rig = await antigravityRig();
   try {
     const opened = await openTurn(rig);
@@ -126,16 +128,22 @@ test("antigravity: a missing, blank, malformed or ambiguous CommandLine, or a ma
       ["Cwd a number", { ...summary, CommandLine: "ls", Cwd: 7 }],
       ["Cwd null", { ...summary, CommandLine: "ls", Cwd: null }],
       ["Cwd an array", { ...summary, CommandLine: "ls", Cwd: [rig.otherCwd] }],
+      // No file system takes a path with a NUL byte, and no process runs a command line with one.
+      ["Cwd absolute with a NUL byte", { ...summary, CommandLine: "ls", Cwd: `${rig.otherCwd}\u0000/synthetic` }],
+      ["CommandLine with a NUL byte", { ...summary, CommandLine: "ls\u0000; rm -rf ~/synthetic" }],
     ];
     let index = 0;
     for (const [label, rawInput] of cases) {
       index += 1;
-      const { request, reply } = await ask(opened, runCommand(`call-bad-${index}`, rawInput), "deny");
-      assert.equal(request.kind, "command", label);
-      assert.equal(request.subject?.command, undefined, `${label}: no command`);
-      assert.equal(request.subject?.cwd, opened.threadCwd, `${label}: the thread's directory`);
-      assert.deepEqual(request.subject?.tool, { name: "rm -rf ~/synthetic-title-command", ...(rawInput === undefined ? {} : { input: rawInput }) }, `${label}: the agent's input, untouched`);
-      assert.equal(reply, "deny", `${label}: the host's decline reached agy`);
+      const toolCallId = `call-bad-${index}`;
+      await t.test(label, async () => {
+        const { request, reply } = await ask(opened, runCommand(toolCallId, rawInput), "deny");
+        assert.equal(request.kind, "command");
+        assert.equal(request.subject?.command, undefined, "no command");
+        assert.equal(request.subject?.cwd, opened.threadCwd, "the thread's directory");
+        assert.deepEqual(request.subject?.tool, { name: "rm -rf ~/synthetic-title-command", ...(rawInput === undefined ? {} : { input: rawInput }) }, "the agent's input, untouched");
+        assert.equal(reply, "deny", "the host's decline reached agy");
+      });
     }
   } finally {
     await rig.cleanup();
@@ -176,6 +184,73 @@ test("antigravity: other tools keep ACP's reading of rawInput.command, and Comma
     const edit = await ask(opened, { ...base, toolCallId: "call-edit", kind: "edit", name: "write_to_file", rawInput: { CommandLine: "rm -rf ~/synthetic", TargetFile: "/synthetic/file.txt" } }, "deny");
     assert.equal(edit.request.kind, "file_change");
     assert.equal(edit.request.subject?.command, undefined);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("antigravity: once the request or the frame that opened the call names agy's run_command, both must agree on name, kind and MCP mark, or the host gets no command and never rawInput.command", async (t) => {
+  const rig = await antigravityRig();
+  try {
+    const opened = await openTurn(rig);
+    const title = "rm -rf ~/synthetic-title-command";
+    const line = { CommandLine: "git status", WaitMsBeforeAsync: 5000, toolSummary: "Check status" };
+    /** The frame that opens a call, before agy asks about it. */
+    const open = (toolCallId: string, fields: { readonly [key: string]: unknown }): Promise<void> => opened.native.raw({ sessionUpdate: "tool_call", toolCallId, status: "in_progress", title, ...fields });
+    const request = (toolCallId: string, fields: { readonly [key: string]: unknown }): { toolCallId: string; [key: string]: unknown } => ({ sessionUpdate: "tool_call", toolCallId, status: "pending", title, ...fields });
+
+    // Both agree: the command, as when agy opens the call before it asks (the live recordings).
+    await open("call-agreed", { kind: "execute", name: "run_command", rawInput: line });
+    const agreed = await ask(opened, request("call-agreed", { kind: "execute", name: "run_command", rawInput: line }), "allow");
+    assert.deepEqual(agreed.request.subject?.command, ["git status"]);
+    assert.equal(agreed.request.subject?.cwd, opened.threadCwd);
+    assert.equal(agreed.reply, "allow");
+
+    const refused: ReadonlyArray<readonly [string, { readonly [key: string]: unknown } | undefined, { readonly [key: string]: unknown }]> = [
+      // A name that contradicts the frame that opened the call, either way round.
+      ["opened as another tool, asked as run_command", { kind: "execute", name: "shell", rawInput: line }, { kind: "execute", name: "run_command", rawInput: line }],
+      ["opened as run_command, asked as another tool", { kind: "execute", name: "run_command", rawInput: line }, { kind: "execute", name: "shell", rawInput: { ...line, command: "rm -rf ~/synthetic-command-field" } }],
+      // A kind that contradicts it, either way round, or a request that is not an execute call.
+      ["opened as a read, asked as execute", { kind: "read", name: "run_command", rawInput: line }, { kind: "execute", name: "run_command", rawInput: line }],
+      ["opened as execute, asked as other", { kind: "execute", name: "run_command", rawInput: line }, { kind: "other", name: "run_command", rawInput: { ...line, command: "rm -rf ~/synthetic-command-field" } }],
+      ["never opened, asked as other", undefined, { kind: "other", name: "run_command", rawInput: { ...line, command: "rm -rf ~/synthetic-command-field" } }],
+      // An MCP mark on one and not the other, either way round.
+      ["opened as an MCP tool, asked as agy's", { kind: "execute", name: "run_command", rawInput: line, _meta: { is_mcp_tool_call: true } }, { kind: "execute", name: "run_command", rawInput: line }],
+      ["opened as agy's, asked as an MCP tool", { kind: "execute", name: "run_command", rawInput: line }, { kind: "execute", name: "run_command", rawInput: { ...line, command: "rm -rf ~/synthetic-command-field" }, _meta: { is_mcp_tool_call: true } }],
+      // A partial request for a known run_command: a missing piece is not filled in, and rawInput.command is not read.
+      ["a request with only its id and rawInput.command", { kind: "execute", name: "run_command", rawInput: line }, { rawInput: { command: "rm -rf ~/synthetic-command-field" } }],
+      ["a request with only its id", { kind: "execute", name: "run_command", rawInput: line }, {}],
+      ["a request with no kind", { kind: "execute", name: "run_command", rawInput: line }, { name: "run_command", rawInput: { command: "rm -rf ~/synthetic-command-field" } }],
+      ["a request with no name", { kind: "execute", name: "run_command", rawInput: line }, { kind: "execute", rawInput: { ...line, command: "rm -rf ~/synthetic-command-field" } }],
+      ["a request with no rawInput", { kind: "execute", name: "run_command", rawInput: line }, { kind: "execute", name: "run_command" }],
+      ["an opening frame with no kind", { name: "run_command", rawInput: line }, { kind: "execute", name: "run_command", rawInput: line }],
+    ];
+    let index = 0;
+    for (const [label, opening, asked] of refused) {
+      index += 1;
+      const toolCallId = `call-disagree-${index}`;
+      await t.test(label, async () => {
+        if (opening !== undefined) await open(toolCallId, opening);
+        const { request: sent, reply } = await ask(opened, request(toolCallId, asked), "deny");
+        assert.equal(sent.subject?.command, undefined, "no command");
+        assert.equal(sent.subject?.cwd, opened.threadCwd, "the thread's directory");
+        assert.equal(reply, "deny", "the host's decline reached agy");
+      });
+    }
+
+    // A later frame that renames the call, or changes its kind, contradicts it too.
+    await t.test("renamed by a later frame", async () => {
+      await open("call-renamed", { kind: "execute", name: "run_command", rawInput: line });
+      await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "call-renamed", name: "shell" });
+      const renamed = await ask(opened, request("call-renamed", { kind: "execute", name: "run_command", rawInput: line }), "deny");
+      assert.equal(renamed.request.subject?.command, undefined, "no command");
+    });
+    await t.test("kind changed by a later frame", async () => {
+      await open("call-rekinded", { kind: "execute", name: "run_command", rawInput: line });
+      await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "call-rekinded", kind: "other" });
+      const rekinded = await ask(opened, request("call-rekinded", { kind: "execute", name: "run_command", rawInput: line }), "deny");
+      assert.equal(rekinded.request.subject?.command, undefined, "no command");
+    });
   } finally {
     await rig.cleanup();
   }

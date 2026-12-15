@@ -581,6 +581,11 @@ interface ThreadState {
   nextTurnOrdinal: number;
   /** What the session's frames said of each of its calls, kept past the turn that saw them (`CallIdentity`). */
   readonly calls: Map<string, CallIdentity>;
+  /**
+   * The order of the next permission request that comes while no turn is active, such as one about background work
+   * after idle: such requests derive their ids in the thread's scope, so each needs its own ordinal there.
+   */
+  nextRequestOrdinal: number;
 }
 
 interface PendingRequest {
@@ -1330,6 +1335,7 @@ export class AcpSession implements Session {
       generation: this.#generation,
       nextTurnOrdinal: 0,
       calls: new Map(),
+      nextRequestOrdinal: 0,
     };
     this.#threads.set(id, state);
     this.#threadsByNative.set(nativeId, id);
@@ -2632,7 +2638,8 @@ export class AcpSession implements Session {
     const kind = subjectCommand !== undefined || (toolKind === undefined && knownKind === undefined && command !== undefined) ? "command" : requestKindForTool(toolKind ?? knownKind);
     const options = requestOptions(params.options);
     const scope = child?.transcript.idScope ?? turn?.id ?? thread.thread.id;
-    const ordinal = child !== undefined ? child.nextRequestOrdinal++ : turn === undefined ? 0 : turn.nextRequestOrdinal++;
+    // Each scope numbers its own requests: the subagent's, the turn's, or, while no turn is active, the thread's.
+    const ordinal = child !== undefined ? child.nextRequestOrdinal++ : turn === undefined ? thread.nextRequestOrdinal++ : turn.nextRequestOrdinal++;
     const place: { threadId: string; turnId?: string; hostTag?: string } = child !== undefined ? child.scope.place : turn !== undefined ? this.#turnEnvelope(turn) : { threadId: thread.thread.id };
     // ACP permission requests have no id of their own; the tool call they guard and their order identify them.
     const native: NativeRef = { id: toolCall?.toolCallId ?? null, strength: "weak", ordinal };

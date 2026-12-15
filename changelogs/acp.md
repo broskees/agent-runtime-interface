@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Permission requests that come while no turn is active, such as v2
+  background work after `idle`, now each get their own id. Before, every
+  such request in a thread had order 0. Two at once with no tool call, or
+  about the same call, shared one id, and the host's answer to one reached
+  the other.
 - A v2 `command` permission subject is checked before its command reaches
   the host. The request is a `command` request whatever the subject holds.
   Its `command` and `cwd` become the request's only when the command is a

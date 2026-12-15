@@ -23,6 +23,7 @@ import { test } from "node:test";
 import { ACP_DEFAULT_CONFIG, acpDriver } from "../../../src/drivers/acp/index.ts";
 import { ANTIGRAVITY_DEFAULT_CONFIG, antigravityDriver } from "../../../src/drivers/antigravity/index.ts";
 import { fullAccessAutoReply } from "../../../src/host/approval-reviewer.ts";
+import { EventGrammar } from "../../../src/host/event-grammar.ts";
 import type { AriEvent, Item, Request, RuntimePolicy, Session } from "../../../src/index.ts";
 import type { FakeNativeTurn } from "./harness.ts";
 import { openRig, until } from "./rig.ts";
@@ -747,6 +748,180 @@ test("acp v2: after an embedded execute tool call opens a call, a notification t
       else assert.equal(request.subject?.command, undefined, `${label}: no command`);
       assert.equal(reply, keepsCommand ? "allow" : "deny", `${label}: the host's answer reached the agent`);
     }
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+// ACP v2 lets the agent ask while no turn is active. IdleStateUpdate: "No foreground work is active. Background activity
+// may continue." RequiresActionStateUpdate: "Pending permissions or elicitations alone do not imply this state if ... the
+// requests belong only to independent background activity." ACP permission requests have no id of their own, so the
+// driver names each by the call it guards and its order. Several such requests at once, with no call or about one call,
+// must each reach the host as their own request, and an answer must reach only the request it names, once.
+
+/** Ends the foreground turn with an idle state whose `background` lists `toolCallIds`; no turn is active after it. */
+async function idleWithBackground(opened: Opened, toolCallIds: readonly string[]): Promise<void> {
+  const ended = (event: AriEvent): boolean => event.body.type === "turn.terminal";
+  const endedBefore = countEvents(opened.events, ended);
+  await opened.native.raw({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn", background: toolCallIds.map((toolCallId) => ({ type: "tool_call", toolCallId })) });
+  await until(() => (countEvents(opened.events, ended) > endedBefore ? true : undefined), "the foreground turn to end");
+}
+
+interface Sent {
+  readonly request: Request;
+  readonly asked: { nextReply(): Promise<string>; replies(): Promise<string[]> };
+}
+
+/** Every `request.upsert` that opens a request (it carries the whole request, `kind` included), in order, even one that reuses an id. */
+function requestOpenings(events: readonly AriEvent[]): Request[] {
+  const openings: Request[] = [];
+  for (const event of events) if (event.body.type === "request.upsert" && event.body.request.kind !== undefined) openings.push(event.body.request as Request);
+  return openings;
+}
+
+/** The agent asks with `subject` and `TITLE`; resolves once the request reaches the host, pending or answered by the driver. */
+async function send(opened: Opened, subject: unknown, label: string): Promise<Sent> {
+  const before = requestOpenings(opened.events).length;
+  const asked = await opened.native.rawPermission({ title: TITLE, subject }, OPTIONS);
+  const request = await until(() => requestOpenings(opened.events)[before], `the request for ${label}`);
+  return { request, asked };
+}
+
+/** Every event keeps the strict event grammar, and each request opens pending at most once and resolves at most once. */
+function assertStrictEvents(events: readonly AriEvent[], label: string): void {
+  const grammar = new EventGrammar({ mode: "strict" });
+  for (const event of events) grammar.observe(event);
+  const counts = new Map<string, { pending: number; resolved: number }>();
+  for (const event of events) {
+    if (event.body.type !== "request.upsert") continue;
+    const count = counts.get(event.body.request.id) ?? { pending: 0, resolved: 0 };
+    if (event.body.request.status === "pending") count.pending += 1;
+    if (event.body.request.status === "resolved") count.resolved += 1;
+    counts.set(event.body.request.id, count);
+  }
+  for (const [id, count] of counts) {
+    assert.ok(count.pending <= 1, `${label}: request ${id} opened once`);
+    assert.ok(count.resolved <= 1, `${label}: request ${id} resolved once`);
+  }
+}
+
+const SHELL = { kind: "execute", name: "shell", rawInput: { command: "printf hello" } };
+
+test("acp v2 with no turn active: a valid and a blank standalone command subject at once are separate requests, and each answer reaches only the request it names, once, in either arrival order", async () => {
+  for (const validFirst of [true, false]) {
+    const order = validFirst ? "valid first" : "blank first";
+    const rig = await acpRig();
+    try {
+      const opened = await openTurn(rig);
+      for (const toolCallId of ["background-1", "background-2"]) await open(opened, toolCallId, SHELL);
+      await idleWithBackground(opened, ["background-1", "background-2"]);
+
+      const validSubject = { type: "command", command: "printf hello", cwd: rig.otherCwd };
+      const blankSubject = { type: "command", command: "   ", cwd: rig.otherCwd };
+      const first = await send(opened, validFirst ? validSubject : blankSubject, `${order}: the first request`);
+      const second = await send(opened, validFirst ? blankSubject : validSubject, `${order}: the second request`);
+      const [valid, blank] = validFirst ? [first, second] : [second, first];
+      assert.notEqual(first.request.id, second.request.id, `${order}: separate request ids`);
+      for (const sent of [first, second]) {
+        assert.equal(sent.request.status, "pending", `${order}: the host answers each`);
+        assert.equal(sent.request.origin.turnId, undefined, `${order}: no turn is active`);
+      }
+      assert.deepEqual(valid.request.subject?.command, ["printf hello"], `${order}: the valid command`);
+      assert.equal(blank.request.kind, "command", `${order}: the blank one is still a command request`);
+      assert.equal(blank.request.subject?.command, undefined, `${order}: with no command, never the title`);
+
+      // Out of order: the later request first. The host allows the valid command and refuses the blank one.
+      const intended = (sent: Sent): "allow" | "deny" => (sent === valid ? "allow" : "deny");
+      for (const sent of [second, first]) {
+        await opened.session.respond({ requestId: sent.request.id, responseKey: `answer-${sent.request.id}`, optionId: intended(sent) });
+        assert.equal(await sent.asked.nextReply(), intended(sent), `${order}: the answer reached the request it names`);
+      }
+      assert.deepEqual(await valid.asked.replies(), ["allow"], `${order}: the valid request got allow, once`);
+      assert.deepEqual(await blank.asked.replies(), ["deny"], `${order}: the blank request got deny, once`);
+      assertStrictEvents(opened.events, order);
+    } finally {
+      await rig.cleanup();
+    }
+  }
+});
+
+test("acp v2 under full_access with no turn active: a malformed command subject stays pending across the driver's answer to a valid one, and the host's refusal reaches only it", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig, "full_access");
+    await open(opened, "background-1", SHELL);
+    await idleWithBackground(opened, ["background-1"]);
+
+    const malformed = await send(opened, { type: "command", command: "", cwd: rig.otherCwd }, "the malformed request");
+    assert.equal(malformed.request.kind, "command", "the malformed request: a command request");
+    assert.equal(malformed.request.status, "pending", "the malformed request: the driver did not answer it");
+    assert.equal(malformed.request.fullAccessOverride, "provider_check", "the malformed request: it must reach the user");
+    assert.equal(fullAccessAutoReply(malformed.request, "auto-reply"), undefined, "the malformed request: a host's auto-reply does not accept it");
+    assert.equal(malformed.request.subject?.command, undefined, "the malformed request: no command");
+
+    const valid = await send(opened, { type: "command", command: "printf hello", cwd: rig.otherCwd }, "the valid request");
+    assert.notEqual(valid.request.id, malformed.request.id, "separate request ids");
+    assert.equal(valid.request.status, "resolved", "the valid request: the driver answered it");
+    assert.equal(await valid.asked.nextReply(), "allow", "the valid request: the narrowest accepting option");
+    assert.deepEqual(await malformed.asked.replies(), [], "the malformed request: no answer yet");
+    const malformedResolved = (): boolean => opened.events.some((event) => event.body.type === "request.upsert" && event.body.request.id === malformed.request.id && event.body.request.status === "resolved");
+    assert.equal(malformedResolved(), false, "the malformed request: still pending for the host");
+
+    await opened.session.respond({ requestId: malformed.request.id, responseKey: "refuse", optionId: "deny" });
+    assert.equal(await malformed.asked.nextReply(), "deny", "the host's refusal reached the malformed request");
+    assert.equal(malformedResolved(), true, "the malformed request: resolved by the host");
+    assert.deepEqual(await valid.asked.replies(), ["allow"], "the valid request got allow, once");
+    assert.deepEqual(await malformed.asked.replies(), ["deny"], "the malformed request got deny, once");
+    assertStrictEvents(opened.events, "full_access");
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2 with no turn active: two permissions about the same background call at once are separate requests, each answered once", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    await open(opened, "background-shell", SHELL);
+    await idleWithBackground(opened, ["background-shell"]);
+
+    const first = await send(opened, { type: "command", command: "printf one", cwd: rig.otherCwd, toolCallId: "background-shell" }, "the first request");
+    const second = await send(opened, { type: "command", command: "printf two", cwd: rig.otherCwd, toolCallId: "background-shell" }, "the second request");
+    assert.notEqual(first.request.id, second.request.id, "separate request ids");
+    assert.equal(first.request.native.id, "background-shell", "the first names its call");
+    assert.equal(second.request.native.id, "background-shell", "the second names its call");
+    assert.deepEqual(first.request.subject?.command, ["printf one"]);
+    assert.deepEqual(second.request.subject?.command, ["printf two"]);
+
+    await opened.session.respond({ requestId: second.request.id, responseKey: "answer-second", optionId: "deny" });
+    assert.equal(await second.asked.nextReply(), "deny");
+    await opened.session.respond({ requestId: first.request.id, responseKey: "answer-first", optionId: "allow" });
+    assert.equal(await first.asked.nextReply(), "allow");
+    assert.deepEqual(await first.asked.replies(), ["allow"], "the first got allow, once");
+    assert.deepEqual(await second.asked.replies(), ["deny"], "the second got deny, once");
+    assertStrictEvents(opened.events, "same background call");
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2 in an active turn: a valid and a blank standalone command subject at once are separate requests, each answered once (control)", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    const valid = await send(opened, { type: "command", command: "printf hello", cwd: rig.otherCwd }, "the valid request");
+    const blank = await send(opened, { type: "command", command: "   ", cwd: rig.otherCwd }, "the blank request");
+    assert.notEqual(valid.request.id, blank.request.id, "separate request ids");
+    assert.notEqual(valid.request.origin.turnId, undefined, "the turn is active");
+    assert.equal(blank.request.subject?.command, undefined, "the blank one: no command");
+
+    await opened.session.respond({ requestId: blank.request.id, responseKey: "answer-blank", optionId: "deny" });
+    assert.equal(await blank.asked.nextReply(), "deny");
+    await opened.session.respond({ requestId: valid.request.id, responseKey: "answer-valid", optionId: "allow" });
+    assert.equal(await valid.asked.nextReply(), "allow");
+    assert.deepEqual(await valid.asked.replies(), ["allow"], "the valid request got allow, once");
+    assert.deepEqual(await blank.asked.replies(), ["deny"], "the blank request got deny, once");
+    assertStrictEvents(opened.events, "active turn");
   } finally {
     await rig.cleanup();
   }

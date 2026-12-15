@@ -413,8 +413,9 @@ interface ToolState {
   nativeName: string | undefined;
   /**
    * Whether every frame that set the call's ACP `kind` set `execute`. The frame that opened the call sets it even when
-   * it leaves it out (ACP's `other`), and a v2 update's `null` resets it to `other`. A v2 command permission subject
-   * gets its command only for a call that was always an execute call.
+   * it leaves it out (ACP's `other`), unless its native session saw the call before (`Transcript.sessionCalls`), and a
+   * v2 update's `null` resets it to `other`. A v2 command permission subject gets its command only for a call that was
+   * always an execute call.
    */
   everyKindExecute: boolean;
   /** What every frame of the call said of it (`AcpSeenToolCall`), for a flavor's permission reader; undefined without one. */
@@ -473,6 +474,11 @@ interface Transcript {
   /** The key of the message without an ACP message id that chunks currently extend. */
   anonymousRun: string | undefined;
   readonly tools: Map<string, ToolState>;
+  /**
+   * What the native session's frames said of each call beyond this transcript's own `tools` (`CallIdentity`): a turn
+   * shares its thread's map (`ThreadState.calls`), and a subagent's transcript has its own.
+   */
+  readonly sessionCalls: Map<string, CallIdentity>;
   readonly plans: Map<string, { readonly itemId: string; settled: boolean }>;
   nextItemOrdinal: number;
   /** Sends one event of its own items. */
@@ -566,6 +572,8 @@ interface ThreadState {
   /** The connection generation that has this ACP session loaded. */
   generation: number;
   nextTurnOrdinal: number;
+  /** What the session's frames said of each of its calls, kept past the turn that saw them (`CallIdentity`). */
+  readonly calls: Map<string, CallIdentity>;
 }
 
 interface PendingRequest {
@@ -653,6 +661,41 @@ function commandSubject(subject: { readonly command?: unknown; readonly cwd?: un
   if (typeof command !== "string" || command.trim() === "" || command.includes("\0")) return {};
   if (typeof cwd !== "string" || cwd.includes("\0") || !path.isAbsolute(cwd)) return {};
   return { command, cwd };
+}
+
+/**
+ * What a native session's frames said of one of its calls, beyond the current transcript's `ToolState`: what a later v2
+ * command subject about the call must agree with. ACP v2 tool call ids are the session's ("Unique identifier for this
+ * tool call within the session"), and a call can go on as background work after its turn ends. The session keeps one
+ * for a call:
+ * - that only permission requests' embedded tool calls named (`ToolCallPermissionSubject.toolCall`: "Clients apply this
+ *   to their stored tool call exactly like a `tool_call_update` notification ... A first-seen `toolCallId` creates the
+ *   tool call"), for which the driver opens no item;
+ * - of a turn that ended, folded in from its `ToolState` (`#keepCalls`);
+ * - that a v2 frame named while no turn was active.
+ * It holds whether every frame that set the call's `kind` set `execute` (a call starts as `other`), and, for a flavor
+ * with a permission reader, every name and kind they sent and whether one was marked.
+ */
+interface CallIdentity {
+  everyKindExecute: boolean;
+  seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; marked: boolean } | undefined;
+}
+
+/**
+ * Whether a call stays an execute call in every frame after one more frame with `kind`: a call the session never saw
+ * (`earlier` undefined) is opened, so only `execute` counts; a call it saw is patched, so a frame that leaves the kind
+ * out keeps it, and `null` resets it to `other`.
+ */
+function everyKindExecuteAfter(earlier: CallIdentity | undefined, kind: string | null | undefined): boolean {
+  if (earlier === undefined) return kind === "execute";
+  return earlier.everyKindExecute && (kind === undefined || kind === "execute");
+}
+
+/** Every name and kind, and any mark, of two records of one call. */
+function mergedSeen(first: AcpSeenToolCall | undefined, second: AcpSeenToolCall | undefined): AcpSeenToolCall | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  return { names: new Set([...first.names, ...second.names]), kinds: new Set([...first.kinds, ...second.kinds]), marked: first.marked || second.marked };
 }
 
 /**
@@ -1251,6 +1294,7 @@ export class AcpSession implements Session {
       active: undefined,
       generation: this.#generation,
       nextTurnOrdinal: 0,
+      calls: new Map(),
     };
     this.#threads.set(id, state);
     this.#threadsByNative.set(nativeId, id);
@@ -1467,6 +1511,7 @@ export class AcpSession implements Session {
       messages: new Map(),
       anonymousRun: undefined,
       tools: new Map(),
+      sessionCalls: thread.calls,
       plans: new Map(),
       unclaimedPrompt: undefined,
       userMessages: new Map(),
@@ -1508,6 +1553,7 @@ export class AcpSession implements Session {
     if (thread?.active === turn) thread.active = undefined;
     if (turn.settled) return;
     turn.settled = true;
+    this.#keepCalls(turn);
     const envelope = this.#turnEnvelope(turn);
     this.#closeTranscript(turn, status);
     // A subtask runs inside its parent's turn: it ends with it at the latest. A child session may outlive the turn.
@@ -1648,7 +1694,8 @@ export class AcpSession implements Session {
         kind: toolItemKind(update.kind),
         name: update.title ?? update.name ?? "tool",
         nativeName: update.name ?? undefined,
-        everyKindExecute: update.kind === "execute",
+        // A call its native session saw before is patched, not opened: a frame that leaves the kind out keeps it.
+        everyKindExecute: everyKindExecuteAfter(transcript.sessionCalls.get(update.toolCallId), update.kind),
         seen: this.#settings.permissionCommand === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: this.#settings.permissionCommand.marked(update._meta ?? undefined) },
         meta: update._meta ?? undefined,
         status,
@@ -1964,6 +2011,8 @@ export class AcpSession implements Session {
     }
 
     if (turn === undefined) {
+      // A v2 frame of a call while no turn is active, such as background work after idle, still says what the call is.
+      if (version === 2 && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")) this.#noteCall(thread.calls, undefined, params.update as AcpToolCall);
       this.#passUpdate(params.sessionId, params.update, envelope);
       return;
     }
@@ -2207,6 +2256,7 @@ export class AcpSession implements Session {
       messages: new Map(),
       anonymousRun: undefined,
       tools: new Map(),
+      sessionCalls: new Map(),
       plans: new Map(),
       nextItemOrdinal: 1,
       send: (body) => this.#children.place(child!.scope, body),
@@ -2483,12 +2533,17 @@ export class AcpSession implements Session {
     let title: string | undefined;
     // A v2 `command` subject: ACP's own command and directory, when both are well formed (`commandSubject`).
     let subjectCommand: SubjectCommand | undefined;
+    // A v2 `tool_call` subject's tool call, which ACP applies to the call as a notification would.
+    let embeddedToolCall: AcpToolCall | undefined;
     if (version === 1) toolCall = (params as V1.RequestPermissionRequest).toolCall;
     else {
       const v2 = params as V2.RequestPermissionRequest;
       title = v2.title;
       const subject = v2.subject as { type?: string; toolCall?: V2.ToolCallUpdate; command?: unknown; cwd?: unknown; toolCallId?: unknown } | null | undefined;
-      if (subject?.type === "tool_call") toolCall = subject.toolCall;
+      if (subject?.type === "tool_call") {
+        toolCall = subject.toolCall;
+        embeddedToolCall = subject.toolCall;
+      }
       if (subject?.type === "command") {
         subjectCommand = commandSubject(subject);
         // The call it belongs to; ACP reads a `toolCallId` that is not a string as one left out.
@@ -2496,9 +2551,12 @@ export class AcpSession implements Session {
       }
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
+    // v2: what the native session's other frames said of the call: embedded tool calls, earlier turns, frames between turns.
+    const sessionCalls = transcript?.sessionCalls ?? thread.calls;
+    const earlier = toolCall === undefined || version !== 2 ? undefined : sessionCalls.get(toolCall.toolCallId);
     // A flavor that knows its agent's own command tool reads that call alone, whatever the request's subject; any
     // other call gets ACP's reading.
-    const flavorCommand = toolCall === undefined ? undefined : this.#settings.permissionCommand?.read(toolCall, known?.seen);
+    const flavorCommand = toolCall === undefined ? undefined : this.#settings.permissionCommand?.read(toolCall, mergedSeen(known?.seen, earlier?.seen));
     if (flavorCommand !== undefined) {
       if (flavorCommand.command !== undefined) {
         command = [...flavorCommand.command];
@@ -2506,9 +2564,10 @@ export class AcpSession implements Session {
       }
     } else if (subjectCommand !== undefined) {
       // The subject's command, standalone or for a call the session never saw, or for one it saw only ever as an execute
-      // call. A call the session saw as anything else, opening or later, contradicts the subject, and the request
-      // names no command.
-      const contradicted = known !== undefined && (known.kind !== "command_execution" || !known.everyKindExecute);
+      // call. A call the session saw as anything else, opening or later, in this turn or an earlier one, in a
+      // notification or a permission request's embedded tool call, contradicts the subject, and the request names no
+      // command; so does a call a flavor reads as a subagent launch.
+      const contradicted = (known !== undefined && (!known.everyKindExecute || known.kind === "subagent_spawn")) || earlier?.everyKindExecute === false;
       if (subjectCommand.command !== undefined && !contradicted) {
         command = [subjectCommand.command];
         cwd = subjectCommand.cwd;
@@ -2518,6 +2577,7 @@ export class AcpSession implements Session {
       if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
       if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
     }
+    if (embeddedToolCall !== undefined) this.#noteCall(sessionCalls, transcript?.tools, embeddedToolCall);
     const toolKind = toolCall?.kind ?? undefined;
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
     // A command subject asks to run a command, with or without a command the host can use.
@@ -2577,6 +2637,55 @@ export class AcpSession implements Session {
       context.signal.addEventListener("abort", () => this.#abandon(pending), { once: true });
       this.#emit({ type: "request.upsert", request }, envelope);
     });
+  }
+
+  /**
+   * Applies a v2 tool call frame that no transcript applies, a permission request's embedded tool call
+   * (`ToolCallPermissionSubject.toolCall`) or a frame that came while no turn was active, to what the native session
+   * keeps of the call's kind and identity, as a `tool_call_update` notification applies, for a later command subject
+   * about the same call: to the call's `ToolState` in `tools` when the transcript has one, else to its `CallIdentity` in
+   * `calls`. It opens, changes and sends no item.
+   */
+  #noteCall(calls: Map<string, CallIdentity>, tools: Map<string, ToolState> | undefined, update: AcpToolCall): void {
+    if (typeof update?.toolCallId !== "string") return;
+    const reader = this.#settings.permissionCommand;
+    const record: ToolState | CallIdentity | undefined = tools?.get(update.toolCallId) ?? calls.get(update.toolCallId);
+    if (record === undefined) {
+      const seen = reader === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: reader.marked(update._meta ?? undefined) };
+      calls.set(update.toolCallId, { everyKindExecute: update.kind === "execute", seen });
+      return;
+    }
+    if (update.kind !== undefined && update.kind !== "execute") record.everyKindExecute = false;
+    if (record.seen === undefined) return;
+    if (update.name !== undefined) record.seen.names.add(update.name ?? undefined);
+    if (update.kind !== undefined) record.seen.kinds.add(update.kind ?? undefined);
+    if (reader?.marked(update._meta ?? undefined) === true) record.seen.marked = true;
+  }
+
+  /**
+   * Folds what a settling turn's calls said of themselves into its native session's record (`sessionCalls`): ACP tool
+   * call ids are the session's, and a call can go on as background work after the turn ends. Only the identity is kept,
+   * never a call's input or output.
+   */
+  #keepCalls(transcript: Transcript): void {
+    for (const tool of transcript.tools.values()) {
+      const everyKindExecute = tool.everyKindExecute && tool.kind !== "subagent_spawn";
+      const kept = transcript.sessionCalls.get(tool.toolCallId);
+      const seen = tool.seen === undefined ? undefined : { names: new Set(tool.seen.names), kinds: new Set(tool.seen.kinds), marked: tool.seen.marked };
+      if (kept === undefined) {
+        transcript.sessionCalls.set(tool.toolCallId, { everyKindExecute, seen });
+        continue;
+      }
+      kept.everyKindExecute &&= everyKindExecute;
+      if (seen === undefined) continue;
+      if (kept.seen === undefined) {
+        kept.seen = seen;
+        continue;
+      }
+      for (const name of seen.names) kept.seen.names.add(name);
+      for (const kind of seen.kinds) kept.seen.kinds.add(kind);
+      kept.seen.marked ||= seen.marked;
+    }
   }
 
   #forgetRequest(pending: PendingRequest): void {

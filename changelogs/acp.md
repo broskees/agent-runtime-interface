@@ -12,7 +12,9 @@
   `kind` (a later update to another kind, or a v2 `null`, which resets it to
   `other`, contradicts the subject). An earlier v2 `tool_call` permission
   subject's tool call counts as a frame of its call, as ACP applies it like
-  a `tool_call_update`. Before, both went out as sent, a
+  a `tool_call_update`. Frames count across the whole native session, a
+  call that goes on as background work into the agent's next turn included.
+  Before, both went out as sent, a
   malformed directory included, and the flavor's reader was skipped.
   Otherwise the request goes out with no command and the thread's
   directory, so a host that needs a command refuses. Under `full_access`

@@ -586,3 +586,168 @@ test("antigravity over acp v2: a command subject linked to a run_command that on
     await rig.cleanup();
   }
 });
+
+// ACP v2 `ToolCallId`: "Unique identifier for this tool call within the session". A call can go on as background work
+// after the foreground turn ends (`state_update` idle with `background`), and the agent can start a turn of its own about
+// it (`requires_action`). So what a call said of itself, in a notification or a permission request's embedded tool call,
+// counts for its whole native session, not only for the turn that saw it.
+
+function countEvents(events: readonly AriEvent[], match: (event: AriEvent) => boolean): number {
+  return events.filter(match).length;
+}
+
+/**
+ * Ends the foreground turn with an idle state whose `background` lists `toolCallIds`, runs `between` while no turn is
+ * active, then has the agent start a turn of its own (`requires_action`), and waits for each step.
+ */
+async function idleThenFollowUp(opened: Opened, toolCallIds: readonly string[], between: () => Promise<void> = async () => {}): Promise<void> {
+  const background = toolCallIds.map((toolCallId) => ({ type: "tool_call", toolCallId }));
+  const ended = (event: AriEvent): boolean => event.body.type === "turn.terminal";
+  const startedByAgent = (event: AriEvent): boolean => event.body.type === "turn.upsert" && event.body.turn.origin === "provider_initiated";
+  const endedBefore = countEvents(opened.events, ended);
+  const startedBefore = countEvents(opened.events, startedByAgent);
+  await opened.native.raw({ sessionUpdate: "state_update", state: "idle", stopReason: "end_turn", background });
+  await until(() => (countEvents(opened.events, ended) > endedBefore ? true : undefined), "the foreground turn to end");
+  await between();
+  await opened.native.raw({ sessionUpdate: "state_update", state: "requires_action", background });
+  await until(() => (countEvents(opened.events, startedByAgent) > startedBefore ? true : undefined), "the agent's own turn to start");
+}
+
+test("acp v2: a call that goes on past its turn keeps what it said of itself; a command subject about it in the agent's next turn gives no command unless it was always an execute call", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    const command = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const shell = { kind: "execute", name: "shell", rawInput: { command: "printf hello" } };
+
+    // The foreground turn. The watcher: a read a permission request's embedded tool call opened, then in progress.
+    await askAbout(opened, { toolCallId: "watcher", kind: "read", name: "watch_file", status: "pending", rawInput: { path: "README.md" } }, "allow", "the watcher's read request");
+    await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "watcher", status: "in_progress" });
+    await open(opened, "notified-read", { kind: "read", name: "read_file", rawInput: { path: "README.md" } });
+    await askAbout(opened, { toolCallId: "embedded-shell", ...shell, status: "pending" }, "allow", "an embedded execute call");
+    for (const toolCallId of ["notified-shell", "patched-later", "patched-between", "kept-between"]) await open(opened, toolCallId, shell);
+    const background = ["watcher", "notified-read", "embedded-shell", "notified-shell", "patched-later", "patched-between", "kept-between"];
+    await idleThenFollowUp(opened, background, async () => {
+      // No turn is active: frames of the background calls still say what they are.
+      await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "patched-between", kind: "read" });
+      await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "kept-between", status: "in_progress" });
+    });
+
+    // The agent's own turn: a frame that leaves the kind out keeps it; one that names another kind contradicts.
+    await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "notified-shell", status: "in_progress" });
+    await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "patched-later", kind: "read" });
+
+    const contradicted: ReadonlyArray<readonly [string, string]> = [
+      ["the watcher, a read an embedded tool call opened", "watcher"],
+      ["a read a notification opened", "notified-read"],
+      ["an execute call a frame of the next turn made a read", "patched-later"],
+      ["an execute call a frame between the turns made a read", "patched-between"],
+    ];
+    for (const [label, toolCallId] of contradicted) {
+      const { request, reply } = await ask(opened, command(toolCallId), "deny", label);
+      assert.equal(request.kind, "command", `${label}: a command request`);
+      assert.equal(request.status, "pending", `${label}: the host answers it`);
+      assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(request.subject?.cwd, opened.threadCwd, `${label}: the thread's directory`);
+      assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
+    }
+    const kept: ReadonlyArray<readonly [string, string]> = [
+      ["an execute call a frame of the next turn left the kind out of", "notified-shell"],
+      ["an execute call an embedded tool call opened", "embedded-shell"],
+      ["an execute call a frame between the turns left the kind out of", "kept-between"],
+    ];
+    for (const [label, toolCallId] of kept) {
+      const { request, reply } = await ask(opened, command(toolCallId), "allow", label);
+      assert.deepEqual(request.subject?.command, ["printf hello"], `${label}: the command`);
+      assert.equal(request.subject?.cwd, rig.otherCwd, `${label}: the directory`);
+      assert.equal(reply, "allow", `${label}: allow-once reached the agent`);
+    }
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2 under full_access: a command subject in the agent's next turn about a read that went on as background work reaches the host, which must answer it", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig, "full_access");
+    const command = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const read = await askUnderFullAccess(opened, { type: "tool_call", toolCall: { toolCallId: "watcher", kind: "read", name: "watch_file", status: "pending", rawInput: { path: "README.md" } } }, "the watcher's read request");
+    assert.equal(read.request.status, "resolved", "the read request: the driver answered it");
+    await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId: "watcher", status: "in_progress" });
+    await open(opened, "notified-shell", { kind: "execute", name: "shell", rawInput: { command: "printf hello" } });
+    await idleThenFollowUp(opened, ["watcher", "notified-shell"]);
+
+    let label = "the watcher";
+    const watcher = await askUnderFullAccess(opened, command("watcher"), label);
+    assert.equal(watcher.request.kind, "command", label);
+    assert.equal(watcher.request.status, "pending", `${label}: the driver did not answer it`);
+    assert.equal(watcher.request.fullAccessOverride, "provider_check", label);
+    assert.equal(fullAccessAutoReply(watcher.request, "auto-reply"), undefined, `${label}: a host's full_access auto-reply does not accept it`);
+    assert.equal(watcher.request.subject?.command, undefined, `${label}: no command`);
+    assert.equal(watcher.reply, "deny", `${label}: the host's decline reached the agent`);
+
+    label = "an execute call that went on as background work";
+    const shell = await askUnderFullAccess(opened, command("notified-shell"), label);
+    assert.equal(shell.request.status, "resolved", `${label}: the driver answered it`);
+    assert.deepEqual(shell.request.subject?.command, ["printf hello"], label);
+    assert.equal(shell.reply, "allow", `${label}: the narrowest accepting option`);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2: what a call said of itself stays in its own native session; the same call id in another session is another call", async () => {
+  const rig = await acpRig();
+  try {
+    const { session, events } = await rig.open();
+    const openThread = async (key: string): Promise<Opened> => {
+      const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy() });
+      await session.startTurn({ threadId: thread.id, clientTurnKey: key, intent: "start", content: [{ type: "text", text: "Run something" }] });
+      return { session, events, threadCwd: thread.cwd, native: (await rig.nextTurn()) as FakeNativeTurn };
+    };
+    const first = await openThread("k-first");
+    const second = await openThread("k-second");
+    const command = { type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId: "shared-id" };
+
+    await askAbout(first, { toolCallId: "shared-id", kind: "read", name: "read_file", status: "pending", rawInput: { path: "README.md" } }, "deny", "a read in the first session");
+    await open(second, "shared-id", { kind: "execute", name: "shell", rawInput: { command: "printf hello" } });
+
+    let label = "the second session's execute call";
+    const inSecond = await ask(second, command, "allow", label);
+    assert.deepEqual(inSecond.request.subject?.command, ["printf hello"], `${label}: the command`);
+    assert.equal(inSecond.reply, "allow", label);
+    label = "the first session's read";
+    const inFirst = await ask(first, command, "deny", label);
+    assert.equal(inFirst.request.subject?.command, undefined, `${label}: no command`);
+    assert.equal(inFirst.reply, "deny", label);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2: after an embedded execute tool call opens a call, a notification that leaves the kind out keeps the command, and one that names another kind, or null, does not", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    const command = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const shell = { kind: "execute", name: "shell", status: "pending", rawInput: { command: "printf hello" } };
+    const cases: ReadonlyArray<readonly [string, string, { readonly [key: string]: unknown }, boolean]> = [
+      ["a notification with only a title and status", "embedded-then-status", { title: "Run printf", status: "in_progress" }, true],
+      ["a notification that sends execute again", "embedded-then-execute", { kind: "execute", status: "in_progress" }, true],
+      ["a notification that names a read", "embedded-then-read", { kind: "read", status: "in_progress" }, false],
+      ["a notification that clears the kind with null (other)", "embedded-then-null", { kind: null, status: "in_progress" }, false],
+    ];
+    for (const [label, toolCallId, notification, keepsCommand] of cases) {
+      await askAbout(opened, { toolCallId, ...shell }, "allow", `${label}: the embedded execute call`);
+      await opened.native.raw({ sessionUpdate: "tool_call_update", toolCallId, ...notification });
+      const { request, reply } = await ask(opened, command(toolCallId), keepsCommand ? "allow" : "deny", label);
+      assert.equal(request.kind, "command", label);
+      if (keepsCommand) assert.deepEqual(request.subject?.command, ["printf hello"], `${label}: the command`);
+      else assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(reply, keepsCommand ? "allow" : "deny", `${label}: the host's answer reached the agent`);
+    }
+  } finally {
+    await rig.cleanup();
+  }
+});

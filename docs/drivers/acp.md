@@ -114,7 +114,11 @@ const instance = await acpDriver.create(host, {
   items; v2 markdown plans become `proposed_plan` items.
 - **Requests.** `session/request_permission` becomes a `live` request whose
   options keep the agent's own option ids; `respond` answers with that id,
-  never a label. Its tool call's `rawInput.command`, a string or an array of
+  never a label. ACP gives a permission request no id of its own, so its id
+  comes from the tool call it guards and its order in its scope: the turn,
+  the subagent, or, while no turn is active (v2 background work after
+  `idle`), the thread. Requests that are pending at the same time therefore
+  stay separate, and an answer reaches only the request it names. Its tool call's `rawInput.command`, a string or an array of
   strings, becomes the request's `command`; a flavor may read its own
   agent's command tool instead (Antigravity's `run_command`,
   [antigravity.md](antigravity.md#command-permissions)). A v2 `command`

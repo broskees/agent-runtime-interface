@@ -126,7 +126,12 @@ const instance = await acpDriver.create(host, {
   named call, if the session saw it, is not one a flavor reads itself and
   was an `execute` call in every frame that set its `kind`: the frame that
   opened it (no `kind` there is ACP's `other`) and each later update (v2
-  `null` resets it to `other`). Otherwise the request goes out with no
+  `null` resets it to `other`). A v2 `tool_call` subject's tool call counts
+  as such a frame, whether it opens the call or updates it, since ACP applies
+  it "exactly like a `tool_call_update` notification"
+  (`ToolCallPermissionSubject`); the driver keeps what it says of the call
+  but opens no item for a call that only a request named. Otherwise the
+  request goes out with no
   command and the thread's directory, so a host that needs a command
   refuses. The title never becomes a command, and the named call keeps its
   own kind. `allow_once` is `accept` reaching `once`; `allow_always`

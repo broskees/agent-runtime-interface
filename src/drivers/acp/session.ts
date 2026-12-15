@@ -472,6 +472,8 @@ interface Transcript {
   /** The key of the message without an ACP message id that chunks currently extend. */
   anonymousRun: string | undefined;
   readonly tools: Map<string, ToolState>;
+  /** v2: calls that only permission requests' embedded tool calls named, no notification (`EmbeddedToolCall`). */
+  readonly embeddedTools: Map<string, EmbeddedToolCall>;
   readonly plans: Map<string, { readonly itemId: string; settled: boolean }>;
   nextItemOrdinal: number;
   /** Sends one event of its own items. */
@@ -652,6 +654,26 @@ function commandSubject(subject: { readonly command?: unknown; readonly cwd?: un
   if (typeof command !== "string" || command.trim() === "" || command.includes("\0")) return {};
   if (typeof cwd !== "string" || cwd.includes("\0") || !path.isAbsolute(cwd)) return {};
   return { command, cwd };
+}
+
+/**
+ * What v2 permission requests' embedded tool calls said of a call that no notification opened. ACP v2
+ * (`ToolCallPermissionSubject.toolCall`): "Clients apply this to their stored tool call exactly like a
+ * `tool_call_update` notification, in the order it was received, before showing the prompt. A first-seen `toolCallId`
+ * creates the tool call." The driver opens no item for such a call, but keeps what a later command subject about it
+ * must agree with: whether every embedded tool call that set its `kind` set `execute` (a call starts as `other`), and,
+ * for a flavor with a permission reader, every name and kind they sent and whether one was marked.
+ */
+interface EmbeddedToolCall {
+  everyKindExecute: boolean;
+  readonly seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; marked: boolean } | undefined;
+}
+
+/** Every name and kind, and any mark, of two records of one call. */
+function mergedSeen(first: AcpSeenToolCall | undefined, second: AcpSeenToolCall | undefined): AcpSeenToolCall | undefined {
+  if (first === undefined) return second;
+  if (second === undefined) return first;
+  return { names: new Set([...first.names, ...second.names]), kinds: new Set([...first.kinds, ...second.kinds]), marked: first.marked || second.marked };
 }
 
 /**
@@ -1466,6 +1488,7 @@ export class AcpSession implements Session {
       messages: new Map(),
       anonymousRun: undefined,
       tools: new Map(),
+      embeddedTools: new Map(),
       plans: new Map(),
       unclaimedPrompt: undefined,
       userMessages: new Map(),
@@ -2203,6 +2226,7 @@ export class AcpSession implements Session {
       messages: new Map(),
       anonymousRun: undefined,
       tools: new Map(),
+      embeddedTools: new Map(),
       plans: new Map(),
       nextItemOrdinal: 1,
       send: (body) => this.#children.place(child!.scope, body),
@@ -2479,12 +2503,17 @@ export class AcpSession implements Session {
     let title: string | undefined;
     // A v2 `command` subject: ACP's own command and directory, when both are well formed (`commandSubject`).
     let subjectCommand: SubjectCommand | undefined;
+    // A v2 `tool_call` subject's tool call, which ACP applies to the call as a notification would.
+    let embeddedToolCall: AcpToolCall | undefined;
     if (version === 1) toolCall = (params as V1.RequestPermissionRequest).toolCall;
     else {
       const v2 = params as V2.RequestPermissionRequest;
       title = v2.title;
       const subject = v2.subject as { type?: string; toolCall?: V2.ToolCallUpdate; command?: unknown; cwd?: unknown; toolCallId?: unknown } | null | undefined;
-      if (subject?.type === "tool_call") toolCall = subject.toolCall;
+      if (subject?.type === "tool_call") {
+        toolCall = subject.toolCall;
+        embeddedToolCall = subject.toolCall;
+      }
       if (subject?.type === "command") {
         subjectCommand = commandSubject(subject);
         // The call it belongs to; ACP reads a `toolCallId` that is not a string as one left out.
@@ -2492,9 +2521,11 @@ export class AcpSession implements Session {
       }
     }
     const known = toolCall === undefined || transcript === undefined ? undefined : transcript.tools.get(toolCall.toolCallId);
+    // What earlier v2 requests' embedded tool calls said of the call, alongside or before any notification.
+    const embedded = toolCall === undefined || transcript === undefined ? undefined : transcript.embeddedTools.get(toolCall.toolCallId);
     // A flavor that knows its agent's own command tool reads that call alone, whatever the request's subject; any
     // other call gets ACP's reading.
-    const flavorCommand = toolCall === undefined ? undefined : this.#settings.permissionCommand?.read(toolCall, known?.seen);
+    const flavorCommand = toolCall === undefined ? undefined : this.#settings.permissionCommand?.read(toolCall, mergedSeen(known?.seen, embedded?.seen));
     if (flavorCommand !== undefined) {
       if (flavorCommand.command !== undefined) {
         command = [...flavorCommand.command];
@@ -2502,9 +2533,9 @@ export class AcpSession implements Session {
       }
     } else if (subjectCommand !== undefined) {
       // The subject's command, standalone or for a call the session never saw, or for one it saw only ever as an execute
-      // call. A call the session saw as anything else, opening or later, contradicts the subject, and the request
-      // names no command.
-      const contradicted = known !== undefined && (known.kind !== "command_execution" || !known.everyKindExecute);
+      // call. A call the session saw as anything else, opening or later, in a notification or a permission request's
+      // embedded tool call, contradicts the subject, and the request names no command.
+      const contradicted = (known !== undefined && (known.kind !== "command_execution" || !known.everyKindExecute)) || embedded?.everyKindExecute === false;
       if (subjectCommand.command !== undefined && !contradicted) {
         command = [subjectCommand.command];
         cwd = subjectCommand.cwd;
@@ -2514,6 +2545,7 @@ export class AcpSession implements Session {
       if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
       if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
     }
+    if (embeddedToolCall !== undefined && transcript !== undefined) this.#applyEmbeddedToolCall(transcript, embeddedToolCall);
     const toolKind = toolCall?.kind ?? undefined;
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
     // A command subject asks to run a command, with or without a command the host can use.
@@ -2573,6 +2605,28 @@ export class AcpSession implements Session {
       context.signal.addEventListener("abort", () => this.#abandon(pending), { once: true });
       this.#emit({ type: "request.upsert", request }, envelope);
     });
+  }
+
+  /**
+   * Applies a v2 permission request's embedded tool call (`ToolCallPermissionSubject.toolCall`) to what the session
+   * keeps of its call's kind and identity, as a `tool_call_update` notification applies, for a later command subject
+   * about the same call: to the call's `ToolState` when a notification opened it, else to its `EmbeddedToolCall`. It
+   * opens, changes and sends no item.
+   */
+  #applyEmbeddedToolCall(transcript: Transcript, update: AcpToolCall): void {
+    if (typeof update?.toolCallId !== "string") return;
+    const reader = this.#settings.permissionCommand;
+    const record: ToolState | EmbeddedToolCall | undefined = transcript.tools.get(update.toolCallId) ?? transcript.embeddedTools.get(update.toolCallId);
+    if (record === undefined) {
+      const seen = reader === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: reader.marked(update._meta ?? undefined) };
+      transcript.embeddedTools.set(update.toolCallId, { everyKindExecute: update.kind === "execute", seen });
+      return;
+    }
+    if (update.kind !== undefined && update.kind !== "execute") record.everyKindExecute = false;
+    if (record.seen === undefined) return;
+    if (update.name !== undefined) record.seen.names.add(update.name ?? undefined);
+    if (update.kind !== undefined) record.seen.kinds.add(update.kind ?? undefined);
+    if (reader?.marked(update._meta ?? undefined) === true) record.seen.marked = true;
   }
 
   #forgetRequest(pending: PendingRequest): void {

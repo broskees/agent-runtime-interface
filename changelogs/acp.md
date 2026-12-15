@@ -10,7 +10,9 @@
   the session saw it, is not one a flavor reads itself (Antigravity's
   `run_command`) and was an `execute` call in every frame that set its
   `kind` (a later update to another kind, or a v2 `null`, which resets it to
-  `other`, contradicts the subject). Before, both went out as sent, a
+  `other`, contradicts the subject). An earlier v2 `tool_call` permission
+  subject's tool call counts as a frame of its call, as ACP applies it like
+  a `tool_call_update`. Before, both went out as sent, a
   malformed directory included, and the flavor's reader was skipped.
   Otherwise the request goes out with no command and the thread's
   directory, so a host that needs a command refuses. Under `full_access`

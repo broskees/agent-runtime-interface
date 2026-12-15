@@ -130,8 +130,13 @@ const instance = await acpDriver.create(host, {
   as such a frame, whether it opens the call or updates it, since ACP applies
   it "exactly like a `tool_call_update` notification"
   (`ToolCallPermissionSubject`); the driver keeps what it says of the call
-  but opens no item for a call that only a request named. Otherwise the
-  request goes out with no
+  but opens no item for a call that only a request named. These frames count
+  across the whole native session, since ACP tool call ids are the
+  session's: a call that goes on as background work after its turn ends
+  keeps what it said in that turn, and a frame that comes while no turn is
+  active counts too. A frame about a call the session already saw is a
+  patch, so leaving the kind out keeps it. Another native session's call
+  with the same id is another call. Otherwise the request goes out with no
   command and the thread's directory, so a host that needs a command
   refuses. The title never becomes a command, and the named call keeps its
   own kind. `allow_once` is `accept` reaching `once`; `allow_always`

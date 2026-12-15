@@ -144,12 +144,28 @@ const instance = await acpDriver.create(host, {
   never a label. Its tool call's `rawInput.command`, a string or an array of
   strings, becomes the request's `command`; a flavor may read its own
   agent's command tool instead (Antigravity's `run_command`,
-  [antigravity.md](antigravity.md#command-permissions)). `allow_once` is `accept` reaching `once`; `allow_always`
+  [antigravity.md](antigravity.md#command-permissions)). A v2 `command`
+  subject (`CommandPermissionSubject`: `command`, `cwd` and, when the agent
+  knows it, the `toolCallId` of its call) makes a `command` request whatever
+  it holds. Its `command`, one string exactly as sent, and its `cwd` become
+  the request's only when the command is a string that is not blank and holds
+  no NUL byte, the directory is an absolute path with no NUL byte, and the
+  named call, if the session saw it, is not one a flavor reads itself and
+  was an `execute` call in every frame that set its `kind`: the frame that
+  opened it (no `kind` there is ACP's `other`) and each later update (v2
+  `null` resets it to `other`). Otherwise the request goes out with no
+  command and the thread's directory, so a host that needs a command
+  refuses. The title never becomes a command, and the named call keeps its
+  own kind. `allow_once` is `accept` reaching `once`; `allow_always`
   is `accept_always` reaching `project` (ACP says the choice is remembered,
   not how widely, so the driver claims the widest reach a local agent can
   have). Under `full_access` the driver answers itself with the narrowest
   accepting option, whether or not the agent has a mode of its own for it
-  ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)).
+  ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)),
+  with one exception: a v2 `command` subject that gives the host no command
+  is never accepted for it. It reaches the host pending, with
+  `fullAccessOverride: "provider_check"`, so a host's `full_access`
+  auto-reply does not answer it and the user must.
   On Stop, v1 pending requests are answered `cancelled`; v2 agents cancel
   them with `$/cancel_request`.
 - **Config options** become ARI config options (`scope: "thread"`,
@@ -373,7 +389,8 @@ ARI mode its agent has no mode for that the driver enforces at the client
 boundary, and the agent mode to hold the agent in meanwhile, one that asks
 before it acts: `antigravity` runs `full_access` with `agy` held in its
 `default`. The driver puts the agent in that mode as above and answers each
-permission request itself with the narrowest accepting option; a turn can
+permission request itself with the narrowest accepting option (except a v2
+`command` subject with no command, as under Requests); a turn can
 switch into and out of it. The thread reports the host's mode while the
 agent is in the held mode, and `runtimePolicy` declares the mode with
 `enforcement: "client_boundary"`.
@@ -399,7 +416,8 @@ interaction mode alone keeps the host's runtime mode).
 
 **A host's mode, when the agent offers none.** The driver enforces it only
 in how it answers permission requests: `full_access` answers each itself
-with the narrowest accepting option, and the others leave every request to
+with the narrowest accepting option (except a v2 `command` subject with no
+command, as under Requests), and the others leave every request to
 the host. The thread reports the host's mode. An agent that sits in its own
 mode that acts without asking never asks, so the driver cannot enforce
 `approval_required` on it; it can only report what the host chose.
@@ -479,6 +497,13 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
   (the v1 opt-in), nesting and fan-out, `session` references that prove no
   spawn (a wait call, a child no open call references), both arrival
   orders, a child's permission request, and a `session/load` replay.
+- `test/drivers/acp/command-subjects.test.ts`: v2 `command` permission
+  subjects, well formed and malformed, with no call, linked to an `execute`
+  call, to a call of another kind or to one a later update changed, under
+  `approval_required` and `full_access`, on the generic driver and on
+  Antigravity's `run_command`. It is a file of its own, outside
+  `acp-drivers.test.ts`, because its malformed subjects break ACP's schema
+  on purpose.
 - `test/drivers/acp/frames.suite.ts`: every recording the ACP suites make
   (conformance, protocol, rules, flavor and standalone runs) checked against
   ACP's schema, with the number of recordings per test file pinned.

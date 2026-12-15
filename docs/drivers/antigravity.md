@@ -250,6 +250,16 @@ refuses. That covers:
   or `null`, or one that holds a NUL byte. No process runs a command line,
   and no file system opens a path, with a NUL byte in it.
 
+`agy` 1.5 speaks ACP v1. Over ACP v2, a `command` permission subject that
+names a call the driver reads as `agy`'s (rule 2) gives no command either,
+whatever the subject holds: the driver reads that call alone, the subject
+has no `rawInput` of its own, and the subject and `CommandLine` would both
+name a command. Under `full_access` such a request reaches the host with
+`fullAccessOverride: "provider_check"` instead of the driver's own answer.
+A subject with no call, or one that names any other call, gets the ACP base
+driver's reading of a command subject
+([acp.md](acp.md#how-acp-maps-onto-ari), "Requests").
+
 The title and `toolSummary` never become a command: they describe the call,
 and `run_command` runs `CommandLine`. Only the permission request's own
 `rawInput` holds the command; the other frames only have to agree on what
@@ -267,6 +277,8 @@ recordings and checks each request's subject, and
 refusal above (each disagreement either way round, partial requests for a
 known `run_command`, later updates and a reused call id), MCP tools, other
 tools and the generic `acp` driver against the fake agent.
+`test/drivers/acp/command-subjects.test.ts` checks v2 command subjects,
+`agy`'s `run_command` among them.
 
 ## Tool identity
 

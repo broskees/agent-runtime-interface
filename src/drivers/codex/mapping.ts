@@ -7,7 +7,7 @@ import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import type { ContentBlock, NativeRef } from "../../generated/common.ts";
 import type { EffectiveMode, RuntimeMode, RuntimePolicy } from "../../generated/config.ts";
 import type { Failure } from "../../generated/errors.ts";
-import type { FileChange, Item, ItemStatus } from "../../generated/item.ts";
+import type { AssistantPhase, FileChange, Item, ItemStatus } from "../../generated/item.ts";
 import type { ApprovalDecision, ApprovalScope, RequestOption } from "../../generated/request.ts";
 import type { TurnStatus } from "../../generated/thread.ts";
 import type { LimitStatus, LimitWindow, UsageSnapshot } from "../../generated/usage.ts";
@@ -16,6 +16,7 @@ import type {
   ApprovalsReviewer,
   CommandExecutionApprovalDecision,
   FileChangeApprovalDecision,
+  MessagePhase,
   RateLimitSnapshot,
   RateLimitWindow,
   SandboxMode,
@@ -224,6 +225,19 @@ function fileChangeKind(type: string): string {
   return "modify";
 }
 
+// Codex's MessagePhase values, each the ARI phase of the same name and meaning.
+const CODEX_MESSAGE_PHASES: ReadonlySet<string> = new Set<MessagePhase>(["commentary", "partial_answer", "final_answer"]);
+
+/**
+ * The ARI phase of an agent message: the phase Codex reported, when it is one
+ * of Codex's three. A missing or null phase is no phase, as Codex says to
+ * treat `None` as "phase unknown"; so is a value this pin does not know,
+ * whose meaning the driver cannot vouch for. The driver never infers one.
+ */
+export function phaseFromCodex(phase: MessagePhase | null | undefined): AssistantPhase | undefined {
+  return typeof phase === "string" && CODEX_MESSAGE_PHASES.has(phase) ? phase : undefined;
+}
+
 /** The full ARI item for a Codex thread item. `status` overrides the item's own status (a started item is running). */
 export function itemFromCodex(native: ThreadItem, context: ItemContext, status?: ItemStatus): Item {
   const base = { id: itemIdFor(context.turnId, native.id), native: strong(native.id), turnId: context.turnId };
@@ -240,8 +254,10 @@ export function itemFromCodex(native: ThreadItem, context: ItemContext, status?:
       });
       return { ...base, ...times, kind: "user_message", status: done, text: userInputText(native.content), content };
     }
-    case "agentMessage":
-      return { ...base, ...times, kind: "assistant_message", status: done, text: native.text };
+    case "agentMessage": {
+      const phase = phaseFromCodex(native.phase);
+      return { ...base, ...times, kind: "assistant_message", status: done, text: native.text, ...(phase === undefined ? {} : { phase }) };
+    }
     case "reasoning": {
       // A blank line between summary sections, as the streamed text has one (item/reasoning/summaryPartAdded).
       const reasoning = [...(native.summary ?? []), ...(native.content ?? [])].join("\n\n");

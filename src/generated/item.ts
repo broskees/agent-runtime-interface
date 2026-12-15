@@ -47,12 +47,15 @@ export type SearchResult = {
   snippet?: string;
 };
 
+/** How the producer classified an assistant message's text. `commentary`: narration mid-turn, such as a preamble or progress; more output or tool calls may follow. `partial_answer`: stable answer text that more output or tool calls may follow. `final_answer`: the producer's declared terminal answer for the turn. A driver sets it only when the harness itself reports it, and never infers one. */
+export type AssistantPhase = "commentary" | "partial_answer" | "final_answer" | (string & {});
+
 export type ItemError = {
   message: string;
   code?: string;
 };
 
-/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
+/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`, assistant messages `phase`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
 export type Item = {
   id: string;
   kind: ItemKind;
@@ -69,6 +72,8 @@ export type Item = {
   /** Host metadata echoed back on user messages. */
   hostMeta?: AnyValue;
   text?: string;
+  /** On `assistant_message` items only, when the harness reported a phase. Absent means the phase is unknown. */
+  phase?: AssistantPhase;
   content?: ContentBlock[];
   reasoning?: string;
   output?: string;
@@ -108,6 +113,8 @@ export type ItemPatch = {
   truncated?: boolean | null;
   hostMeta?: AnyValue;
   text?: string | null;
+  /** On `assistant_message` items only, when the harness reported a phase. `null` clears a phase the harness no longer reports. */
+  phase?: AssistantPhase | null;
   content?: ContentBlock[] | null;
   reasoning?: string | null;
   output?: string | null;
@@ -301,6 +308,21 @@ export const itemDocument: SchemaDocument = {
         }
       }
     },
+    "AssistantPhase": {
+      "description": "How the producer classified an assistant message's text. `commentary`: narration mid-turn, such as a preamble or progress; more output or tool calls may follow. `partial_answer`: stable answer text that more output or tool calls may follow. `final_answer`: the producer's declared terminal answer for the turn. A driver sets it only when the harness itself reports it, and never infers one.",
+      "anyOf": [
+        {
+          "enum": [
+            "commentary",
+            "partial_answer",
+            "final_answer"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
     "ItemError": {
       "type": "object",
       "properties": {
@@ -316,7 +338,7 @@ export const itemDocument: SchemaDocument = {
       ]
     },
     "Item": {
-      "description": "One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.",
+      "description": "One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`, assistant messages `phase`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.",
       "type": "object",
       "properties": {
         "id": {
@@ -357,6 +379,10 @@ export const itemDocument: SchemaDocument = {
         },
         "text": {
           "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/AssistantPhase",
+          "description": "On `assistant_message` items only, when the harness reported a phase. Absent means the phase is unknown."
         },
         "content": {
           "type": "array",
@@ -508,6 +534,17 @@ export const itemDocument: SchemaDocument = {
             "string",
             "null"
           ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssistantPhase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "On `assistant_message` items only, when the harness reported a phase. `null` clears a phase the harness no longer reports."
         },
         "content": {
           "anyOf": [
@@ -704,6 +741,7 @@ export const ToolInvocationSchema: Validator<ToolInvocation> = /* @__PURE__ */ c
 export const TodoStatusSchema: Validator<TodoStatus> = /* @__PURE__ */ createValidator<TodoStatus>("TodoStatus", "https://ari.invalid/spec/v1/item.schema.json", documents);
 export const TodoEntrySchema: Validator<TodoEntry> = /* @__PURE__ */ createValidator<TodoEntry>("TodoEntry", "https://ari.invalid/spec/v1/item.schema.json", documents);
 export const SearchResultSchema: Validator<SearchResult> = /* @__PURE__ */ createValidator<SearchResult>("SearchResult", "https://ari.invalid/spec/v1/item.schema.json", documents);
+export const AssistantPhaseSchema: Validator<AssistantPhase> = /* @__PURE__ */ createValidator<AssistantPhase>("AssistantPhase", "https://ari.invalid/spec/v1/item.schema.json", documents);
 export const ItemErrorSchema: Validator<ItemError> = /* @__PURE__ */ createValidator<ItemError>("ItemError", "https://ari.invalid/spec/v1/item.schema.json", documents);
 export const ItemSchema: Validator<Item> = /* @__PURE__ */ createValidator<Item>("Item", "https://ari.invalid/spec/v1/item.schema.json", documents);
 export const ItemPatchSchema: Validator<ItemPatch> = /* @__PURE__ */ createValidator<ItemPatch>("ItemPatch", "https://ari.invalid/spec/v1/item.schema.json", documents);

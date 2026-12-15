@@ -95,6 +95,7 @@ import { AsyncQueue } from "../../../src/conformance/util.ts";
 import type {
   CommandExecutionApprovalDecision,
   FileChangeApprovalDecision,
+  MessagePhase,
   Model,
   RateLimitSnapshot,
   ReasoningSummary,
@@ -324,6 +325,13 @@ export interface CodexNativeTurn extends NativeTurn {
   readonly settings: ThreadSettings;
   /** Asks for an approval the way pinned Codex would for these kit options; the handle carries the native decisions. */
   requestApproval(approval: NativeApproval): Promise<NativeApprovalHandle & NativeApprovalMapping>;
+  /**
+   * An agent message whose `phase` is exactly what the test gives: `started`
+   * on item/started, `completed` on item/completed and in the thread's
+   * history. `undefined` leaves the field out; `null` sends null. `say` is
+   * this with `final_answer` on both, as Codex 0.172 reports a final answer.
+   */
+  sayPhased(text: string, phase: { readonly started: MessagePhase | null | undefined; readonly completed: MessagePhase | null | undefined }): Promise<void>;
   /** An agent message that asks async questions: Codex reads the answers from the next user message. */
   askAsync(text: string, questions: ReadonlyArray<{ title: string; options?: string[] }>): Promise<void>;
   /** A file change with its diff. */
@@ -1488,16 +1496,18 @@ export class FakeCodexWorld {
       nativeThreadId: turn.threadId,
       startParams: turn.params,
       settings: turn.stored.settings,
-      say: async (text) => {
+      say: (text) => puppet.sayPhased(text, { started: "final_answer", completed: "final_answer" }),
+      sayPhased: async (text, phase) => {
         live();
         const id = store.newItemId("msg");
-        const started: ThreadItem = { type: "agentMessage", id, text: "", phase: "final_answer" };
+        const withPhase = (value: MessagePhase | null | undefined): { phase?: MessagePhase | null } => (value === undefined ? {} : { phase: value });
+        const started: ThreadItem = { type: "agentMessage", id, text: "", ...withPhase(phase.started) };
         server.notify("item/started", { threadId: turn.threadId, turnId: turn.id, item: started, startedAtMs: Date.now() });
         const half = Math.ceil(text.length / 2);
         for (const chunk of [text.slice(0, half), text.slice(half)]) {
           if (chunk !== "") server.notify("item/agentMessage/delta", { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: chunk });
         }
-        const done: ThreadItem = { type: "agentMessage", id, text, phase: "final_answer" };
+        const done: ThreadItem = { type: "agentMessage", id, text, ...withPhase(phase.completed) };
         server.notify("item/completed", { threadId: turn.threadId, turnId: turn.id, item: done, completedAtMs: Date.now() });
         turn.stored.items.push(done);
       },

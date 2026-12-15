@@ -299,9 +299,9 @@ test("v2: a continued call's item honours what each frame said, between turns an
     await waitFor((event) => event.body.type === "item.upsert" && event.body.item.native?.id === "mark", "the marker");
 
     const latest = (toolCallId: string): { [field: string]: unknown } => foldedItem(events, itemIdsFor(events, toolCallId).at(-1)!);
-    // Explicit nulls clear: no name (the label it had names it), no input, no title.
+    // Explicit nulls clear: no name, no input, no title. Nothing the agent cleared names the tool: it is the generic `tool`.
     const cleared = latest("cleared");
-    assert.deepEqual(cleared["tool"], { name: "Cleared later" });
+    assert.deepEqual(cleared["tool"], { name: "tool" });
     assert.equal(cleared["title"], undefined);
     assert.equal(cleared["kind"], "command_execution");
     // What a frame between the turns said, and what the request's embedded tool calls said, carry on.
@@ -342,6 +342,84 @@ test("v1: a call a turn left open keeps its name and input when a later turn pat
     assert.equal(item["kind"], "command_execution");
     assert.equal(item["title"], "Long job");
     assert.deepEqual(item["tool"], { name: "shell", input: { command: "sleep 60" }, result: "done" });
+    await native.complete();
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+// A name or title the agent cleared is gone: ACP v2 `ToolCallUpdate` says "`null` clears the name", and `null` unsets
+// the title. So no cleared value names the tool again. `tool.name` is the call's current programmatic name, else its
+// current title (a call with no name is named by its title), else the generic `tool`. This holds for a notification
+// and a permission request's embedded tool call, in the turn that opened the call and in a later turn that continues it.
+test("v2: a cleared name or title never names the tool again, from a notification or an embedded tool call, in the same turn or a continued one; an omitted one keeps, and a call with neither is `tool`", async () => {
+  const rig = await openRig({ name: "v2 cleared names", driver: acpDriver, config: config(2), executable: "fake-acp-agent", protocol: 2 });
+  try {
+    const { session, events, waitFor } = await rig.open();
+    const thread = await session.createThread({ cwd: rig.cwd, policy: rig.policy() });
+    await session.startTurn({ threadId: thread.id, clientTurnKey: "k1", intent: "start", content: [{ type: "text", text: "Ask and work" }] });
+    const native = (await rig.nextTurn()) as FakeNativeTurn;
+    const ask = (toolCallId: string, extra: { readonly [key: string]: unknown } = {}): Promise<void> =>
+      native.raw({ sessionUpdate: "tool_call_update", toolCallId, name: "ask_user_question", kind: "other", status: "in_progress", rawInput: { question: toolCallId }, ...extra });
+    // The turn that opens the calls. None has a title unless it says so.
+    for (const toolCallId of ["same-notified", "same-embedded", "same-omitted", "continued-control", "continued-notified", "continued-embedded", "continued-idle"]) await ask(toolCallId);
+    await ask("same-titled", { title: "Ask a question" });
+    await ask("continued-titled", { title: "Ask a question" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-untitled-unnamed", kind: "other", status: "in_progress", rawInput: { question: "neither" } });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-title-only", title: "Run the tests", kind: "execute", status: "in_progress", rawInput: { command: "npm test" } });
+
+    // Same turn: clears by a notification and by an embedded tool call; an omission; a name cleared under a title,
+    // then the title cleared too; a title cleared on a call that never had a name.
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-notified", name: null });
+    await askAllowed(session, native, events, { type: "tool_call", toolCall: { toolCallId: "same-embedded", name: null } });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-omitted", status: "in_progress" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-titled", name: null });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-title-only", status: "in_progress" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "mark-1", name: "mark", title: "mark", status: "completed" });
+    await waitFor((event) => event.body.type === "item.upsert" && event.body.item.native?.id === "mark-1", "the first marker");
+
+    const current = (toolCallId: string): { [field: string]: unknown } => foldedItem(events, itemIdsFor(events, toolCallId).at(-1)!);
+    assert.deepEqual(current("same-notified")["tool"], { name: "tool", input: { question: "same-notified" } }, "a notification's null clears the name");
+    assert.deepEqual(current("same-embedded")["tool"], { name: "tool", input: { question: "same-embedded" } }, "an embedded tool call's null clears the name");
+    assert.deepEqual(current("same-omitted")["tool"], { name: "ask_user_question", input: { question: "same-omitted" } }, "an omitted name keeps it");
+    assert.deepEqual(current("same-titled")["tool"], { name: "Ask a question", input: { question: "same-titled" } }, "with the name cleared, the title names the call");
+    assert.deepEqual(current("same-untitled-unnamed")["tool"], { name: "tool", input: { question: "neither" } }, "no name and no title: the generic name");
+    assert.deepEqual(current("same-title-only")["tool"], { name: "Run the tests", input: { command: "npm test" } }, "no name: the title names it");
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-titled", title: null });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "same-title-only", title: null });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "mark-2", name: "mark", title: "mark", status: "completed" });
+    await waitFor((event) => event.body.type === "item.upsert" && event.body.item.native?.id === "mark-2", "the second marker");
+    assert.deepEqual(current("same-titled")["tool"], { name: "tool", input: { question: "same-titled" } }, "name and title both cleared: the generic name");
+    assert.equal(current("same-titled")["title"], undefined);
+    assert.deepEqual(current("same-title-only")["tool"], { name: "tool", input: { command: "npm test" } }, "a cleared title never names it");
+
+    // Continued: the calls go on past the turn. Clears come between the turns, by an embedded tool call in the agent's
+    // own turn before any notification about the call, or on the continuing notification itself.
+    await idleThenFollowUp(native, events, ["continued-control", "continued-notified", "continued-embedded", "continued-idle", "continued-titled"], async () => {
+      await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-idle", name: null });
+    });
+    await askAllowed(session, native, events, { type: "tool_call", toolCall: { toolCallId: "continued-embedded", name: null, rawInput: null } });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-control", status: "in_progress" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-notified", status: "in_progress", name: null, rawInput: null });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-embedded", status: "in_progress" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-idle", status: "in_progress" });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "continued-titled", status: "in_progress", name: null });
+    await native.raw({ sessionUpdate: "tool_call_update", toolCallId: "mark-3", name: "mark", title: "mark", status: "completed" });
+    await waitFor((event) => event.body.type === "item.upsert" && event.body.item.native?.id === "mark-3", "the third marker");
+
+    for (const toolCallId of ["continued-control", "continued-notified", "continued-embedded", "continued-idle", "continued-titled"]) {
+      assert.equal(itemIdsFor(events, toolCallId).length, 2, `${toolCallId}: an item in each turn`);
+      assert.deepEqual(current(toolCallId)["native"], { id: toolCallId, strength: "strong" });
+    }
+    assert.deepEqual(current("continued-control")["tool"], { name: "ask_user_question", input: { question: "continued-control" } }, "omitted on the continuation: kept");
+    assert.deepEqual(current("continued-notified")["tool"], { name: "tool" }, "cleared by the continuing notification");
+    assert.deepEqual(current("continued-embedded")["tool"], { name: "tool" }, "cleared by an embedded tool call before the continuation");
+    assert.deepEqual(current("continued-idle")["tool"], { name: "tool", input: { question: "continued-idle" } }, "cleared between the turns");
+    assert.deepEqual(current("continued-titled")["tool"], { name: "Ask a question", input: { question: "continued-titled" } }, "the kept title names it once the name is cleared");
+    for (const event of events) {
+      if (event.body.type !== "item.upsert" || event.body.item.tool === undefined || event.body.item.tool === null) continue;
+      assert.equal(Object.hasOwn(event.body.item.tool, "server"), false, "no server");
+    }
     await native.complete();
   } finally {
     await rig.cleanup();

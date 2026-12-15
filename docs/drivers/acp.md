@@ -121,8 +121,10 @@ const instance = await acpDriver.create(host, {
     ([v2 Tool Calls, "Reporting"](https://agentclientprotocol.com/protocol/v2/tool-calls.md#reporting);
     `ToolCall.name` in the v1 schema too). The title is the item's `title`,
     and a new title renames nothing. A later `name` replaces the name; under
-    v2 a `null` name clears it. A call with no name is named by its title,
-    as through 0.3.4.
+    v2 a `null` name clears it. A call with no name is named by its current
+    title, as through 0.3.4, and a call with neither by the generic `tool`.
+    A name or title the agent cleared never names the tool again, in the
+    turn that cleared it or a later one.
   - `tool.input` is the latest `rawInput`, and `tool.result` the latest
     `rawOutput`, from the frame that opens the call through every update.
   - A call can go on past its turn. ACP tool call ids are the session's,

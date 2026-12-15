@@ -451,3 +451,138 @@ test("antigravity over acp v2 under full_access: a command subject linked to agy
     await rig.cleanup();
   }
 });
+
+// ACP v2 ToolCallPermissionSubject.toolCall: "Clients apply this to their stored tool call exactly like a
+// `tool_call_update` notification, in the order it was received, before showing the prompt. A first-seen `toolCallId`
+// creates the tool call." So a permission request's embedded tool call is a frame of its call, as a notification is.
+
+/** A v2 permission request whose subject embeds `toolCall`; the host answers with `optionId`. */
+function askAbout(opened: Opened, toolCall: { readonly toolCallId: string; readonly [key: string]: unknown }, optionId: "allow" | "deny", label: string): Promise<Asked> {
+  return ask(opened, { type: "tool_call", toolCall }, optionId, label);
+}
+
+test("acp v2: a permission request's embedded tool call is a frame of its call: a kind other than execute there, opening the call or patching it, contradicts a later command subject; execute, or no kind in a patch, does not", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig);
+    const command = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const shell = { kind: "execute", name: "shell", rawInput: { command: "printf hello" } };
+
+    // Each case: whether a notification opens the call as an execute call first, then the embedded tool calls of the
+    // permission requests that come before the command subject, each without its toolCallId.
+    const contradicted: ReadonlyArray<readonly [string, boolean, ReadonlyArray<{ readonly [key: string]: unknown }>]> = [
+      ["opened by a read request's embedded tool call", false, [{ kind: "read", name: "read_file", status: "pending", rawInput: { path: "README.md" } }]],
+      ["opened by an embedded tool call with no kind (ACP's other)", false, [{ name: "lookup", status: "pending", rawInput: { query: "synthetic" } }]],
+      ["opened by an embedded execute call, then patched to a read by another", false, [{ ...shell, status: "pending" }, { kind: "read", status: "pending" }]],
+      ["an execute call an embedded patch made a read", true, [{ kind: "read", name: "read_file", status: "pending", rawInput: { path: "README.md" } }]],
+      ["an execute call an embedded patch cleared with null (other)", true, [{ kind: null, status: "pending" }]],
+    ];
+    let index = 0;
+    for (const [label, notified, embedded] of contradicted) {
+      index += 1;
+      const toolCallId = `call-embedded-${index}`;
+      if (notified) await open(opened, toolCallId, shell);
+      for (const toolCall of embedded) await askAbout(opened, { toolCallId, ...toolCall }, "deny", `${label}: the embedded tool call`);
+      const { request, reply } = await ask(opened, command(toolCallId), "deny", label);
+      assert.equal(request.kind, "command", `${label}: a command request`);
+      assert.equal(request.status, "pending", `${label}: the host answers it`);
+      assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(request.subject?.cwd, opened.threadCwd, `${label}: the thread's directory`);
+      assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
+    }
+
+    const kept: ReadonlyArray<readonly [string, boolean, ReadonlyArray<{ readonly [key: string]: unknown }>]> = [
+      ["opened by an embedded execute call", false, [{ ...shell, status: "pending" }]],
+      ["an execute call an embedded patch left the kind out of", true, [{ status: "pending" }]],
+      ["an execute call an embedded patch kept as execute", true, [{ kind: "execute", status: "pending", rawInput: { command: "printf hello" } }]],
+    ];
+    for (const [label, notified, embedded] of kept) {
+      index += 1;
+      const toolCallId = `call-embedded-${index}`;
+      if (notified) await open(opened, toolCallId, shell);
+      for (const toolCall of embedded) await askAbout(opened, { toolCallId, ...toolCall }, "deny", `${label}: the embedded tool call`);
+      const { request, reply } = await ask(opened, command(toolCallId), "allow", label);
+      assert.equal(request.kind, "command", label);
+      assert.deepEqual(request.subject?.command, ["printf hello"], `${label}: the command`);
+      assert.equal(request.subject?.cwd, rig.otherCwd, `${label}: the directory`);
+      assert.equal(reply, "allow", `${label}: allow-once reached the agent`);
+    }
+
+    // The embedded read keeps its own classification, and the driver opens no item for a call only a request named.
+    const read = await askAbout(opened, { toolCallId: "call-read-only", kind: "read", name: "read_file", status: "pending", rawInput: { path: "README.md" } }, "deny", "an ordinary read");
+    assert.equal(read.request.kind, "file_read", "an ordinary read stays a read");
+    assert.equal(itemUpserts(opened.events, "call-read-only").length, 0, "no item for a call only a request named");
+    assert.equal(itemUpserts(opened.events, "call-embedded-1").length, 0, "no item for a call only a request named");
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("acp v2 under full_access: a command subject linked to a call a permission request's embedded tool call made a read reaches the host, which must answer it", async () => {
+  const rig = await acpRig();
+  try {
+    const opened = await openTurn(rig, "full_access");
+    const command = (toolCallId: string): unknown => ({ type: "command", command: "printf hello", cwd: rig.otherCwd, toolCallId });
+    const read = { kind: "read", name: "read_file", status: "pending", rawInput: { path: "README.md" } };
+
+    // The read requests themselves are tool-call subjects, which the driver still answers under full_access.
+    let label = "the read request that opens the call";
+    const opening = await askUnderFullAccess(opened, { type: "tool_call", toolCall: { toolCallId: "permission-read", ...read } }, label);
+    assert.equal(opening.request.kind, "file_read", label);
+    assert.equal(opening.request.status, "resolved", `${label}: the driver answered it`);
+    assert.equal(opening.reply, "allow", label);
+    await open(opened, "call-patched", { kind: "execute", name: "shell", rawInput: { command: "printf hello" } });
+    label = "the read request that patches an execute call";
+    const patching = await askUnderFullAccess(opened, { type: "tool_call", toolCall: { toolCallId: "call-patched", ...read } }, label);
+    assert.equal(patching.request.status, "resolved", `${label}: the driver answered it`);
+
+    for (const [what, toolCallId] of [["opened by an embedded read", "permission-read"], ["an execute call an embedded read patched", "call-patched"]] as const) {
+      label = `linked to ${what}`;
+      const { request, reply } = await askUnderFullAccess(opened, command(toolCallId), label);
+      assert.equal(request.kind, "command", label);
+      assert.equal(request.status, "pending", `${label}: the driver did not answer it`);
+      assert.equal(request.fullAccessOverride, "provider_check", label);
+      assert.equal(fullAccessAutoReply(request, "auto-reply"), undefined, `${label}: a host's full_access auto-reply does not accept it`);
+      assert.equal(request.subject?.command, undefined, `${label}: no command`);
+      assert.equal(reply, "deny", `${label}: the host's decline reached the agent`);
+    }
+
+    label = "linked to a call an embedded execute call opened";
+    await askUnderFullAccess(opened, { type: "tool_call", toolCall: { toolCallId: "permission-shell", kind: "execute", name: "shell", status: "pending", rawInput: { command: "printf hello" } } }, `${label}: the embedded tool call`);
+    const valid = await askUnderFullAccess(opened, command("permission-shell"), label);
+    assert.equal(valid.request.status, "resolved", `${label}: the driver answered it`);
+    assert.deepEqual(valid.request.subject?.command, ["printf hello"], label);
+    assert.equal(valid.reply, "allow", `${label}: the narrowest accepting option`);
+  } finally {
+    await rig.cleanup();
+  }
+});
+
+test("antigravity over acp v2: a command subject linked to a run_command that only a permission request's embedded tool call opened gives no command, as the flavor reads that call alone", async () => {
+  const rig = await openRig({
+    name: "antigravity-v2-command-subjects-embedded",
+    driver: antigravityDriver,
+    config: { ...ANTIGRAVITY_DEFAULT_CONFIG, maxProtocolVersion: 2 },
+    executable: "agy",
+    protocol: 2,
+    agentArgs: ["--print-version", "1.5.17"],
+  });
+  try {
+    const opened = await openTurn(rig);
+    const runCommand = { kind: "execute", name: "run_command", status: "pending", rawInput: { CommandLine: "git status", WaitMsBeforeAsync: 5000, toolSummary: "Check status" } };
+
+    let label = "agy's run_command, asked about with an embedded tool call";
+    const embedded = await askAbout(opened, { toolCallId: "call-run-embedded", ...runCommand }, "deny", label);
+    assert.deepEqual(embedded.request.subject?.command, ["git status"], `${label}: the flavor reads its own call`);
+    assert.equal(embedded.reply, "deny", label);
+
+    label = "a command subject linked to it";
+    const linked = await ask(opened, { type: "command", command: "git status", cwd: rig.otherCwd, toolCallId: "call-run-embedded" }, "deny", label);
+    assert.equal(linked.request.kind, "command", label);
+    assert.equal(linked.request.subject?.command, undefined, `${label}: no command`);
+    assert.equal(linked.request.subject?.cwd, opened.threadCwd, label);
+    assert.equal(linked.reply, "deny", label);
+  } finally {
+    await rig.cleanup();
+  }
+});

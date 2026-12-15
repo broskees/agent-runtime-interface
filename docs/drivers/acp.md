@@ -125,6 +125,25 @@ const instance = await acpDriver.create(host, {
     as through 0.3.4.
   - `tool.input` is the latest `rawInput`, and `tool.result` the latest
     `rawOutput`, from the frame that opens the call through every update.
+  - A call can go on past its turn. ACP tool call ids are the session's,
+    and an agent "SHOULD keep that tool call `pending`, `in_progress`, or
+    `paused` and list it" when its work continues as background work
+    ([v2 Prompt Lifecycle, "Background work"](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work)).
+    The driver keeps the name, title, kind and input of each call that is
+    still open when its turn ends, in both versions. v2 frames that come
+    while no turn runs, and v2 permission requests' embedded tool calls,
+    patch them, and can open such a call. The next
+    turn that sees the call opens an item of its own for it, under the same
+    native id. That item starts from the kept name, title, kind and input,
+    and the frame then patches them: an omitted field keeps its value, and a
+    v2 `null` clears it. Outputs are not kept. A call with a final status
+    keeps nothing, since "the Agent does not reopen a tool call that has a
+    final status. It starts a new one instead", so a later frame about it
+    opens an item from that frame alone. Another native session's call with
+    the same id is another call.
+  - A v2 permission request's embedded tool call patches the title, name and
+    input of the call's item when the turn has one, as a notification would
+    (`ToolCallPermissionSubject`).
   - ACP has no field that names a tool's MCP server, in either version. So
     no ACP item has `tool.server` and none is `mcp_tool_call`. The driver
     reads no server from a title, a name, an input key or `_meta`. A vendor's
@@ -157,7 +176,8 @@ const instance = await acpDriver.create(host, {
   as such a frame, whether it opens the call or updates it, since ACP applies
   it "exactly like a `tool_call_update` notification"
   (`ToolCallPermissionSubject`); the driver keeps what it says of the call
-  but opens no item for a call that only a request named. These frames count
+  but opens no item for a call that only a request named (see "Tool
+  identity" for what reaches an item). These frames count
   across the whole native session, since ACP tool call ids are the
   session's: a call that goes on as background work after its turn ends
   keeps what it said in that turn, and a frame that comes while no turn is

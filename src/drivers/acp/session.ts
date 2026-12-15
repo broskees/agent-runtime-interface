@@ -411,6 +411,10 @@ interface ToolState {
   name: string;
   /** The agent's programmatic name for the tool (ACP `name`): the item's `tool.name` whenever the agent gave one. */
   nativeName: string | undefined;
+  /** The call's ACP `title` as the agent last set it; undefined when it set none or cleared it. */
+  title: string | undefined;
+  /** The call's ACP `kind` as the agent last set it; undefined is ACP's `other`. The item keeps the kind it opened with. */
+  acpKind: string | undefined;
   /**
    * Whether every frame that set the call's ACP `kind` set `execute`. The frame that opened the call sets it even when
    * it leaves it out (ACP's `other`), unless its native session saw the call before (`Transcript.sessionCalls`), and a
@@ -674,11 +678,39 @@ function commandSubject(subject: { readonly command?: unknown; readonly cwd?: un
  * - of a turn that ended, folded in from its `ToolState` (`#keepCalls`);
  * - that a v2 frame named while no turn was active.
  * It holds whether every frame that set the call's `kind` set `execute` (a call starts as `other`), and, for a flavor
- * with a permission reader, every name and kind they sent and whether one was marked.
+ * with a permission reader, every name and kind they sent and whether one was marked. While the call is open, it also
+ * holds what the call last said of itself (`open`).
  */
 interface CallIdentity {
   everyKindExecute: boolean;
   seen: { readonly names: Set<string | undefined>; readonly kinds: Set<string | undefined>; marked: boolean } | undefined;
+  /**
+   * The call's name, title, kind and input as its frames last left them, while the call is open: a later frame about it
+   * is a patch of the stored call, whose omitted fields keep these values (ACP v2 `ToolCallUpdate`), so the item a later
+   * turn opens for it starts from them. ACP keeps a call whose work goes on past its turn `pending`, `in_progress` or
+   * `paused`, and "does not reopen a tool call that has a final status", so a call that reached one keeps none.
+   */
+  open: CallFields | undefined;
+}
+
+/** What an open call last said of itself (`CallIdentity.open`): its ACP `title`, `name`, `kind` and `rawInput`, and its label (`ToolState.name`). */
+interface CallFields {
+  title: string | undefined;
+  name: string | undefined;
+  kind: string | undefined;
+  input: unknown;
+  label: string;
+}
+
+/** Applies one tool call frame to an open call's fields as a patch: an omitted field keeps its value, `null` clears it (v1 frames come without their `null`s). */
+function patchCallFields(fields: CallFields, update: AcpToolCall): void {
+  if (update.title !== undefined) {
+    fields.title = update.title ?? undefined;
+    if (update.title !== null) fields.label = update.title;
+  }
+  if (update.name !== undefined) fields.name = update.name ?? undefined;
+  if (update.kind !== undefined) fields.kind = update.kind ?? undefined;
+  if (update.rawInput !== undefined) fields.input = update.rawInput ?? undefined;
 }
 
 /**
@@ -1679,6 +1711,9 @@ export class AcpSession implements Session {
     const limit = this.#input.payloadLimits?.maxToolOutputBytes;
     const withDiffs = this.#input.emitDiffs !== false;
     let tool = transcript.tools.get(update.toolCallId);
+    // A call its native session saw open before this transcript, such as background work of an earlier turn: this frame
+    // patches it, so the item this transcript opens starts from the name, title, kind and input the call already had.
+    const continued = tool === undefined ? transcript.sessionCalls.get(update.toolCallId)?.open : undefined;
     const content = appendContent !== undefined ? [...(tool?.content ?? []), appendContent] : update.content === undefined ? (tool?.content ?? []) : (update.content ?? []);
     const rawOutput = update.rawOutput === undefined ? tool?.rawOutput : (update.rawOutput ?? undefined);
     const outputText = rawOutput === undefined ? toolContentText(content) : typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput);
@@ -1688,18 +1723,25 @@ export class AcpSession implements Session {
     if (tool === undefined) {
       const native = strong(update.toolCallId);
       const status = toolItemStatus(update.status);
+      const fields: CallFields =
+        continued === undefined
+          ? { title: update.title ?? undefined, name: update.name ?? undefined, kind: update.kind ?? undefined, input: update.rawInput ?? undefined, label: update.title ?? update.name ?? "tool" }
+          : { ...continued };
+      if (continued !== undefined) patchCallFields(fields, update);
       tool = {
         toolCallId: update.toolCallId,
         itemId: this.#itemId(transcript, native),
-        kind: toolItemKind(update.kind),
-        name: update.title ?? update.name ?? "tool",
-        nativeName: update.name ?? undefined,
+        kind: toolItemKind(fields.kind),
+        name: fields.label,
+        nativeName: fields.name,
+        title: fields.title,
+        acpKind: fields.kind,
         // A call its native session saw before is patched, not opened: a frame that leaves the kind out keeps it.
         everyKindExecute: everyKindExecuteAfter(transcript.sessionCalls.get(update.toolCallId), update.kind),
         seen: this.#settings.permissionCommand === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: this.#settings.permissionCommand.marked(update._meta ?? undefined) },
         meta: update._meta ?? undefined,
         status,
-        input: update.rawInput ?? undefined,
+        input: fields.input,
         rawOutput,
         output: output.text,
         truncated: output.truncated,
@@ -1719,7 +1761,7 @@ export class AcpSession implements Session {
             native,
             status,
             ...this.#itemTurn(transcript),
-            ...(update.title === undefined || update.title === null ? {} : { title: update.title }),
+            ...(tool.title === undefined ? {} : { title: tool.title }),
             tool: this.#toolInvocation(tool),
             ...(output.text === "" ? {} : { output: output.text }),
             ...(output.truncated ? { truncated: true } : {}),
@@ -1738,10 +1780,12 @@ export class AcpSession implements Session {
     if (update.title !== undefined) {
       // A new title is the call's label, and names the tool only while the agent gave no name; a cleared title leaves the label it had.
       patch.title = update.title;
+      tool.title = update.title ?? undefined;
       if (update.title !== null) tool.name = update.title;
     }
     if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
     if (this.#toolInvocation(tool).name !== invokedAs) toolChanged = true;
+    if (update.kind !== undefined) tool.acpKind = update.kind ?? undefined;
     if (update.kind !== undefined && update.kind !== "execute") tool.everyKindExecute = false;
     if (tool.seen !== undefined) {
       if (update.name !== undefined) tool.seen.names.add(update.name ?? undefined);
@@ -2577,7 +2621,7 @@ export class AcpSession implements Session {
       if (command === undefined && typeof rawCommand === "string") command = [rawCommand];
       if (command === undefined && Array.isArray(rawCommand) && rawCommand.every((part) => typeof part === "string")) command = [...(rawCommand as string[])];
     }
-    if (embeddedToolCall !== undefined) this.#noteCall(sessionCalls, transcript?.tools, embeddedToolCall);
+    if (embeddedToolCall !== undefined) this.#noteCall(sessionCalls, transcript, embeddedToolCall);
     const toolKind = toolCall?.kind ?? undefined;
     const knownKind = known?.kind === "command_execution" ? "execute" : known?.kind === "file_change" ? "edit" : known?.kind === "file_read" ? "read" : undefined;
     // A command subject asks to run a command, with or without a command the host can use.
@@ -2641,21 +2685,52 @@ export class AcpSession implements Session {
 
   /**
    * Applies a v2 tool call frame that no transcript applies, a permission request's embedded tool call
-   * (`ToolCallPermissionSubject.toolCall`) or a frame that came while no turn was active, to what the native session
-   * keeps of the call's kind and identity, as a `tool_call_update` notification applies, for a later command subject
-   * about the same call: to the call's `ToolState` in `tools` when the transcript has one, else to its `CallIdentity` in
-   * `calls`. It opens, changes and sends no item.
+   * (`ToolCallPermissionSubject.toolCall`) or a frame that came while no turn was active, as a `tool_call_update`
+   * notification applies, to what is kept of the call: to the call's `ToolState` in `transcript` when it has one, else to
+   * its `CallIdentity` in `calls`. A `ToolState` takes the frame's kind and identity, and its item takes the frame's
+   * title, name and input. A `CallIdentity` takes the kind and identity, and, while the call is open, its fields
+   * (`CallIdentity.open`), which an item a later turn opens for the call starts from. No item opens for a call only such
+   * frames named, and the frame's status, content and output reach no item.
    */
-  #noteCall(calls: Map<string, CallIdentity>, tools: Map<string, ToolState> | undefined, update: AcpToolCall): void {
+  #noteCall(calls: Map<string, CallIdentity>, transcript: Transcript | undefined, update: AcpToolCall): void {
     if (typeof update?.toolCallId !== "string") return;
     const reader = this.#settings.permissionCommand;
-    const record: ToolState | CallIdentity | undefined = tools?.get(update.toolCallId) ?? calls.get(update.toolCallId);
+    const tool = transcript?.tools.get(update.toolCallId);
+    if (tool !== undefined && transcript !== undefined) {
+      if (update.kind !== undefined && update.kind !== "execute") tool.everyKindExecute = false;
+      if (tool.seen !== undefined) {
+        if (update.name !== undefined) tool.seen.names.add(update.name ?? undefined);
+        if (update.kind !== undefined) tool.seen.kinds.add(update.kind ?? undefined);
+        if (reader?.marked(update._meta ?? undefined) === true) tool.seen.marked = true;
+      }
+      const patch: ItemPatch = { id: tool.itemId };
+      const invokedAs = this.#toolInvocation(tool).name;
+      if (update.title !== undefined) {
+        patch.title = update.title;
+        tool.title = update.title ?? undefined;
+        if (update.title !== null) tool.name = update.title;
+      }
+      if (update.name !== undefined) tool.nativeName = update.name ?? undefined;
+      if (update.kind !== undefined) tool.acpKind = update.kind ?? undefined;
+      if (update.rawInput !== undefined) tool.input = update.rawInput ?? undefined;
+      if (update.rawInput !== undefined || this.#toolInvocation(tool).name !== invokedAs) patch.tool = this.#toolInvocation(tool);
+      if (Object.keys(patch).length > 1) transcript.send({ type: "item.upsert", item: patch });
+      return;
+    }
+    // ACP: a call with a final status is over ("The Agent does not reopen a tool call that has a final status").
+    const ended = TERMINAL_ITEM_STATUSES.has(toolItemStatus(update.status));
+    const record = calls.get(update.toolCallId);
     if (record === undefined) {
       const seen = reader === undefined ? undefined : { names: new Set([update.name ?? undefined]), kinds: new Set([update.kind ?? undefined]), marked: reader.marked(update._meta ?? undefined) };
-      calls.set(update.toolCallId, { everyKindExecute: update.kind === "execute", seen });
+      const open = ended ? undefined : { title: update.title ?? undefined, name: update.name ?? undefined, kind: update.kind ?? undefined, input: update.rawInput ?? undefined, label: update.title ?? update.name ?? "tool" };
+      calls.set(update.toolCallId, { everyKindExecute: update.kind === "execute", seen, open });
       return;
     }
     if (update.kind !== undefined && update.kind !== "execute") record.everyKindExecute = false;
+    if (record.open !== undefined) {
+      if (ended) record.open = undefined;
+      else patchCallFields(record.open, update);
+    }
     if (record.seen === undefined) return;
     if (update.name !== undefined) record.seen.names.add(update.name ?? undefined);
     if (update.kind !== undefined) record.seen.kinds.add(update.kind ?? undefined);
@@ -2664,19 +2739,23 @@ export class AcpSession implements Session {
 
   /**
    * Folds what a settling turn's calls said of themselves into its native session's record (`sessionCalls`): ACP tool
-   * call ids are the session's, and a call can go on as background work after the turn ends. Only the identity is kept,
-   * never a call's input or output.
+   * call ids are the session's, and a call can go on as background work after the turn ends. Every call keeps its
+   * identity. A call the agent left open also keeps its name, title, kind and input (`CallIdentity.open`) until it
+   * reaches a final status; its output is never kept.
    */
   #keepCalls(transcript: Transcript): void {
     for (const tool of transcript.tools.values()) {
       const everyKindExecute = tool.everyKindExecute && tool.kind !== "subagent_spawn";
       const kept = transcript.sessionCalls.get(tool.toolCallId);
       const seen = tool.seen === undefined ? undefined : { names: new Set(tool.seen.names), kinds: new Set(tool.seen.kinds), marked: tool.seen.marked };
+      // The turn has not closed its items yet, so `settled` here means the agent gave the call a final status.
+      const open = tool.settled ? undefined : { title: tool.title, name: tool.nativeName, kind: tool.acpKind, input: tool.input, label: tool.name };
       if (kept === undefined) {
-        transcript.sessionCalls.set(tool.toolCallId, { everyKindExecute, seen });
+        transcript.sessionCalls.set(tool.toolCallId, { everyKindExecute, seen, open });
         continue;
       }
       kept.everyKindExecute &&= everyKindExecute;
+      kept.open = open;
       if (seen === undefined) continue;
       if (kept.seen === undefined) {
         kept.seen = seen;

@@ -161,6 +161,19 @@ with the differences in the last rows.
 As the [ACP base driver](acp.md#optional-members-42); `test/drivers/kiro/rules.suite.ts`
 checks all 42.
 
+## MCP tool identity
+
+Kiro's V3 guide says CLI V3 "can include a versioned `_meta.kiro.mcpTool`
+envelope with host-resolved server and tool identity", and shows it, with
+`identity.serverName` and `identity.toolName`, in the `_meta` of a
+`session/request_permission`
+([Migrate an ACP client to CLI V3, "Treat MCP annotations as untrusted claims"](https://kiro.dev/docs/cli/v3/acp-migration/),
+read 2026-12-14). It documents no such field on tool call updates. Tool
+items follow the [ACP base driver](acp.md) ("Tool identity"): no item has
+`tool.server`, and the driver reads none from `_meta`. The envelope reaches
+the host unchanged as an `x:acp.meta` event from `session/request_permission`
+(`source: "params"`), where a host can read Kiro's own claim.
+
 ## Missing CLI
 
 With `kiro-cli` not on PATH, `create()` succeeds, `status()` is

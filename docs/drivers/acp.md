@@ -98,7 +98,7 @@ const instance = await acpDriver.create(host, {
   The item's `output` is the agent's `rawOutput` when it sent one, else the
   text of the tool's content; its `tool` field always carries the stored
   input and `rawOutput` (as `result`), because an ARI patch replaces `tool`
-  whole. A v2 `user_message` replaces a user message's content and a
+  whole. See "Tool identity" below for `tool.name`. A v2 `user_message` replaces a user message's content and a
   `user_message_chunk` appends to it (`UserMessage`): the first one in a
   turn the host started is the agent's copy of the prompt, so it updates the
   turn's user item rather than opening another. That item shows only the
@@ -112,17 +112,96 @@ const instance = await acpDriver.create(host, {
   others to `tool_call`); diff content becomes `changes` (with diff text
   unless `openSession({ emitDiffs: false })`). Plans become `todo_list`
   items; v2 markdown plans become `proposed_plan` items.
+- **Tool identity.** A host can match a tool item by what ACP says of the
+  call, and by nothing the driver guesses:
+  - The item's native id is the call's `toolCallId` (`strong`).
+  - `tool.name` is ACP's `name`, "the programmatic name of the invoked
+    tool, such as `read_file`. This identifies which tool is being used",
+    while `title` "describes this invocation for users"
+    ([v2 Tool Calls, "Reporting"](https://agentclientprotocol.com/protocol/v2/tool-calls.md#reporting);
+    `ToolCall.name` in the v1 schema too). The title is the item's `title`,
+    and a new title renames nothing. A later `name` replaces the name; under
+    v2 a `null` name clears it. A call with no name is named by its current
+    title, as through 0.3.4, and a call with neither by the generic `tool`.
+    A name or title the agent cleared never names the tool again, in the
+    turn that cleared it or a later one.
+  - `tool.input` is the latest `rawInput`, and `tool.result` the latest
+    `rawOutput`, from the frame that opens the call through every update.
+  - A call can go on past its turn. ACP tool call ids are the session's,
+    and an agent "SHOULD keep that tool call `pending`, `in_progress`, or
+    `paused` and list it" when its work continues as background work
+    ([v2 Prompt Lifecycle, "Background work"](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work)).
+    The driver keeps the name, title, kind and input of each call that is
+    still open when its turn ends, in both versions. v2 frames that come
+    while no turn runs, and v2 permission requests' embedded tool calls,
+    patch them, and can open such a call. The next
+    turn that sees the call opens an item of its own for it, under the same
+    native id. That item starts from the kept name, title, kind and input,
+    and the frame then patches them: an omitted field keeps its value, and a
+    v2 `null` clears it. Outputs are not kept. A call with a final status
+    keeps nothing, since "the Agent does not reopen a tool call that has a
+    final status. It starts a new one instead", so a later frame about it
+    opens an item from that frame alone. Another native session's call with
+    the same id is another call.
+  - A v2 permission request's embedded tool call patches the title, name and
+    input of the call's item when the turn has one, as a notification would
+    (`ToolCallPermissionSubject`).
+  - ACP has no field that names a tool's MCP server, in either version. So
+    no ACP item has `tool.server` and none is `mcp_tool_call`. The driver
+    reads no server from a title, a name, an input key or `_meta`. A vendor's
+    `_meta` reaches the host unchanged as `x:acp.meta`, with the call id as
+    `nativeEntityId`. No flavor maps a vendor's own MCP mark to a server:
+    Antigravity's `_meta.is_mcp_tool_call` names no server, and Kiro
+    documents its server identity only on permission requests
+    ([kiro.md](kiro.md#mcp-tool-identity)). A host that must link an
+    interactive call of its own MCP server, such as a question, to a tool
+    item cannot do it from the item alone, and shows such a call by itself.
+
+  `test/drivers/acp/tool-identity.test.ts` checks this for both versions,
+  and `test/drivers/antigravity/live-recordings.test.ts` checks it against
+  the live `agy` captures.
 - **Requests.** `session/request_permission` becomes a `live` request whose
   options keep the agent's own option ids; `respond` answers with that id,
-  never a label. Its tool call's `rawInput.command`, a string or an array of
+  never a label. ACP gives a permission request no id of its own, so its id
+  comes from the tool call it guards and its order in its scope: the turn,
+  the subagent, or, while no turn is active (v2 background work after
+  `idle`), the thread. Requests that are pending at the same time therefore
+  stay separate, and an answer reaches only the request it names. Its tool call's `rawInput.command`, a string or an array of
   strings, becomes the request's `command`; a flavor may read its own
   agent's command tool instead (Antigravity's `run_command`,
-  [antigravity.md](antigravity.md#command-permissions)). `allow_once` is `accept` reaching `once`; `allow_always`
+  [antigravity.md](antigravity.md#command-permissions)). A v2 `command`
+  subject (`CommandPermissionSubject`: `command`, `cwd` and, when the agent
+  knows it, the `toolCallId` of its call) makes a `command` request whatever
+  it holds. Its `command`, one string exactly as sent, and its `cwd` become
+  the request's only when the command is a string that is not blank and holds
+  no NUL byte, the directory is an absolute path with no NUL byte, and the
+  named call, if the session saw it, is not one a flavor reads itself and
+  was an `execute` call in every frame that set its `kind`: the frame that
+  opened it (no `kind` there is ACP's `other`) and each later update (v2
+  `null` resets it to `other`). A v2 `tool_call` subject's tool call counts
+  as such a frame, whether it opens the call or updates it, since ACP applies
+  it "exactly like a `tool_call_update` notification"
+  (`ToolCallPermissionSubject`); the driver keeps what it says of the call
+  but opens no item for a call that only a request named (see "Tool
+  identity" for what reaches an item). These frames count
+  across the whole native session, since ACP tool call ids are the
+  session's: a call that goes on as background work after its turn ends
+  keeps what it said in that turn, and a frame that comes while no turn is
+  active counts too. A frame about a call the session already saw is a
+  patch, so leaving the kind out keeps it. Another native session's call
+  with the same id is another call. Otherwise the request goes out with no
+  command and the thread's directory, so a host that needs a command
+  refuses. The title never becomes a command, and the named call keeps its
+  own kind. `allow_once` is `accept` reaching `once`; `allow_always`
   is `accept_always` reaching `project` (ACP says the choice is remembered,
   not how widely, so the driver claims the widest reach a local agent can
   have). Under `full_access` the driver answers itself with the narrowest
   accepting option, whether or not the agent has a mode of its own for it
-  ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)).
+  ([Runtime modes](#runtime-modes-the-agents-own-or-the-client-boundary)),
+  with one exception: a v2 `command` subject that gives the host no command
+  is never accepted for it. It reaches the host pending, with
+  `fullAccessOverride: "provider_check"`, so a host's `full_access`
+  auto-reply does not answer it and the user must.
   On Stop, v1 pending requests are answered `cancelled`; v2 agents cancel
   them with `$/cancel_request`.
 - **Config options** become ARI config options (`scope: "thread"`,
@@ -346,7 +425,8 @@ ARI mode its agent has no mode for that the driver enforces at the client
 boundary, and the agent mode to hold the agent in meanwhile, one that asks
 before it acts: `antigravity` runs `full_access` with `agy` held in its
 `default`. The driver puts the agent in that mode as above and answers each
-permission request itself with the narrowest accepting option; a turn can
+permission request itself with the narrowest accepting option (except a v2
+`command` subject with no command, as under Requests); a turn can
 switch into and out of it. The thread reports the host's mode while the
 agent is in the held mode, and `runtimePolicy` declares the mode with
 `enforcement: "client_boundary"`.
@@ -372,7 +452,8 @@ interaction mode alone keeps the host's runtime mode).
 
 **A host's mode, when the agent offers none.** The driver enforces it only
 in how it answers permission requests: `full_access` answers each itself
-with the narrowest accepting option, and the others leave every request to
+with the narrowest accepting option (except a v2 `command` subject with no
+command, as under Requests), and the others leave every request to
 the host. The thread reports the host's mode. An agent that sits in its own
 mode that acts without asking never asks, so the driver cannot enforce
 `approval_required` on it; it can only report what the host chose.
@@ -452,6 +533,13 @@ range. `test/drivers/acp/driver-rules.ts` checks both for all five drivers.
   (the v1 opt-in), nesting and fan-out, `session` references that prove no
   spawn (a wait call, a child no open call references), both arrival
   orders, a child's permission request, and a `session/load` replay.
+- `test/drivers/acp/command-subjects.test.ts`: v2 `command` permission
+  subjects, well formed and malformed, with no call, linked to an `execute`
+  call, to a call of another kind or to one a later update changed, under
+  `approval_required` and `full_access`, on the generic driver and on
+  Antigravity's `run_command`. It is a file of its own, outside
+  `acp-drivers.test.ts`, because its malformed subjects break ACP's schema
+  on purpose.
 - `test/drivers/acp/frames.suite.ts`: every recording the ACP suites make
   (conformance, protocol, rules, flavor and standalone runs) checked against
   ACP's schema, with the number of recordings per test file pinned.

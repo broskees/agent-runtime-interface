@@ -741,16 +741,18 @@ for (const protocol of [1, 2] as const) {
         assert.equal(item["title"], undefined, "v2: a null title clears the title");
         assert.equal(item["paths"], undefined, "v2: null locations clear the paths");
       }
-      assert.deepEqual(item["tool"], everything, "omitted raw input and output stay");
+      // The call has no programmatic name, so its title names the tool; once v2 clears the title, nothing does.
+      const named = protocol === 1 ? everything : { ...everything, name: "tool" };
+      assert.deepEqual(item["tool"], named, "omitted raw input and output stay");
       assert.equal(item["output"], "workspace details");
 
       item = await applied({ rawInput: null, rawOutput: null });
       if (protocol === 1) {
         // v1 Tool Calls: for rawInput and rawOutput, omission and null "both leave the previously reported value unchanged".
-        assert.deepEqual(item["tool"], everything, "v1: null raw input and output keep them");
+        assert.deepEqual(item["tool"], named, "v1: null raw input and output keep them");
         assert.equal(item["output"], "workspace details");
       } else {
-        assert.deepEqual(item["tool"], { name: "Read README" }, "v2: null clears the raw input and output");
+        assert.deepEqual(item["tool"], { name: "tool" }, "v2: null clears the raw input and output");
         assert.equal(item["output"] ?? "", "", "v2: with no raw output and no content, the output is empty");
       }
       assert.equal(item["status"], "completed");

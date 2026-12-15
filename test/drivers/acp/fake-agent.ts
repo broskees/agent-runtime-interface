@@ -556,6 +556,27 @@ const puppet: { [method: string]: (...args: never[]) => unknown } = {
     );
     return approvalId;
   },
+  // A v2 permission request on the turn's session whose fields other than the session id and options (such as its
+  // title and subject) are sent exactly as given, malformed ones included; the reply is the option id chosen, or "cancelled".
+  rawPermission: (turnId: string, request: { [key: string]: unknown }, options: NativeApprovalOption[]) => {
+    if (version !== 2) throw new Error("rawPermission sends a v2 request; this agent speaks v1");
+    const turn = liveTurn(turnId);
+    approvalCounter += 1;
+    const approvalId = `approval-${approvalCounter}`;
+    const record = { replies: [] as string[], waiters: [] as Array<(reply: string) => void> };
+    approvals.set(approvalId, record);
+    const choices = options.map((entry) => ({ optionId: entry.optionId, name: entry.label, kind: OPTION_KINDS[entry.decision] ?? "reject_once" }));
+    void client!.request("session/request_permission", { ...request, sessionId: turn.sessionId, options: choices }).then(
+      (response) => {
+        const outcome = (response as { outcome: { outcome: string; optionId?: string } }).outcome;
+        const reply = outcome.outcome === "selected" ? (outcome.optionId ?? "") : "cancelled";
+        record.replies.push(reply);
+        for (const waiter of record.waiters.splice(0)) waiter(reply);
+      },
+      () => undefined,
+    );
+    return approvalId;
+  },
   // An update outside any prompt, for a session this process holds; false when it holds none.
   sessionUpdate: async (sessionId: string, value: { [key: string]: unknown }) => {
     if (!loaded.has(sessionId)) return false;

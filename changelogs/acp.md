@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Permission requests that come while no turn is active, such as v2
+  background work after `idle`, now each get their own id. Before, every
+  such request in a thread had order 0. Two at once with no tool call, or
+  about the same call, shared one id, and the host's answer to one reached
+  the other.
+- A v2 `command` permission subject is checked before its command reaches
+  the host. The request is a `command` request whatever the subject holds.
+  Its `command` and `cwd` become the request's only when the command is a
+  string that is not blank and holds no NUL byte, the directory is an
+  absolute path with no NUL byte, and the call its `toolCallId` names, if
+  the session saw it, is not one a flavor reads itself (Antigravity's
+  `run_command`) and was an `execute` call in every frame that set its
+  `kind` (a later update to another kind, or a v2 `null`, which resets it to
+  `other`, contradicts the subject). An earlier v2 `tool_call` permission
+  subject's tool call counts as a frame of its call, as ACP applies it like
+  a `tool_call_update`. Frames count across the whole native session, a
+  call that goes on as background work into the agent's next turn included.
+  Before, both went out as sent, a
+  malformed directory included, and the flavor's reader was skipped.
+  Otherwise the request goes out with no command and the thread's
+  directory, so a host that needs a command refuses. Under `full_access`
+  the driver no longer accepts such a request itself: it reaches the host
+  with `fullAccessOverride: "provider_check"`. v1 requests and v2 tool-call
+  subjects are unchanged.
 - Subagents: a v1 `initialize` advertises `clientCapabilities.subagents`.
   A child session that a `subagent_update` announces nests under the call of
   its owner that was open when it was announced and references it with

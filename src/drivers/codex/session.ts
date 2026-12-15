@@ -245,6 +245,15 @@ interface RequestContext {
 
 const SETTLED_ITEM_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
 
+/**
+ * An item's phase is the one Codex reported last. When the item opened with a
+ * phase and Codex reports none when it settles, the settling upsert clears it
+ * with `null`, so the host keeps no phase the settled item and history lack.
+ */
+function clearedPhase(opened: Item | undefined, settled: Item): { phase?: null } {
+  return opened?.phase !== undefined && settled.phase === undefined ? { phase: null } : {};
+}
+
 /** The statuses Codex reports for a child agent that ended: its turn's, and its collab state's. */
 const SETTLED_SUBAGENT_STATUSES = new Set(["completed", "failed", "interrupted", "cancelled", "shutdown", "errored", "notFound"]);
 
@@ -1718,12 +1727,13 @@ export class CodexSession implements Session {
     if (native.type === "subAgentActivity") return;
     if (native.type === "fileChange") turn.fileChanges.set(native.id, native.changes);
     const item = itemFromCodex(native, this.#itemContext(turn.id));
+    const opened = turn.openItems.get(native.id);
     const wasOpen = turn.openItems.delete(native.id);
     // turn/completed repeats a summary of items already settled; settle each item once.
     if (!wasOpen && this.#settledItems.has(item.id)) return;
     const status = SETTLED_ITEM_STATUSES.has(String(item.status)) ? item.status : "completed";
     this.#settledItems.add(item.id);
-    this.#emit({ type: "item.upsert", item: { ...item, status } }, this.#envelope(turn));
+    this.#emit({ type: "item.upsert", item: { ...item, status, ...clearedPhase(opened, item) } }, this.#envelope(turn));
     const thread = this.#threads.get(turn.threadId);
     if (thread !== undefined && native.type === "agentMessage" && native.delivery === "async" && (native.questions?.length ?? 0) > 0) this.#asyncQuestion(thread, turn.id, native);
   }
@@ -1742,11 +1752,12 @@ export class CodexSession implements Session {
       return;
     }
     const item = this.#childItem(subagent.id, childTurnId, native);
+    const opened = subagent.openItems.get(key);
     const wasOpen = subagent.openItems.delete(key);
     if (!wasOpen && this.#settledItems.has(item.id)) return;
     this.#settledItems.add(item.id);
     const status = SETTLED_ITEM_STATUSES.has(String(item.status)) ? item.status : "completed";
-    this.#children.place(subagent.scope, { type: "item.upsert", item: { ...item, status } });
+    this.#children.place(subagent.scope, { type: "item.upsert", item: { ...item, status, ...clearedPhase(opened, item) } });
   }
 
   /** Settles what a child's turn left open, as a turn of the parent does. */

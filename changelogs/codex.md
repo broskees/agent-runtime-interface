@@ -85,3 +85,8 @@ First version of the Codex driver.
   diagnostic), and a resume passes only the launch MCP servers; any other
   error from the host is a `warn` diagnostic. The resume loads the thread
   either way; an earlier build failed it on any error.
+- An `agentMessage`'s `phase` (`commentary`, `partial_answer`,
+  `final_answer`) is now the `assistant_message` item's `phase`, live and
+  from history. Through 0.3.4 the driver dropped it. A missing, null or
+  unknown phase gives none, and the driver never infers one. See "Message
+  phases" in `docs/drivers/codex.md`.

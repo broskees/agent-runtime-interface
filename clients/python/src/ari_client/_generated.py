@@ -6127,6 +6127,15 @@ class SearchResult:
         return out
 
 
+class AssistantPhase(OpenEnum):
+    """How the producer classified an assistant message's text. `commentary`: narration mid-turn, such as a preamble or progress; more output or tool calls may follow. `partial_answer`: stable answer text that more output or tool calls may follow. `final_answer`: the producer's declared terminal answer for the turn. A driver sets it only when the harness itself reports it, and never infers one.
+    
+    Open: a value this client does not know is kept as a member that is not recognized."""
+    COMMENTARY = "commentary"
+    PARTIAL_ANSWER = "partial_answer"
+    FINAL_ANSWER = "final_answer"
+
+
 @dataclass(kw_only=True)
 class ItemError:
     message: str
@@ -6150,7 +6159,7 @@ class ItemError:
 
 @dataclass(kw_only=True)
 class Item:
-    """One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`."""
+    """One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`, assistant messages `phase`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`."""
     id: str
     kind: ItemKind
     native: NativeRef
@@ -6166,6 +6175,8 @@ class Item:
     host_meta: AnyValue | Unset = UNSET
     """Host metadata echoed back on user messages."""
     text: str | None = None
+    phase: AssistantPhase | None = None
+    """On `assistant_message` items only, when the harness reported a phase. Absent means the phase is unknown."""
     content: list[ContentBlock] | None = None
     reasoning: str | None = None
     output: str | None = None
@@ -6205,6 +6216,7 @@ class Item:
             truncated=optional(data, "truncated", decode_bool),
             host_meta=present(data, "hostMeta", decode_any_value),
             text=optional(data, "text", decode_str),
+            phase=optional(data, "phase", AssistantPhase.from_json),
             content=optional(data, "content", list_of(decode_content_block)),
             reasoning=optional(data, "reasoning", decode_str),
             output=optional(data, "output", decode_str),
@@ -6249,6 +6261,8 @@ class Item:
             out["hostMeta"] = encode(self.host_meta)
         if self.text is not None:
             out["text"] = encode(self.text)
+        if self.phase is not None:
+            out["phase"] = encode(self.phase)
         if self.content is not None:
             out["content"] = encode(self.content)
         if self.reasoning is not None:
@@ -6308,6 +6322,8 @@ class ItemPatch:
     truncated: bool | None | Unset = UNSET
     host_meta: AnyValue | Unset = UNSET
     text: str | None | Unset = UNSET
+    phase: AssistantPhase | None | Unset = UNSET
+    """On `assistant_message` items only, when the harness reported a phase. `null` clears a phase the harness no longer reports."""
     content: list[ContentBlock] | None | Unset = UNSET
     reasoning: str | None | Unset = UNSET
     output: str | None | Unset = UNSET
@@ -6346,6 +6362,7 @@ class ItemPatch:
             truncated=present(data, "truncated", nullable(decode_bool)),
             host_meta=present(data, "hostMeta", decode_any_value),
             text=present(data, "text", nullable(decode_str)),
+            phase=present(data, "phase", nullable(AssistantPhase.from_json)),
             content=present(data, "content", nullable(list_of(decode_content_block))),
             reasoning=present(data, "reasoning", nullable(decode_str)),
             output=present(data, "output", nullable(decode_str)),
@@ -6393,6 +6410,8 @@ class ItemPatch:
             out["hostMeta"] = encode(self.host_meta)
         if not isinstance(self.text, Unset):
             out["text"] = encode(self.text)
+        if not isinstance(self.phase, Unset):
+            out["phase"] = encode(self.phase)
         if not isinstance(self.content, Unset):
             out["content"] = encode(self.content)
         if not isinstance(self.reasoning, Unset):

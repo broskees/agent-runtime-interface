@@ -244,7 +244,7 @@ a config file), while the host's tool servers are per thread. So:
 
 - Each thread gets the host's tool server for it (`hostTools.mcpServerFor`)
   plus the launch's MCP servers, under exactly the names the host chose,
-  before its first turn: on create, resume, fork and replacement alike.
+  before its first turn on create, resume and fork.
   `hostTools.mcpServerFor` is optional: a host with no tools of its own
   leaves it out, and the thread gets only the launch servers. A host that
   answers `unsupported` is skipped the same way, with an `info` diagnostic;
@@ -357,9 +357,8 @@ running server under the names the host chose, and the host's instructions
 through the system channel above. All of it goes through the server's API;
 nothing is written to OpenCode's config files. For OpenCode 1.x, a session
 this ARI session has not seen needs `policy.cwd` (`validation` otherwise). A
-session the server does not have is replaced by a fresh one with
-`session.replaced` when the host passed `policy`, and rejects with `not_found`
-otherwise. The driver lists no native sessions (`nativeSessions` is absent).
+missing session returns `not_found`. The driver lists no native sessions
+(`nativeSessions` is absent).
 
 A resume with `purpose: "history"` only reads: the driver finds the session
 on the server (a 1.x server for it starts, as for any 1.x thread, and needs

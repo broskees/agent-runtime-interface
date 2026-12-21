@@ -94,6 +94,7 @@ export interface Session {
   events(options?: EventsOptions): AsyncIterable<AriEvent>;
 
   createThread(input: CreateThreadInput): Promise<AppliedThread>;
+  /** Resume the requested native conversation or reject. Only createThread may start a fresh conversation. */
   resumeThread(input: ResumeThreadInput): Promise<AppliedThread>;
   readSnapshot?(threadId: string): Promise<ThreadSnapshot>;
   forkThread?(input: ForkThreadInput): Promise<Thread>;

@@ -209,7 +209,7 @@ test("two turns started at once on two threads get two run ids, as Cursor's stor
   for (const result of started) await target.terminal(events, (result as { turnId: string }).turnId);
 });
 
-test("a replacement for a lost thread gets every host instruction the thread was given, each once, at the top of its first prompt", async () => {
+test("resuming a lost agent never forwards its instructions to a new agent", async () => {
   const target = await rig();
   const sentTexts = () => target.world.sends.map((send) => (typeof send.message === "string" ? send.message : send.message.text));
   const { session, events } = await target.open({ launch: { developerPrompt: ["SESSION-MARKER"] } });
@@ -218,23 +218,17 @@ test("a replacement for a lost thread gets every host instruction the thread was
   const empty = await session.createThread({ cwd: target.cwd, policy: policy(target.cwd), launch: { appendSystemPrompt: ["CREATE-APPEND-MARKER"] }, context: { developer: "CREATE-DEVELOPER-MARKER" } });
   await session.release();
   await target.world.forget(empty.native.id!);
-  const replacement = await session.resumeThread({ native: { handle: empty.handle! }, policy: policy(target.cwd), launch: { appendSystemPrompt: ["RESUME-MARKER"] } });
-  assert.notEqual(replacement.id, empty.id);
-  await target.until(events, (event) => (event.body.type === "session.replaced" && event.threadId === replacement.id ? event : undefined), "session.replaced");
-  await runTurn(target, session, events, replacement.id, "Work.");
-  assert.equal(sentTexts().at(-1), "SESSION-MARKER\n\nCREATE-APPEND-MARKER\n\nCREATE-DEVELOPER-MARKER\n\nRESUME-MARKER\n\nWork.");
-  await runTurn(target, session, events, replacement.id, "More.");
-  assert.equal(sentTexts().at(-1), "More.", "the next prompt carries none of them again");
+  await assert.rejects(session.resumeThread({ native: { handle: empty.handle! }, policy: policy(target.cwd), launch: { appendSystemPrompt: ["RESUME-MARKER"] } }), (error) => isAriError(error, "not_found"));
+  assert.equal(sentTexts().length, 0);
 
-  // A thread whose conversation Cursor lost: the fresh agent never saw any of its instructions either.
   const used = await session.createThread({ cwd: target.cwd, policy: policy(target.cwd), context: { developer: "USED-DEVELOPER-MARKER" } });
   await runTurn(target, session, events, used.id, "First.");
   assert.equal(sentTexts().at(-1), "SESSION-MARKER\n\nUSED-DEVELOPER-MARKER\n\nFirst.");
   await session.unloadThread!(used.id);
   await target.world.forget(used.native.id!);
-  const fresh = await session.resumeThread({ native: { handle: used.handle! }, policy: policy(target.cwd), launch: { developerPrompt: ["USED-RESUME-MARKER"] } });
-  await runTurn(target, session, events, fresh.id, "Again.");
-  assert.equal(sentTexts().at(-1), "SESSION-MARKER\n\nUSED-DEVELOPER-MARKER\n\nUSED-RESUME-MARKER\n\nAgain.");
+  await assert.rejects(session.resumeThread({ native: { handle: used.handle! }, policy: policy(target.cwd), launch: { developerPrompt: ["USED-RESUME-MARKER"] } }), (error) => isAriError(error, "not_found"));
+  assert.equal(sentTexts().length, 1);
+  assert.ok(!events.some(({ body }) => body.type === "session.replaced"));
 });
 
 test("a second instance on the same state directory is refused with invalid_state while the first holds it, and opens once the first is gone", async () => {
@@ -358,12 +352,9 @@ test("resumeThread refuses a Cursor agent its instance did not create, and leave
   assert.equal(events.some((event) => event.body.type === "thread.upsert"), false, "the refusal makes no thread");
   assert.deepEqual(snapshot(), before, "the user's agent and its runs are as they were");
 
-  // An agent the instance did create resumes as before, and so does one Cursor no longer holds: a fresh agent, said so.
   const own = await session.createThread({ cwd: target.cwd, policy: policy(target.cwd) });
   await session.close();
   const second = await target.open();
   assert.equal((await second.session.resumeThread({ native: { handle: own.handle! }, policy: policy(target.cwd) })).id, own.id);
-  const replaced = await second.session.resumeThread({ native: { id: "agent-nobody-has", strength: "strong" }, policy: policy(target.cwd) });
-  assert.notEqual(replaced.native.id, "agent-nobody-has");
-  await target.until(second.events, (event) => (event.body.type === "session.replaced" ? event : undefined), "session.replaced");
+  await assert.rejects(second.session.resumeThread({ native: { id: "agent-nobody-has", strength: "strong" }, policy: policy(target.cwd) }), (error) => isAriError(error, "not_found"));
 });

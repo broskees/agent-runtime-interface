@@ -554,9 +554,8 @@ export class ClaudeSession implements Session {
     }
     const requested = input.policy === undefined ? undefined : await canonicalDirectory(input.policy.cwd);
     const info = nativeId === null ? undefined : await this.#context.sdk.getSessionInfo(nativeId, requested === undefined ? undefined : { dir: requested });
-    // A history read never starts a session: one Claude Code has no transcript for has no history to read.
-    if ((nativeId === null || info === undefined) && input.purpose === "history") throw callErrors.notFound({ resource: "Claude session", id: nativeId ?? "(none)", message: `Claude Code has no transcript for session ${String(nativeId)}, so there is no history to read` });
-    if (nativeId === null || info === undefined) return this.#replacement(input, nativeId, "missing");
+    if (nativeId === null || info === undefined) throw callErrors.notFound({ resource: "Claude session", id: nativeId ?? "(none)" });
+    if (info.sessionId !== nativeId) throw callErrors.protocol("session identity", "Claude returned a different session");
     const cwd = info.cwd ?? requested;
     if (cwd === undefined) throw callErrors.validation([{ message: "Claude does not record this session's directory; pass policy.cwd", path: ["policy", "cwd"] }]);
     // No policy names no mode: Claude Code starts in the user's own (permissions.defaultMode).
@@ -580,11 +579,6 @@ export class ClaudeSession implements Session {
       await this.#ensureQuery(thread, { kind: "resume" });
     } catch (error) {
       this.#forget(thread);
-      // Only a session another process holds, or one Claude Code no longer has, is replaced: start afresh and say so.
-      // Any other failure to start goes to the caller.
-      const text = errorText(error);
-      if (/refused to start \(session_held_by_background\)/.test(text)) return this.#replacement(input, nativeId, `locked: ${text}`);
-      if (/No conversation found with session ID/i.test(text)) return this.#replacement(input, nativeId, `missing: ${text}`);
       throw error;
     }
     this.#announce(thread);
@@ -607,8 +601,8 @@ export class ClaudeSession implements Session {
         `Thread ${thread.thread.id} has a turn, request or background task running; Claude Code takes new instructions only in a new query, which would end them`,
       );
     }
-    const transcript = (await this.#context.sdk.getSessionInfo(thread.nativeId, { dir: thread.cwd })) !== undefined;
-    if (!transcript && thread.prompts.size > 0) {
+    const transcript = await this.#context.sdk.getSessionInfo(thread.nativeId, { dir: thread.cwd });
+    if (transcript?.sessionId !== thread.nativeId) {
       throw callErrors.invalidState("not_resumable", `Claude Code keeps no transcript for thread ${thread.thread.id}, so a new query could not carry its conversation`);
     }
     thread.launch = launch;
@@ -616,27 +610,7 @@ export class ClaudeSession implements Session {
     this.#applyConfig(thread, input.config);
     this.#closeQuery(live, "relaunch");
     await this.#whenEnded(live);
-    // A session with no message yet has no transcript to resume: it starts again under the same id.
-    await this.#ensureQuery(thread, transcript ? { kind: "resume" } : { kind: "new" });
-    return this.#applied(thread);
-  }
-
-  /** A fresh native session in place of one that cannot be resumed. */
-  async #replacement(input: ResumeThreadInput, previousNativeId: string | null, reason: string): Promise<AppliedThread> {
-    const cwd = input.policy === undefined ? undefined : await canonicalDirectory(input.policy.cwd);
-    if (cwd === undefined) throw callErrors.notFound({ resource: "Claude session", id: previousNativeId ?? "(none)", message: `Claude session ${String(previousNativeId)} cannot be resumed (${reason}) and no policy.cwd was given to start a fresh one` });
-    const thread = this.#newThread({ nativeId: this.#context.newUuid(), cwd, persist: true, launch: input.launch, systemContext: undefined, policy: input.policy!, config: input.config });
-    try {
-      await this.#ensureQuery(thread, { kind: "new" });
-    } catch (error) {
-      this.#forget(thread);
-      throw error;
-    }
-    this.#announce(thread);
-    this.#emit(
-      { type: "session.replaced", ...(previousNativeId === null ? {} : { previousNativeId }), reason, contextLost: true, showRuntimeNote: true },
-      { threadId: thread.thread.id },
-    );
+    await this.#ensureQuery(thread, { kind: "resume" });
     return this.#applied(thread);
   }
 
@@ -850,6 +824,11 @@ export class ClaudeSession implements Session {
       await Promise.race([ready, timeout]);
     } catch (error) {
       this.#closeQuery(live, "close");
+      if (mode.kind === "resume") {
+        const text = errorText(error);
+        if (/refused to start \(session_held_by_background\)/.test(text)) throw callErrors.invalidState("session_locked", text);
+        if (/No conversation found with session ID/i.test(text)) throw callErrors.notFound({ resource: "Claude session", id: thread.nativeId, message: text });
+      }
       throw error instanceof Error && "callError" in error ? error : callErrors.transport(`Claude Code did not start: ${errorText(error)}`);
     } finally {
       clearTimeout(timer);

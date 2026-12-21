@@ -240,8 +240,8 @@ export interface AcpHarness<Config> extends ConformanceHarness<Config> {
 
 const NOT_APPLICABLE = {
   "turn-failed.usage_limit": "ACP defines no usage-limit error or reset time, so the driver reports every agent failure as provider_error",
-  "session-replaced.locked":
-    "ACP defines no error for a session another process holds (its errors are JSON-RPC's, auth_required and resource_not_found), so the driver replaces only a session the agent reports missing and returns any other error to the caller",
+  "session-resume.locked":
+    "ACP defines no error for a session another process holds (its errors are JSON-RPC's, auth_required and resource_not_found), so the driver returns the underlying refusal without classifying it as a lock",
 };
 
 /** The ACP driver (or a flavor) against the SDK-based fake agent, as a child process. */

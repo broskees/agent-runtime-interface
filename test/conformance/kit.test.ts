@@ -115,13 +115,13 @@ describe("not applicable only for a declared capability or a stated reason", () 
   });
 
   test("a check the harness cannot support fails the scenario unless the harness gives a reason", async () => {
-    const missing = await runScenario(adjustedHarness({ withoutLockSession: true }), "session-replaced");
+    const missing = await runScenario(adjustedHarness({ withoutLockSession: true }), "session-resume");
     assert.equal(missing.status, "failed");
-    assert.match(missing.reason ?? "", /has no lockSession; add it, or give a reason under session-replaced\.locked/);
+    assert.match(missing.reason ?? "", /has no lockSession; add it, or give a reason under session-resume\.locked/);
 
-    const excused = await runScenario(adjustedHarness({ withoutLockSession: true, notApplicable: { "session-replaced.locked": "the provider has no session locks" } }), "session-replaced");
+    const excused = await runScenario(adjustedHarness({ withoutLockSession: true, notApplicable: { "session-resume.locked": "the provider has no session locks" } }), "session-resume");
     assert.equal(excused.status, "passed", excused.reason);
-    assert.deepEqual(excused.notes, ["resuming a locked native session not checked (session-replaced.locked): the provider has no session locks"]);
+    assert.deepEqual(excused.notes, ["resuming a locked native session not checked (session-resume.locked): the provider has no session locks"]);
 
     const noFiles = await runScenario(adjustedHarness({ withoutFileWatch: true }), "side-effect-free-probe");
     assert.equal(noFiles.status, "failed");
@@ -155,12 +155,12 @@ describe("not applicable only for a declared capability or a stated reason", () 
     );
     assert.equal(activityExcused.status, "passed", activityExcused.reason);
 
-    const noHistory = await runScenario(adjustedHarness({ withoutInspectSession: true }), "session-replaced");
+    const noHistory = await runScenario(adjustedHarness({ withoutInspectSession: true }), "session-resume");
     assert.equal(noHistory.status, "failed");
-    assert.match(noHistory.reason ?? "", /the native agent has no inspectSession; add it to the harness, or give a reason under session-replaced\.native-history/);
+    assert.match(noHistory.reason ?? "", /the native agent has no inspectSession; add it to the harness, or give a reason under session-resume\.native-history/);
     const historyExcused = await runScenario(
-      adjustedHarness({ withoutInspectSession: true, notApplicable: { "session-replaced.native-history": "the vendor's sessions cannot be read back" } }),
-      "session-replaced",
+      adjustedHarness({ withoutInspectSession: true, notApplicable: { "session-resume.native-history": "the vendor's sessions cannot be read back" } }),
+      "session-resume",
     );
     assert.equal(historyExcused.status, "passed", historyExcused.reason);
   });
@@ -447,12 +447,12 @@ describe("the node:test adapter", () => {
         registered = fn(context(name));
       },
       adjustedHarness({ withoutLockSession: true, notApplicable: { "turn-interrupted": "the agent cannot be stopped" } }),
-      { scenarios: ["turn-interrupted", "session-replaced"], timeoutMs: 1500 },
+      { scenarios: ["turn-interrupted", "session-resume"], timeoutMs: 1500 },
     );
     await registered;
     assert.equal(events[0], "register ARI conformance: reference driver (full, in memory)");
     assert.ok(events.includes("skip scenario 3 (turn-interrupted): A turn ends by interrupt (Stop): not applicable (harness): the agent cannot be stopped"), events.join("\n"));
-    assert.ok(events.some((event) => /^fail scenario 9 \(session-replaced\).*failed: the harness's native agent has no lockSession/.test(event)), events.join("\n"));
+    assert.ok(events.some((event) => /^fail scenario 9 \(session-resume\).*failed: the harness's native agent has no lockSession/.test(event)), events.join("\n"));
   });
 
   test("where node:test cannot nest tests (Bun's ERR_NOT_IMPLEMENTED), every scenario runs in the harness's test and its failures fail that test", async () => {
@@ -473,14 +473,14 @@ describe("the node:test adapter", () => {
         registered = fn(context);
       },
       adjustedHarness({ withoutLockSession: true, notApplicable: { "turn-interrupted": "the agent cannot be stopped" } }),
-      { scenarios: ["turn-completed", "turn-interrupted", "session-replaced"], timeoutMs: 1500, onReport: (value) => void (report = value) },
+      { scenarios: ["turn-completed", "turn-interrupted", "session-resume"], timeoutMs: 1500, onReport: (value) => void (report = value) },
     );
     const failure = await registered!.then(
       () => undefined,
       (error: unknown) => error as Error,
     );
     assert.ok(failure instanceof Error, "the harness's test must fail when a scenario fails");
-    assert.match(failure.message, /^scenario 9 \(session-replaced\) failed: the harness's native agent has no lockSession/);
+    assert.match(failure.message, /^scenario 9 \(session-resume\) failed: the harness's native agent has no lockSession/);
     assert.deepEqual(
       report?.results.map((result) => [result.id, result.status]),
       [

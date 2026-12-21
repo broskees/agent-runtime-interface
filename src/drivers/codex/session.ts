@@ -407,26 +407,8 @@ export class CodexSession implements Session {
       await this.#replayHistory(connection, this.#threads.get(thread.id)!, input.quiet === true);
       return { ...thread, appliedConfig: { model: resumed.model } };
     } catch (error) {
-      const message = error instanceof JsonRpcError ? error.message : "";
-      const locked = /already has an active writer/i.test(message);
-      const missing = /no rollout found|thread not found/i.test(message);
-      if ((!locked && !missing) || input.policy === undefined) throw callErrorFromCodex(error, "native session");
-      // Fall back to a fresh native session with the failed resume's launch context, and say so: the old context is gone.
-      const launch = input.launch ?? knownState?.launch;
-      const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? [])]);
-      const model = typeof input.config?.["model"] === "string" ? input.config["model"] : this.#runtime.defaultModel;
-      const fresh = await this.#startNative(connection, { cwd: input.policy.cwd, policy: input.policy, model, launch, instructions, ephemeral: false });
-      this.#emit(
-        {
-          type: "session.replaced",
-          previousNativeId: nativeId,
-          reason: locked ? "The Codex thread is open for writing in another process." : "Codex has no saved thread with that id.",
-          contextLost: true,
-          showRuntimeNote: true,
-        },
-        { threadId: threadIdFor(fresh.nativeId) },
-      );
-      return this.#register(fresh.nativeId, fresh.cwd, { ...input.policy, cwd: fresh.cwd }, fresh.settings, fresh.model, launch, instructions);
+      if (error instanceof JsonRpcError && /already has an active writer/i.test(error.message)) throw callErrors.invalidState("session_locked", error.message);
+      throw callErrorFromCodex(error, "native session");
     }
   }
 
@@ -1162,6 +1144,7 @@ export class CodexSession implements Session {
       ...(instructions === undefined ? {} : { developerInstructions: instructions }),
       config: mcp,
     });
+    if (resumed.thread.id !== nativeId) throw callErrors.protocol("thread identity", "Codex resumed a different thread");
     return { nativeId: resumed.thread.id, cwd: resumed.cwd, model: resumed.model, instructions, settings: approvalSettings(resumed) };
   }
 

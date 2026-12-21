@@ -351,7 +351,7 @@ test("failures are classified from Cursor's error codes; a usage limit has no re
   assert.equal(terminal.threadDisposition, "reusable");
 });
 
-test("resuming an agent Cursor does not hold: a fresh agent and session.replaced with a policy; without one, Cursor has no directory to look in", async () => {
+test("resuming an absent Cursor agent requires a directory and returns not_found there", async () => {
   const target = await rig();
   const { session, events } = await target.open();
   const missing = "agent-ffffffff-ffff-4fff-8fff-ffffffffffff";
@@ -364,11 +364,8 @@ test("resuming an agent Cursor does not hold: a fresh agent and session.replaced
   await session.unloadThread!(lost.id);
   await target.world.forget(lost.native.id!);
   await assert.rejects(session.resumeThread({ native: { handle: lost.handle! } }), (error: unknown) => isAriError(error, "not_found"));
-  const replaced = await session.resumeThread({ native: { id: missing, strength: "strong" }, policy: policy(target.cwd) });
-  assert.notEqual(replaced.native.id, missing);
-  const event = await target.until(events, (candidate) => (candidate.body.type === "session.replaced" ? candidate : undefined), "session.replaced");
-  assert.equal(event.threadId, replaced.id);
-  assert.deepEqual({ previousNativeId: (event.body as { previousNativeId?: string }).previousNativeId, contextLost: (event.body as { contextLost: boolean }).contextLost }, { previousNativeId: missing, contextLost: true });
+  await assert.rejects(session.resumeThread({ native: { id: missing, strength: "strong" }, policy: policy(target.cwd) }), (error) => isAriError(error, "not_found"));
+  assert.ok(!events.some(({ body }) => body.type === "session.replaced"));
   // The same directory through a link resumes the same agent: Cursor scopes agents by their real directory.
   const linked = await other.session.resumeThread({ native: { handle: known.handle! }, policy: policy(target.linkedCwd) });
   assert.equal(linked.id, known.id);

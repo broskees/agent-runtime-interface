@@ -488,17 +488,16 @@ export const BROKEN_VARIANTS: ReadonlyArray<{
   {
     scenario: 9,
     bug: "answers a resume of a locked or missing native session with a placeholder thread that no native session backs",
-    reason: /the replacement thread .* after resuming a locked native session could not run a turn/,
+    reason: /resumeThread of a locked native session returned thread/,
     harness: () =>
       brokenHarness("phantom fallback", {
         session: (session) => {
           const rewritten = rewriteEvents(session, (_event, pass) => pass());
           return override(rewritten.session, {
             async resumeThread(input: Parameters<Session["resumeThread"]>[0]) {
-              const { policy, ...withoutPolicy } = input;
+              const { policy } = input;
               try {
-                // Without a policy the reference driver refuses to fall back, so locked and missing sessions throw here.
-                return await session.resumeThread(withoutPolicy);
+                return await session.resumeThread(input);
               } catch (error) {
                 if (policy === undefined) throw error;
                 const nativeId = "handle" in input.native ? input.native.handle : (input.native.id ?? "unknown");
@@ -580,13 +579,20 @@ export const BROKEN_VARIANTS: ReadonlyArray<{
   {
     scenario: 9,
     bug: "swaps in a fresh native session silently when the old one is locked or missing",
-    reason: /timed out .* session\.replaced after resuming a locked native session/,
+    reason: /resumeThread of a locked native session returned thread/,
     harness: () =>
       brokenHarness("silent session swap", {
         session: (session) =>
-          rewriteEvents(session, (event, pass) => {
-            if (event.body.type !== "session.replaced") pass();
-          }).session,
+          override(session, {
+            async resumeThread(input: Parameters<Session["resumeThread"]>[0]) {
+              try {
+                return await session.resumeThread(input);
+              } catch (error) {
+                if (!input.policy) throw error;
+                return session.createThread({ cwd: input.policy.cwd, policy: input.policy });
+              }
+            },
+          }),
       }),
   },
   {

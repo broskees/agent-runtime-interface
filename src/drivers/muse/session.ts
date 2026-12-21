@@ -479,31 +479,8 @@ export class MuseSession implements Session {
       const resumed = await this.#resumeNative(host, nativeId, muse, launch, model, input.quiet === true, { cwd, policy: { ...policyInput, cwd }, instructions });
       return resumed;
     } catch (error) {
-      const kind = host.errorKind(error);
-      const locked = kind === "sessionInUse";
-      const missing = kind === "sessionNotFound" || kind === "notFound";
-      if ((!locked && !missing) || input.policy === undefined || host.exited) {
-        await host.close();
-        throw callErrorFromMuse(this.#runtime.sdk, error, "native session");
-      }
-      // Fall back to a fresh Muse session with the failed resume's launch context, and say so: the old context is gone.
-      try {
-        const fresh = await this.#startNative(host, { cwd, policy: { ...policyInput, cwd }, muse, launch, model, instructions });
-        this.#emit(
-          {
-            type: "session.replaced",
-            previousNativeId: nativeId,
-            reason: locked ? "Another Muse host holds the session's lease." : "Muse has no stored session with that id.",
-            contextLost: true,
-            showRuntimeNote: true,
-          },
-          { threadId: fresh.thread.id },
-        );
-        return fresh.thread;
-      } catch (fallback) {
-        await host.close();
-        throw fallback;
-      }
+      await host.close();
+      throw callErrorFromMuse(this.#runtime.sdk, error, "native session");
     }
   }
 
@@ -578,6 +555,7 @@ export class MuseSession implements Session {
         ...(model === undefined ? {} : { modelId: model }),
         ...(config === undefined ? {} : { config }),
       });
+      if (resumed.session.sessionId !== nativeId) throw callErrors.protocol("session identity", "Muse resumed a different session");
       // No mode: the session keeps the approval mode Muse restored for it.
       const set =
         muse.approvalMode === undefined

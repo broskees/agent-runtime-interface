@@ -2,6 +2,14 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+**Breaking change.** `resumeThread` now resumes only the requested conversation.
+A missing or locked thread rejects even with a runtime policy. Hosts that
+want to recover with an empty conversation must call `createThread` explicitly.
+Conformance scenario 9 and its check keys move from `session-replaced` to
+`session-resume`.
+
 ## 0.3.4
 
 Antigravity. A host now gets the command `agy` asks to run. `agy` 1.5.x puts

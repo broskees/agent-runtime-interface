@@ -4,7 +4,7 @@ import { authStatesScenario, sideEffectFreeProbeScenario } from "./account.ts";
 import { capabilityHonestyScenario } from "./capabilities.ts";
 import { duplicateAlwaysScenario, idempotentResponsesScenario } from "./requests.ts";
 import type { Scenario } from "./scenario.ts";
-import { replayFromSeqScenario, sessionReplacedScenario, symlinkedWorkspaceScenario } from "./sessions.ts";
+import { replayFromSeqScenario, sessionResumeScenario, symlinkedWorkspaceScenario } from "./sessions.ts";
 import {
   completedScenario,
   failedScenario,
@@ -24,7 +24,7 @@ export const SCENARIOS: readonly Scenario[] = [
   settlementScenario,
   steerAfterEndScenario,
   duplicateAlwaysScenario,
-  sessionReplacedScenario,
+  sessionResumeScenario,
   authStatesScenario,
   symlinkedWorkspaceScenario,
   sideEffectFreeProbeScenario,

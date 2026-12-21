@@ -349,9 +349,8 @@ The Antigravity driver is the ACP base driver with the `agy acp` launch, so it
 resumes the way [the `acp`
 driver](acp.md#resuming-conversations-ari-did-not-create) does: it asks the
 agent for any session id the host names, with only the host's LaunchContext,
-and replaces a session only when the agent reports it missing
-(`resource_not_found`), with a fresh one and `session.replaced`; any other
-error goes to the caller. It lists no native sessions. What `agy` finds follows the
+and returns `not_found` for a missing session (`resource_not_found`).
+Other errors go to the caller. It lists no native sessions. What `agy` finds follows the
 profile:
 
 - `profile: "user"`: `agy` looks in the user's own profile, so it resumes a

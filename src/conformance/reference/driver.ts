@@ -12,8 +12,7 @@
 //   never on a timer;
 // - a steer after the turn ended returns `prompt_required`;
 // - a native approval's options keep their native ids and their real reach;
-// - resuming a locked or missing native session falls back to a fresh one
-//   and says so with `session.replaced`;
+// - a locked or missing native session rejects resume even with a policy;
 // - auth has five states, and a runtime auth failure poisons only its own
 //   scope for 30 seconds;
 // - `probe()` only runs `reference-agent --version` (and `--auth-status` when
@@ -360,23 +359,7 @@ class ReferenceSession implements Session {
       const loaded = await agent.request<{ sessionId: string; cwd: string }>("session/load", { sessionId: nativeId });
       return this.#register(loaded.sessionId, loaded.cwd, { ...policy, cwd: policy.cwd === "" ? loaded.cwd : policy.cwd });
     } catch (error) {
-      const locked = error instanceof JsonRpcError && error.code === REFERENCE_ERRORS.locked;
-      const missing = error instanceof JsonRpcError && error.code === REFERENCE_ERRORS.notFound;
-      if ((!locked && !missing) || input.policy === undefined) throw callErrorFrom(error, "native session");
-      // Fall back to a fresh native session, and say so: the old context is gone.
-      const fresh = await agent.request<{ sessionId: string; cwd: string }>("session/new", { cwd: input.policy.cwd });
-      const threadId = deriveId({ kind: "thread", native: strong(fresh.sessionId), identityVersion: IDENTITY_VERSION });
-      this.#emit(
-        {
-          type: "session.replaced",
-          previousNativeId: nativeId,
-          reason: locked ? "The native session is open in another process." : "The native session no longer exists.",
-          contextLost: true,
-          showRuntimeNote: true,
-        },
-        { threadId },
-      );
-      return this.#register(fresh.sessionId, fresh.cwd, input.policy);
+      throw callErrorFrom(error, "native session");
     }
   }
 

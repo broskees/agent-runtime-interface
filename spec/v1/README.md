@@ -60,6 +60,21 @@ would write now. Never edit generated files by hand.
   a patch.
 - Timestamps are ISO-8601 strings.
 
+## Resuming threads
+
+`session/resumeThread` must return the requested native conversation or reject.
+Supplying a runtime policy never authorizes creating another conversation.
+A driver must reject an unverified identity and must never substitute a new
+thread, fork or reconstructed history. A missing conversation is `not_found`.
+A provider-reported writer lock is `invalid_state` when distinguishable.
+Other failures keep their normal error codes. Read-only history requests
+retain their existing restrictions.
+
+A successful interactive resume lets the host send a turn immediately.
+Hosts that want to start over after a failure call `session/createThread`
+explicitly. The durable `session.replaced` event remains readable in older
+journals and must never be emitted by a resume.
+
 ## Runtime mode
 
 `RuntimePolicy.mode` is optional. A host that names a mode chooses it, and

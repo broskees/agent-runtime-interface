@@ -1,7 +1,7 @@
 // The driver against the real @cursor/sdk 1.4.2, with nothing faked but the
 // model catalog (setup-env.ts puts one in CURSOR_SDK_LOCAL_MODEL_CATALOG_JSON,
 // which the SDK reads instead of asking Cursor) and every outbound connection
-// refused. Creating, resuming and replacing a thread run entirely on this
+// refused. Creating and resuming a thread run entirely on this
 // machine: the SDK validates the driver's options, writes the agent into the
 // driver's JSONL store under the instance's state directory, and refuses an
 // agent the store does not hold with its own AgentNotFoundError. No run is
@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
+import { isAriError } from "../../../src/index.ts";
 import { createFakeHost } from "../../../src/conformance/index.ts";
 import { READ_ONLY_TOOLS, cursorDriver } from "../../../src/drivers/cursor/index.ts";
 import type { AriEvent } from "../../../src/index.ts";
@@ -69,7 +70,7 @@ test("status() finds the real SDK and its version", withHome(async () => {
   await instance.dispose();
 }));
 
-test("threads are real Cursor agents in the instance's own store: created, resumed by another session, and replaced when Cursor does not hold them", withHome(async () => {
+test("the real Cursor store resumes existing agents and rejects missing ones", withHome(async () => {
   const { host, instance } = await openInstance();
   const first = await instance.openSession({ launch: { mcpServers: [{ name: "launch-docs", transport: "http", url: "http://127.0.0.1:9/mcp" }] } });
   const created = await first.createThread({ cwd: WORKSPACE, policy: policy() });
@@ -90,15 +91,9 @@ test("threads are real Cursor agents in the instance's own store: created, resum
   assert.equal(resumedReadOnly.id, readOnly.id);
 
   const missing = "agent-00000000-0000-4000-8000-00000000dead";
-  const replaced = await second.resumeThread({ native: { id: missing, strength: "strong" }, policy: policy() });
-  assert.notEqual(replaced.native.id, missing);
-  const deadline = Date.now() + 5000;
-  while (!events.some((event) => event.body.type === "session.replaced") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
-  const notice = events.find((event) => event.body.type === "session.replaced");
-  assert.ok(notice !== undefined && notice.body.type === "session.replaced");
-  assert.equal(notice.body.previousNativeId, missing);
-  assert.equal(notice.body.contextLost, true);
-  assert.match(notice.body.reason, /not found/);
+  await assert.rejects(second.resumeThread({ native: { id: missing, strength: "strong" }, policy: policy() }), (error) => isAriError(error, "not_found"));
+  assert.ok(!events.some(({ body }) => body.type === "session.replaced"));
+  assert.equal(fs.readFileSync(path.join(host.paths.stateDir, "cursor-agents", "agents.ndjson"), "utf8"), agents);
   await second.close();
   await instance.dispose();
 

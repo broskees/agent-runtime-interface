@@ -71,7 +71,7 @@ test("a history resume reports history unavailable: ACP opens a session only liv
 });
 
 for (const protocol of [1, 2] as const) {
-  test(`v${protocol}: a resume the agent refuses for any reason but a missing session returns the agent's error and starts no session; a missing session is replaced`, async () => {
+  test(`v${protocol}: refused and missing sessions reject without starting another session`, async () => {
     const rig = await openRig({ name: "resume errors", driver: acpDriver, config: config(2), executable: "fake-acp-agent", protocol, lockSessions: true });
     try {
       const first = await rig.open();
@@ -86,11 +86,9 @@ for (const protocol of [1, 2] as const) {
       assert.equal(news(), before, "no fresh session replaced the one the agent refused");
       assert.ok(!events.some((event) => event.body.type === "session.replaced"));
 
-      const replaced = await session.resumeThread({ native: { handle: "ari-missing-session" }, policy: rig.policy() });
-      assert.notEqual(replaced.native.id, "ari-missing-session");
-      assert.equal(news(), before + 1);
-      const notice = events.find((event) => event.body.type === "session.replaced");
-      assert.ok(notice !== undefined && notice.body.type === "session.replaced" && notice.body.previousNativeId === "ari-missing-session" && notice.body.contextLost === true);
+      await assert.rejects(session.resumeThread({ native: { handle: "ari-missing-session" }, policy: rig.policy() }), (error) => isAriError(error, "not_found"));
+      assert.equal(news(), before);
+      assert.ok(!events.some((event) => event.body.type === "session.replaced"));
     } finally {
       await rig.cleanup();
     }

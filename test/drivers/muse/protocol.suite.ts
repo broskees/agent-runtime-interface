@@ -685,6 +685,7 @@ describe("muse driver: Muse's protocol", () => {
       await assert.rejects(reader.session.startTurn({ threadId: read.id, clientTurnKey: "x", intent: "start", content: [{ type: "text", text: "x" }] }), (error) => isAriError(error, "invalid_state"));
 
       await assert.rejects(reader.session.resumeThread({ native: { handle: "muse-missing-session" }, policy: policy(rig.cwd), purpose: "history" }), (error) => isAriError(error, "not_found"));
+      await assert.rejects(reader.session.resumeThread({ native: { handle: "muse-missing-session" }, policy: policy(rig.cwd) }), (error) => isAriError(error, "not_found"));
       assert.equal(rig.requests("session/start").length, starts, "no session was started");
       assert.equal(reader.bodies("session.replaced").length, 0);
     } finally {

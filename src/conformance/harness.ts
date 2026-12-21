@@ -159,7 +159,7 @@ export interface NativeAgent {
    * Marks the native session behind `thread` as held by another process, so
    * resuming it fails the way the provider fails a locked session. Leave it
    * out when the provider has no locked state; the report then needs a reason
-   * under `session-replaced.locked`.
+   * under `session-resume.locked`.
    */
   lockSession?(thread: Thread): Promise<void>;
   /**
@@ -177,7 +177,7 @@ export interface NativeAgent {
    * compact, inject history, rollback, unload, release, stopping a task or a
    * subagent) changed the native session, not only returned a well-shaped
    * result. Needed when the driver declares one of those; else give a reason
-   * under `session-replaced.native-history` or
+   * under `session-resume.native-history` or
    * `capability-honesty.native-effects`.
    */
   inspectSession?(thread: Thread): Promise<NativeSessionState | undefined>;

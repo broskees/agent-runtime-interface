@@ -157,13 +157,11 @@ It never adds instruction text of its own. Its runtime mode arrives in the
   the thread's `cwd` is that directory, not `policy.cwd` (Pi's
   `SessionManager.open` and `dist/main.js:772–776`). A thread without
   messages resumes as itself, because `/ari-persist` wrote its header when
-  its process stopped. Pi starts a *new* session when the file is missing;
-  the driver sees that its session id does not match the file name, stops
-  that process, starts a fresh session and emits `session.replaced` with
-  `contextLost: true`. A session id no file holds takes the same fallback
-  without starting Pi on it. Only a missing session falls back: when the file
-  is there and pi fails to open it (a damaged file, a crash, a sign-in
-  error), the error goes to the caller and no fresh session starts.
+  its process stopped. Pi can start a new session at a missing path, so
+  the driver checks the session header in its own state directory before
+  launching Pi and checks the RPC session id again after startup. A missing
+  file or mismatched id returns `not_found`. A process that reports another
+  id is closed before the thread can receive a prompt.
 - **Resume of a held thread**: a resume of a thread whose process runs
   applies its `config` at once (`set_model`, `set_thinking_level`). Pi reads
   its system prompts and MCP servers when it starts, so a new `launch` stops
@@ -209,10 +207,9 @@ The driver refuses them. It resumes only session files under its instance's
 launch instructions into the session file it opens. A handle naming a file
 anywhere else, such as a session the user's own `pi` keeps, is refused with
 `validation` before Pi starts (symbolic links followed). A bare id is looked
-up only in that directory: when no file there holds it, the driver starts a
-fresh session with `session.replaced` if the host passed `policy`, and rejects
-with `validation` otherwise, because it needs `policy.cwd` to start a new
-session. The driver lists no native sessions
+up only in that directory. A missing id returns `not_found` with a valid
+working directory. An unknown thread without `policy.cwd` fails with
+`validation` before Pi starts. The driver lists no native sessions
 (`nativeSessions` is absent).
 
 A resume with `purpose: "history"` of a thread this session does not hold

@@ -95,27 +95,23 @@ describe("no host prompts and host-chosen names", () => {
     await second.until(() => second.bodies("turn.terminal").find((body) => body.turnId === (resumedTurn as { turnId: string }).turnId), "the resumed turn to end");
   });
 
-  test("the replacement thread after a failed resume keeps that resume's launch context", async () => {
+  test("an unavailable thread never sends the resume launch context to a new thread", async () => {
     rig = await codexRig();
     const first = await rig.open();
     const thread = await first.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    const persisted = await first.session.startTurn({ threadId: thread.id, clientTurnKey: "persist", intent: "start", content: [{ type: "text", text: "Hello." }] });
+    await (await rig.nextTurn()).complete();
+    await first.until(() => first.bodies("turn.terminal").find((body) => persisted.status === "accepted" && body.turnId === persisted.turnId), "the turn to end");
     await first.session.close();
     rig.world.lock(thread.native.id!);
     const second = await rig.open();
     const launch = { appendSystemPrompt: [MARKERS.appendSystem], mcpServers: [{ name: "host-preview", transport: "http", url: "http://127.0.0.1:4555/mcp" }] };
-    const replacement = await second.session.resumeThread({ native: { handle: thread.handle! }, policy: policy(rig.cwd), launch });
-    assert.notEqual(replacement.native.id, thread.native.id);
-    await second.until(() => second.bodies("session.replaced")[0], "session.replaced");
-    const start = rig.requests("thread/start").at(-1)!;
-    assert.match(String(start["developerInstructions"]), new RegExp(MARKERS.appendSystem));
-    assert.deepEqual(Object.keys(start["config"] as object), ["mcp_servers.host-preview"]);
-    const started = await second.session.startTurn({ threadId: replacement.id, clientTurnKey: "after", intent: "start", content: [{ type: "text", text: "Go on." }] });
-    const turn = await rig.nextTurn();
-    assert.equal(turn.nativeThreadId, replacement.native.id);
-    assert.deepEqual(turn.settings.mcpServers, ["host-preview"]);
+    const before = rig.requests("thread/start").length;
+    await assert.rejects(second.session.resumeThread({ native: { handle: thread.handle! }, policy: policy(rig.cwd), launch }), (error) => isAriError(error, "invalid_state"));
+    await assert.rejects(second.session.resumeThread({ native: { handle: "019a0000-0000-7000-8000-0000deadbeef" }, policy: policy(rig.cwd), launch }), (error) => isAriError(error, "not_found"));
+    assert.equal(rig.requests("thread/start").length, before);
+    assert.equal(second.bodies("session.replaced").length, 0);
     assert.equal(rig.requests("thread/archive").length, 0);
-    await turn.complete();
-    await second.until(() => second.bodies("turn.terminal").find((body) => body.turnId === (started as { turnId: string }).turnId), "the turn to end");
   });
 
   test("a fork gets the source's launch MCP servers in thread/fork, with no archive round trip", async () => {
@@ -176,6 +172,9 @@ describe("no host prompts and host-chosen names", () => {
     const launch = { mcpServers: [{ name: "host-preview", transport: "http", url: "http://127.0.0.1:4555/mcp", headers: { Authorization: "Bearer t" } }] };
     const thread = await first.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
     assert.deepEqual(rig.requests("thread/start").at(-1)!["config"], { "mcp_servers.host-preview": { url: "http://127.0.0.1:4555/mcp", http_headers: { Authorization: "Bearer t" } } });
+    const persisted = await first.session.startTurn({ threadId: thread.id, clientTurnKey: "persist", intent: "start", content: [{ type: "text", text: "Hello." }] });
+    await (await rig.nextTurn()).complete();
+    await first.until(() => first.bodies("turn.terminal").find((body) => persisted.status === "accepted" && body.turnId === persisted.turnId), "the turn to end");
     await first.session.close();
 
     const second = await rig.open();

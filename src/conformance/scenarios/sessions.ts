@@ -3,7 +3,7 @@
 
 import { toCallError } from "../../errors.ts";
 import type { NativeRef } from "../../generated/common.ts";
-import type { AriEvent, SessionReplacedBody } from "../../generated/events.ts";
+import type { AriEvent } from "../../generated/events.ts";
 import type { ResumeThreadInput } from "../../generated/session.ts";
 import type { Thread } from "../../generated/thread.ts";
 import type { CreatedInstance, OpenedSession, ScenarioContext } from "../context.ts";
@@ -60,49 +60,34 @@ export function inspectOrReason(context: ScenarioContext, rig: HarnessRig<unknow
   context.fail(`${what} cannot be checked: the native agent has no inspectSession; add it to the harness, or give a reason under ${key}`);
 }
 
-async function expectReplaced(
+async function expectUnavailable(
   context: ScenarioContext,
-  rig: HarnessRig<unknown>,
-  inspect: InspectSession | undefined,
   created: CreatedInstance,
   native: ResumeThreadInput["native"],
   cwd: string,
-  previousIds: ReadonlyArray<string | null | undefined>,
-  what: string,
+  what: "locked" | "missing",
 ): Promise<void> {
   const opened = await context.openSession(created);
   const policy = context.policy(opened.capabilities(), cwd);
-  let thread: Thread;
+  const expected = what === "missing" ? "not_found" : "invalid_state";
+  let thread: Thread | undefined;
   try {
     thread = await context.wait(opened.session.resumeThread({ native, policy }), `resumeThread of a ${what} native session`);
   } catch (error) {
-    context.fail(
-      `resumeThread of a ${what} native session rejected (${describeError(error)}) instead of falling back to a fresh native session and emitting session.replaced with contextLost: true`,
-    );
+    if (toCallError(error)?.code !== expected) context.fail(`expected ${expected} for a ${what} native session, got ${describeError(error)}`);
   }
-  const replaced = await context.until(
-    () => opened.events.find((event) => event.body.type === "session.replaced"),
-    `session.replaced after resuming a ${what} native session (the driver returned thread ${thread.id})`,
-  );
-  const body = replaced.body as SessionReplacedBody;
-  context.check(body.contextLost === true, `session.replaced after resuming a ${what} native session has contextLost ${brief(body.contextLost)}; the old context is gone, so it must be true`);
-  if (body.previousNativeId !== undefined) {
-    context.check(previousIds.includes(body.previousNativeId), `session.replaced names previousNativeId ${brief(body.previousNativeId)}; the host asked to resume ${brief(previousIds.filter((id) => id))}`);
-  }
-  const asked = "id" in native ? native.id : null;
-  context.check(asked === null || thread.native.id !== asked, `the fresh thread claims the ${what} native session's id ${brief(asked)}`);
-  // The event is not the result: the replacement must be a thread the host can use.
-  await checkRunsTurn(context, opened, rig, thread, `the replacement thread ${thread.id} after resuming a ${what} native session`, inspect);
+  if (thread !== undefined) context.fail(`resumeThread of a ${what} native session returned thread ${thread.id} instead of rejecting`);
   await opened.close();
+  context.check(!opened.events.find(({ body }) => body.type === "session.replaced" || body.type === "thread.upsert"), `a ${what} resume announced a replacement or thread`);
 }
 
-export const sessionReplacedScenario: Scenario = {
+export const sessionResumeScenario: Scenario = {
   id: 9,
-  key: "session-replaced",
-  title: "Resuming a locked or missing native session emits session.replaced with contextLost: true",
+  key: "session-resume",
+  title: "Resume keeps the requested conversation or rejects without creating a replacement",
   async run(context: ScenarioContext) {
     const rig = await context.rig();
-    const inspect = inspectOrReason(context, rig, "session-replaced.native-history", "the native history behind resumed and replacement threads");
+    const inspect = inspectOrReason(context, rig, "session-resume.native-history", "the native history behind the resumed thread");
     const created = await context.instance(rig);
     const first = await context.openSession(created);
     const thread = await context.createThread(first);
@@ -116,6 +101,9 @@ export const sessionReplacedScenario: Scenario = {
       "resumeThread of an available native session",
     );
     context.check(resumed.id === thread.id, `resuming thread ${thread.id} returned thread ${resumed.id}`);
+    if (thread.native.strength === "strong") {
+      context.check(resumed.native.id === thread.native.id, `resumeThread changed the strong native id of thread ${thread.id}`);
+    }
     context.check(
       normal.events.find((event) => event.body.type === "session.replaced") === undefined,
       "resuming an available native session emitted session.replaced",
@@ -131,19 +119,17 @@ export const sessionReplacedScenario: Scenario = {
     }
     await normal.close();
 
-    const previousIds = [thread.native.id, thread.handle];
     if (rig.native.lockSession === undefined) {
-      if (!context.skipCheck("session-replaced.locked", "resuming a locked native session")) {
-        context.fail("the harness's native agent has no lockSession; add it, or give a reason under session-replaced.locked");
+      if (!context.skipCheck("session-resume.locked", "resuming a locked native session")) {
+        context.fail("the harness's native agent has no lockSession; add it, or give a reason under session-resume.locked");
       }
     } else {
       await context.wait(rig.native.lockSession(thread), "the native agent to lock the session");
-      await expectReplaced(context, rig, inspect, created, resumeTarget(thread), thread.cwd, previousIds, "locked");
+      await expectUnavailable(context, created, resumeTarget(thread), thread.cwd, "locked");
     }
 
     const missing: ResumeThreadInput["native"] = rig.missingSession ?? ({ id: "ari-conformance-missing-session", strength: "strong" } satisfies NativeRef);
-    const missingIds = "handle" in missing ? [missing.handle] : [missing.id];
-    await expectReplaced(context, rig, inspect, created, missing, context.workspace.cwd, missingIds, "missing");
+    await expectUnavailable(context, created, missing, context.workspace.cwd, "missing");
   },
 };
 

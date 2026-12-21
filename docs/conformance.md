@@ -471,7 +471,7 @@ know it, none.
 | 6 | `settlement` | Nothing settles the turn (no `turn.terminal`, no `turn.upsert` with a settled status) from its start, through the tool result and a 36.5 s pause after it, until the provider completes it; then it completes. The clock is installed before the rig exists. | `runTool`, `complete` | never |
 | 7 | `steer-after-end` | A steer after the turn ended returns `prompt_required`. So does a steer that arrives after the provider ended the turn but before the driver heard (`completeHeld`): the driver steers, the provider refuses, and the host must still get `prompt_required`. The provider never sees either as a turn. | `complete`, `completeHeld` | `turns.steer` off; check `steer-after-end.race` |
 | 8 | `duplicate-always-options` | An approval with two `accept_always` options and a decline is an approval kind (not `user_input`), with no questions, keeping each native option id and an accepting or declining decision; answering with the second `accept_always` option sends that native option, not the first one with the same decision. | `requestApproval` | `approvals.command` and `approvals.fileChange` off, `requests.responseModes` without `live`, or no supervised runtime mode |
-| 9 | `session-replaced` | Resuming an available session keeps its thread, replaces nothing, and the thread runs a turn whose prompt reaches the native session that still holds the earlier history. Resuming a locked session, then a missing one, falls back to a fresh session, emits `session.replaced` with `contextLost: true`, and the replacement thread runs a turn that reaches its own native session. | `lockSession`, `inspectSession` | checks `session-replaced.locked`, `session-replaced.native-history` |
+| 9 | `session-resume` | Resuming an available session keeps its thread, replaces nothing, and the thread runs a turn whose prompt reaches the native session that still holds the earlier history. With a policy, locked and missing sessions reject with `invalid_state` and `not_found` respectively. Neither announces a thread or a replacement. | `lockSession`, `inspectSession` | checks `session-resume.locked`, `session-resume.native-history` |
 | 10 | `auth-states` | A stored unchecked credential is `configured` and Send works, even with the ambient account signed out; an unanswerable check is `unavailable` and Send works; an undecidable one is `unknown`; `reportRuntimeFailure` poisons only its own scope (`runtime_poison`, `unauthenticated`, the scope of the instance that failed, a short `poisonExpiresAt`, the other instance unchanged); `auth.state()` reports `unauthenticated` with `runtime_poison` right after the failure and still one second before `poisonExpiresAt`; after it, the instance reports its verdict from before the failure and Send works; inherited credentials pass through: with them in the ambient environment, the instance's `environment` and the process environment, and a host policy that strips nothing, every runtime spawn and native environment holds each one; with the host's `envPolicy.stripAmbient` naming them, none reaches any spawn, argument or native environment. | `ambientAuth` arrangements, `managedProfile` secrets, `inheritedCredentials` | `Instance.auth` left out; checks `auth-states.configured`, `.unavailable`, `.unknown`, `.poison`, `.inherited-credentials` |
 | 11 | `symlinked-workspace` | A thread created in the real path reports that path as its cwd, and its tool paths lie inside it. A thread created through the symbolic link has the same id and cwd, and every event the same ids and paths. | `workspace().symlinkedCwd` | `symlinked-workspace` |
 | 12 | `side-effect-free-probe` | `probe()` and `probe({ deep: true })` return valid results that report the agent `installed`, call no `secrets.set`, `secrets.delete`, `callbacks.register`, `coordination.acquire` or `hostTools.*`, spawn only the probe executables, and create, change or remove no file under the instance's paths at any moment while they run. | `watchInstanceFiles`, `probeExecutables` | check `side-effect-free-probe.files` |
@@ -599,8 +599,8 @@ The same rule covers checks inside a scenario. A check the harness cannot
 support (a missing `lockSession`, `completeHeld`, `inspectSession`,
 `activity` or `watchInstanceFiles`, an auth state it cannot arrange) fails the scenario
 unless `notApplicable` has a reason under the check's key. The check keys are
-`turn-failed.usage_limit`, `steer-after-end.race`, `session-replaced.locked`,
-`session-replaced.native-history`, `auth-states.configured`,
+`turn-failed.usage_limit`, `steer-after-end.race`, `session-resume.locked`,
+`session-resume.native-history`, `auth-states.configured`,
 `auth-states.unavailable`, `auth-states.unknown`, `auth-states.poison`,
 `auth-states.inherited-credentials`, `side-effect-free-probe.files`,
 `idempotent-responses.full-access` (for a native agent that sends no
@@ -678,7 +678,7 @@ driver is a complete stdio driver for a small agent protocol (newline-delimited
 JSON-RPC 2.0, described at the top of `src/conformance/reference/protocol.ts`).
 It shows the patterns the scenarios check: ids derived from native ids only,
 settlement only on the agent's `turn_ended` or on process exit, `prompt_required`
-for a late steer, native option ids with their real reach, `session.replaced`
+for a late steer, native option ids with their real reach, rejection
 on a locked or missing session, five auth states with a 30-second runtime
 poison per scope, a probe that only runs `--version`, forks into another
 directory, an unloaded thread that `resumeThread` loads again, and

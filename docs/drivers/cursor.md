@@ -135,14 +135,9 @@ loading the driver or the SDK.
     instructions into the next prompt, which Cursor keeps in that agent's
     conversation. `Agent.resume` only reads the agent's row, so the driver
     uses it to tell such an agent from a missing one.
-  - **A missing agent.** An agent the store does not hold for that directory
-    fails with the SDK's `AgentNotFoundError`; with a `policy` the driver then
-    creates a fresh agent and emits `session.replaced` with `contextLost:
-    true`. For a thread the session holds, the fresh agent's first prompt
-    carries every host instruction the thread was given, each once: its
-    creation `launch` and `context`, each resume's `launch`, and this one's.
-    None of them reached the new conversation, whether or not the lost one
-    had them.
+  - **A missing agent.** The driver maps the SDK's `AgentNotFoundError`
+    to `not_found`, including when reopening a released or unloaded agent.
+    It creates no agent and emits no `session.replaced` event.
   - **A thread the session holds.** A resume's `launch` instructions go at the
     top of the next prompt; its MCP servers join the thread's (a name given
     again takes the new definition) and go with every later run; its
@@ -304,8 +299,7 @@ which it records by id in `<stateDir>/cursor-created-agents.json`, because
 Cursor keeps the host's launch instructions in the conversation of the agent
 it runs. `resumeThread` of any other agent rejects with `validation` after
 `Agent.resume` has only read the agent's record, and runs nothing. An agent
-Cursor's store does not have is replaced by a fresh one with
-`session.replaced` (`contextLost: true`). The driver lists no native sessions
+missing from Cursor's store causes `not_found`. The driver lists no native sessions
 (`nativeSessions` is absent).
 
 ## Capabilities
@@ -458,11 +452,10 @@ which imports each `*.suite.ts` file of `test/drivers/cursor/`:
   and a restart; a run of another session never expired, in either order
   (the creating handle's turn while a resumed handle's forced send is still
   before Cursor's reservation); distinct run ids for turns started at once;
-  policy and launch changes on resume, applied or refused; a replacement's
-  first prompt with every instruction once; agents the instance did not
-  create refused; the state-directory lock file.
+  policy and launch changes on resume, refusal of missing and foreign
+  agents, and the state-directory lock file.
 - `real-sdk.suite.ts`: the driver against the real SDK, offline: threads
-  created, resumed and replaced, with every outbound connection refused.
+  created and resumed, missing agents rejected, with every outbound connection refused.
 - `sdk-types.suite.ts`: the driver's SDK types against `@cursor/sdk` 1.4.2.
 - `subagents.suite.ts`: subagent transcripts. It folds a captured run of
   composer-2.5 that spawned two subagents at once

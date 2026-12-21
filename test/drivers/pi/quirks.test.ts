@@ -170,7 +170,7 @@ test("a resume pi fails for a reason other than a missing session file returns t
   const second = await opened.open();
   const spawns = opened.host.spawns.length;
   await assert.rejects(second.session.resumeThread({ native: { handle: thread.handle! }, policy: policy(opened.cwd) }), (error: unknown) => toCallError(error) !== undefined);
-  assert.equal(opened.host.spawns.length, spawns + 1, "only the failed resume started pi; no fresh session");
+  assert.equal(opened.host.spawns.length, spawns, "an invalid session header must never reach Pi");
   assert.ok(!second.events.some((event) => event.body.type === "session.replaced"));
 });
 
@@ -191,12 +191,8 @@ test("persistSession: false runs pi with --no-session: Pi writes no session file
   assert.equal(first.session.canRelease(), false, "a release would end the ephemeral thread's only copy");
   const snapshot = await first.session.readSnapshot!(thread.id);
   assert.equal(snapshot.turns.length, 1, "the live thread still reads back");
-  // Another session finds no file for it: the resume says the context is lost.
   const second = await opened.open();
-  const replaced = await second.session.resumeThread({ native: { id: thread.native.id!, strength: "strong" }, policy: policy(opened.cwd) });
-  assert.notEqual(replaced.native.id, thread.native.id);
-  const notice = await opened.until(second.events, (event) => (event.body.type === "session.replaced" ? event.body : undefined), "session.replaced");
-  assert.equal(notice.contextLost, true);
+  await assert.rejects(second.session.resumeThread({ native: { id: thread.native.id!, strength: "strong" }, policy: policy(opened.cwd) }), (error) => isAriError(error, "not_found"));
 });
 
 test("a resume of a thread the session holds applies its config, restarts pi on the session file for a new launch, and refuses a runtime mode pi cannot switch", async () => {
@@ -446,28 +442,24 @@ test("a resume by bare session id gives Pi the session's file, so it works from 
   await simpleTurn(opened, second, resumed.id, "Back from elsewhere.");
   assert.deepEqual((await opened.inspect(resumed))?.prompts, ["Made here.", "Back from elsewhere."]);
 
-  // An id no session file holds never reaches Pi: the driver starts a fresh session and says the old one is gone.
+  // An unknown id must never reach Pi.
   const unknownId = "00000000-0000-4000-8000-00000000eeee";
   const spawnsBefore = opened.host.spawns.length;
   const eventsBefore = second.events.length;
   const documented = fs.readFileSync(new URL("../../../docs/drivers/pi.md", import.meta.url), "utf8");
-  const documentedCode = /if the host passed `policy`, and rejects\s+with `([^`]+)` otherwise/.exec(documented)?.[1];
+  assert.match(documented, /unknown thread without `policy.cwd` fails with\s+`validation`/);
   await assert.rejects(second.session.resumeThread({ native: { id: unknownId, strength: "strong" } }), (error: unknown) => {
     const callError = toCallError(error);
     assert.ok(callError);
     assert.equal(callError.code, "validation");
-    assert.equal(callError.code, documentedCode, "the Pi docs name the error a caller receives");
     assert.ok(callError.code === "validation" && callError.issues?.some((issue) => issue.path?.join(".") === "policy.cwd"));
     return true;
   });
   assert.equal(opened.host.spawns.length, spawnsBefore, "a validation error never starts Pi");
   assert.equal(second.events.length, eventsBefore, "no replacement is announced without a policy");
-  const fresh = await second.session.resumeThread({ native: { id: unknownId, strength: "strong" }, policy: policy(opened.otherCwd) });
-  assert.notEqual(fresh.native.id, unknownId);
-  const replaced = second.events.find((event) => event.body.type === "session.replaced");
-  assert.equal((replaced?.body as { previousNativeId?: string } | undefined)?.previousNativeId, unknownId);
-  assert.equal((replaced?.body as { contextLost?: boolean } | undefined)?.contextLost, true);
-  for (const spawned of opened.host.spawns.slice(spawnsBefore)) assert.ok(!(spawned.args ?? []).includes(unknownId), `pi was started with ${JSON.stringify(spawned.args)}`);
+  await assert.rejects(second.session.resumeThread({ native: { id: unknownId, strength: "strong" }, policy: policy(opened.otherCwd) }), (error) => isAriError(error, "not_found"));
+  assert.equal(opened.host.spawns.length, spawnsBefore);
+  assert.equal(second.events.length, eventsBefore);
 });
 
 test("a prompt reaches Pi as its text and images, and Pi records a text block followed by the images", async () => {
@@ -526,7 +518,7 @@ test("after release, the first turn of a thread Pi has not written yet runs on t
   assert.deepEqual((await opened.inspect(thread))?.prompts, ["After release."]);
 });
 
-test("when a thread's session file is gone, pi starting a new session there is an error, not a new thread", async () => {
+test("a parked thread whose session file disappeared rejects before restarting Pi", async () => {
   const opened = await rig();
   const session = await opened.open();
   const thread = await session.session.createThread({ cwd: opened.cwd, policy: policy(opened.cwd) });
@@ -544,7 +536,7 @@ test("when a thread's session file is gone, pi starting a new session there is a
   assert.deepEqual(
     later.filter((event) => event.body.type === "thread.upsert" || event.body.type === "turn.upsert"),
     [],
-    "no thread or turn was announced for the session pi started instead",
+    "no thread or turn was announced after the file disappeared",
   );
   assert.equal(fs.existsSync(thread.handle!), false, "pi wrote nothing at the thread's path");
 });
@@ -555,29 +547,12 @@ test("resuming a session file that does not exist never returns another session 
   const missingId = "00000000-0000-4000-8000-00000000ffff";
   const handle = path.join(opened.host.paths.stateDir, "sessions", `2026-11-23T00-00-00-000Z_${missingId}.jsonl`);
 
-  // Without a policy the driver has no directory to start a fresh session in, so it starts nothing.
   const spawnsBefore = opened.host.spawns.length;
   await assert.rejects(session.session.resumeThread({ native: { handle } }), (error: unknown) => isAriError(error, "validation"));
   assert.equal(opened.host.spawns.length, spawnsBefore);
-  // With one, the driver starts a fresh session and says the old context is gone.
-  const fresh = await session.session.resumeThread({ native: { handle }, policy: policy(opened.cwd) });
-  assert.notEqual(fresh.native.id, missingId);
-  const replaced = session.events.find((event) => event.body.type === "session.replaced");
-  assert.equal((replaced?.body as { previousNativeId?: string } | undefined)?.previousNativeId, handle);
-  assert.equal((replaced?.body as { contextLost?: boolean } | undefined)?.contextLost, true);
-  assert.equal(replaced?.threadId, fresh.id);
-  assert.notEqual(fresh.handle, handle);
-
-  // The first turn of the returned thread settles on it.
-  const started = await session.session.startTurn({ threadId: fresh.id, clientTurnKey: "fresh", intent: "start", content: [{ type: "text", text: "Fresh start." }] });
-  assert.equal(started.status, "accepted");
-  if (started.status !== "accepted") return;
-  const native = await opened.nextTurn();
-  await native.complete();
-  const terminal = await opened.terminal(session.events, started.turnId);
-  assert.equal(terminal.status, "completed");
-  assert.equal(session.events.find((event) => event.body.type === "turn.terminal" && event.body.turnId === started.turnId)?.threadId, fresh.id);
-  assert.equal(storedLines(fresh.handle!)[0]?.id, fresh.native.id);
+  await assert.rejects(session.session.resumeThread({ native: { handle }, policy: policy(opened.cwd) }), (error) => isAriError(error, "not_found"));
+  assert.equal(opened.host.spawns.length, spawnsBefore);
+  assert.ok(!session.events.some(({ body }) => body.type === "session.replaced" || body.type === "thread.upsert"));
   assert.equal(fs.existsSync(handle), false, "nothing was written at the missing path");
 });
 

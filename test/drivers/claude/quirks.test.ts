@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, test } from "node:test";
+import { isAriError } from "../../../src/index.ts";
 import type { Request } from "../../../src/generated/request.ts";
 import { CLAUDE_CAPABILITIES, CLAUDE_EXTENSIONS, subagentIdFor } from "../../../src/drivers/claude/index.ts";
 import { ClaudeHookEventSchema, ClaudeRewindResultSchema } from "../../../src/generated/extensions/claude.ts";
@@ -365,7 +366,7 @@ describe("claude driver quirks", () => {
     }
   });
 
-  test("a resume Claude Code fails for a reason other than a held or missing session returns the error and starts no fresh session; a held session is still replaced", async () => {
+  test("Claude rejects failed, held and missing resumes without starting a new conversation", async () => {
     const rig = await openClaudeRig();
     try {
       const thread = await rig.thread();
@@ -389,12 +390,17 @@ describe("claude driver quirks", () => {
       assert.equal(rig.world.queries.length, queries + 1, "only the failed resume ran; no fresh session started");
       assert.equal(other.log.filter((event) => event.body.type === "session.replaced").length, 0);
 
-      // A session another process holds is still replaced, and the event says why.
       rig.world.locked.add(thread.handle!);
-      const replaced = await other.session.resumeThread({ native: { handle: thread.handle! }, policy: rig.policy() });
-      assert.notEqual(replaced.native.id, thread.native.id);
-      const notice = await until(() => other.log.find((event) => event.body.type === "session.replaced"), "session.replaced");
-      assert.ok(notice.body.type === "session.replaced" && /session_held_by_background/.test(notice.body.reason ?? ""), JSON.stringify(notice.body));
+      await assert.rejects(other.session.resumeThread({ native: { handle: thread.handle! }, policy: rig.policy() }), (error) => isAriError(error, "invalid_state"));
+      assert.equal(rig.world.queries.length, queries + 2, "only the held resume ran");
+      // A thread already known from a history read must report the same writer lock.
+      const history = await other.session.resumeThread({ native: { handle: thread.handle! }, purpose: "history", policy: rig.policy() });
+      assert.equal(history.id, thread.id);
+      await assert.rejects(other.session.resumeThread({ native: { handle: thread.handle! }, policy: rig.policy() }), (error) => isAriError(error, "invalid_state"));
+      const before = rig.world.queries.length;
+      await assert.rejects(other.session.resumeThread({ native: { handle: "missing" }, policy: rig.policy() }), (error) => isAriError(error, "not_found"));
+      assert.equal(rig.world.queries.length, before);
+      assert.ok(!other.log.find(({ body }) => body.type === "session.replaced" || (body.type === "thread.upsert" && body.thread.id !== thread.id)));
     } finally {
       await rig.cleanup();
     }

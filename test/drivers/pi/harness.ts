@@ -230,7 +230,7 @@ export function piHarness(options: PiHarnessOptions = {}): PiHarness {
     root: created.root,
     cleanup: created.cleanup,
     notApplicable: {
-      "session-replaced.locked": "Pi does not lock session files: two pi processes can open the same session (Pi 1.6.0 SessionManager has no lock), so there is no locked state to resume",
+      "session-resume.locked": "Pi does not lock session files: two pi processes can open the same session (Pi 1.6.0 SessionManager has no lock), so there is no locked state to resume",
     },
     workspace: async (): Promise<ConformanceWorkspace> => created.workspace,
     async setup(request): Promise<HarnessRig<PiConfig>> {

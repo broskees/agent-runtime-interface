@@ -394,10 +394,8 @@ own `codex` started and every thread `nativeSessions.list` returns.
 supplied: its launch instructions as `developerInstructions`, and its MCP
 servers, under the names `hostTools.mcpServerFor` and the host's launch gave,
 as the request's `mcp_servers.<name>` config overrides. The driver writes
-nothing to Codex's config files. A thread Codex has no rollout for, or one
-another process holds open for writing, is replaced by a fresh thread with
-`session.replaced` (`contextLost: true`) when the host passed `policy`;
-without `policy` the error is returned.
+nothing to Codex's config files. A thread with no rollout returns `not_found`.
+Another active writer causes `invalid_state` (`session_locked`).
 
 A resume of a thread this session has loaded sends no `thread/resume`:
 Codex ignores a loaded thread's overrides (`thread_processor.rs:4900–4955`).
@@ -473,9 +471,8 @@ add it earlier:
 
 So the host passes its tools for a new or forked thread in
 `launch.mcpServers`, under names it chooses. A fork gets its source's launch
-servers in `thread/fork`. When a resume fails because the thread is missing
-or held by another process, the replacement thread gets that resume's
-`LaunchContext`. The driver writes no file.
+servers in `thread/fork`. A failed resume never forwards its `LaunchContext`
+to a new thread. The driver writes no file.
 
 ## Regenerating the protocol client
 

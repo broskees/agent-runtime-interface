@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, test } from "node:test";
+import { isAriError } from "../../../src/index.ts";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { CLAUDE_CAPABILITIES } from "../../../src/drivers/claude/index.ts";
 import { FakeClaudeWorld } from "./fake-sdk.ts";
@@ -141,12 +142,11 @@ describe("claude driver: host instructions and host-chosen names", () => {
       assert.equal(queryOptions(rig).length, 2);
       await running.native.complete();
       await rig.terminal(running.turnId);
-      // A thread with no transcript yet starts its session again under the same id, with the new append.
+      // No transcript exists yet. Keep the original query usable and never restart it as new.
       const fresh = await rig.thread({ launch: { appendSystemPrompt: [MARKERS.appendSystemPrompt] } });
-      await rig.session.resumeThread({ native: { handle: fresh.handle! }, launch: { appendSystemPrompt: [MARKERS.resumeAppend] } });
-      const restarted = queryOptions(rig).at(-1)!;
-      assert.equal(queryOptions(rig).length, 4);
-      assert.deepEqual([restarted.sessionId, restarted.resume, append(restarted)], [fresh.handle, undefined, MARKERS.resumeAppend]);
+      await assert.rejects(rig.session.resumeThread({ native: { handle: fresh.handle! }, launch: { appendSystemPrompt: [MARKERS.resumeAppend] } }), (error) => isAriError(error, "invalid_state"));
+      assert.equal(queryOptions(rig).length, 3);
+      assert.equal(append(queryOptions(rig).at(-1)!), MARKERS.appendSystemPrompt);
       await rig.simpleTurn(fresh.id, "First words.");
     } finally {
       await rig.cleanup();

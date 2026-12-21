@@ -327,41 +327,11 @@ export class PiSession implements Session {
     const cwd = policy.cwd !== "" ? policy.cwd : (known?.thread.cwd ?? "");
     if (cwd === "") throw callErrors.validation([{ message: "resuming a Pi session this session does not know needs policy.cwd", path: ["policy", "cwd"] }]);
     const launch = this.#launchFor(cwd, policy, input.config, input.launch, undefined);
-    // A handle's file name carries its session id; a bare id was matched by its file's header.
-    const expectedId = "handle" in input.native ? sessionIdInFileName(input.native.handle) : input.native.id;
-    let failure: string | undefined = sessionFile === undefined ? `no session file in ${this.#sessionsDirectory()} holds session ${target}` : undefined;
-    if (sessionFile !== undefined) {
-      try {
-        const started = await this.#start(launch, ["--session", sessionFile]);
-        if (expectedId === undefined || started.sessionId === expectedId) {
-          const thread = await this.#register(started, policy, launch, {});
-          return { ...thread.thread, appliedConfig: started.applied };
-        }
-        // Pi starts a new session at a missing path instead of failing: that is not the one asked for.
-        await started.process.close();
-        failure = `the session file ${sessionFile} does not exist`;
-      } catch (error) {
-        // The file is there and pi could not open it: that is no missing session, so the error goes to the caller.
-        throw toCallError(error) !== undefined ? error : commandError(error, "native session");
-      }
-    }
-    if (input.policy === undefined) throw callErrors.notFound({ resource: "Pi session", id: target });
-
-    // The session file is missing: fall back to a fresh session, and say so, because the old context is gone.
-    const fresh = await this.#start(launch, []);
-    const threadId = threadIdFor(fresh.sessionId);
-    this.#emit(
-      {
-        type: "session.replaced",
-        previousNativeId: target,
-        reason: `Pi could not resume the session: ${failure ?? "it is missing"}.`,
-        contextLost: true,
-        showRuntimeNote: true,
-      },
-      { threadId },
-    );
-    const thread = await this.#register(fresh, policy, launch, {});
-    return { ...thread.thread, appliedConfig: fresh.applied };
+    if (sessionFile === undefined) throw callErrors.notFound({ resource: "Pi session", id: target });
+    const expectedId = known?.thread.native.id ?? (isSessionPath(target) ? sessionIdInFileName(target) : target);
+    const started = await this.#resumeProcess(launch, sessionFile, expectedId);
+    const thread = await this.#register(started, policy, launch, {});
+    return { ...thread.thread, appliedConfig: started.applied };
   }
 
   /**
@@ -706,6 +676,19 @@ export class PiSession implements Session {
     };
   }
 
+  // Pi opens a new session for a missing path. Check the driver-owned file
+  // first, then verify the RPC identity in case the file changed during startup.
+  async #resumeProcess(launch: Launch, file: string, expectedId: string | undefined): Promise<Started> {
+    const id = await sessionHeaderId(await import("node:fs/promises"), file);
+    if (!id || (expectedId !== undefined && id !== expectedId)) throw callErrors.notFound({ resource: "Pi session", id: expectedId ?? file });
+    const started = await this.#start(launch, ["--session", file]).catch((error: unknown) => {
+      throw commandError(error, "native session");
+    });
+    if (started.sessionId === id) return started;
+    await started.process.close();
+    throw callErrors.notFound({ resource: "Pi session", id });
+  }
+
   /** Starts `pi --mode rpc` for a launch and waits for its handshake: the bridge's status and `get_state`. */
   async #start(launch: Launch, sessionArgs: readonly string[]): Promise<Started> {
     const { host, executable, bridgeFile, environment, apiKey } = this.#context;
@@ -836,12 +819,7 @@ export class PiSession implements Session {
     if (handle === undefined) throw callErrors.invalidState("no_session_file", `Thread ${thread.thread.id} is ephemeral (persistSession: false): Pi kept it in memory only, and its process has ended, so it cannot be recovered`);
     const nativeId = thread.thread.native.id;
     thread.starting = (async () => {
-      const started = await this.#start(thread.launch, ["--session", handle]);
-      if (started.sessionId !== nativeId) {
-        // Pi started a new session at a path with no file. Registering it would send this thread's events to another thread.
-        await started.process.close();
-        throw callErrors.notFound({ resource: "Pi session", id: nativeId ?? handle, message: `Pi no longer has session ${String(nativeId)} at ${handle}; it would have started session ${started.sessionId} there instead` });
-      }
+      const started = await this.#resumeProcess(thread.launch, handle, nativeId ?? undefined);
       await this.#register(started, thread.policy, thread.launch, {});
       return started.process;
     })();

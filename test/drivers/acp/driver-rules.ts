@@ -355,48 +355,39 @@ export function driverRuleTests<Config>(profile: DriverProfile<Config>): void {
   });
 
   for (const systemPrompt of [true, false]) {
-    test(`${kind}: on resume, the host's launch instructions reach the agent through the channels the driver lists, for a resumed session and for the fresh one that replaces a missing session (agent ${systemPrompt ? "takes" : "does not take"} a system prompt)`, async () => {
+    test(`${kind}: on resume, the host's launch instructions reach the agent through the channels the driver lists, only for the resumed session (agent ${systemPrompt ? "takes" : "does not take"} a system prompt)`, async () => {
       const rig = await openRig(rigOptions(profile, systemPrompt ? ["--system-prompt"] : []));
       try {
         const first = await rig.open();
         const kept = await first.session.createThread({ cwd: rig.cwd, policy: rig.policy() });
         await first.session.close();
-        // The agent has no session `lost` (resource_not_found), so resuming it starts a fresh session.
         const lost = "ari-missing-session";
         const { session, waitFor } = await rig.open({ launch: { appendSystemPrompt: ["ARI_RESUME_SYSTEM"], developerPrompt: ["ARI_RESUME_DEVELOPER"] } });
         const resumed = await session.resumeThread({ native: { handle: kept.handle! }, policy: rig.policy() });
-        const replaced = await session.resumeThread({ native: { handle: lost }, policy: rig.policy() });
+        await assert.rejects(session.resumeThread({ native: { handle: lost }, policy: rig.policy() }), (error) => isAriError(error, "not_found"));
         assert.equal(resumed.native.id, kept.native.id);
-        assert.notEqual(replaced.native.id, lost, "a fresh session replaced the missing one");
-        for (const thread of [resumed, replaced]) {
-          for (const text of ["Begin.", "Again."]) {
-            const started = await session.startTurn({ threadId: thread.id, clientTurnKey: `${thread.id}:${text}`, intent: "start", content: [{ type: "text", text }] });
-            assert.equal(started.status, "accepted");
-            const native = await rig.nextTurn();
-            await native.complete();
-            await waitFor((event) => event.body.type === "turn.terminal" && started.status === "accepted" && event.body.turnId === started.turnId, `turn.terminal of "${text}"`);
-          }
+        for (const text of ["Begin.", "Again."]) {
+          const started = await session.startTurn({ threadId: resumed.id, clientTurnKey: `${resumed.id}:${text}`, intent: "start", content: [{ type: "text", text }] });
+          assert.equal(started.status, "accepted");
+          const native = await rig.nextTurn();
+          await native.complete();
+          await waitFor((event) => event.body.type === "turn.terminal" && started.status === "accepted" && event.body.turnId === started.turnId, `turn.terminal of "${text}"`);
         }
         const sent = rig.harness.frames.filter((frame) => frame.from === "client").map((frame) => frame.message as { method?: string; params?: { [key: string]: unknown } });
         const reopened = sent.find((message) => (message.method === "session/resume" || message.method === "session/load") && message.params?.["sessionId"] === kept.native.id)!.params!;
-        const fresh = sent.filter((message) => message.method === "session/new").at(-1)!.params!;
-        for (const [nativeId, opening] of [
-          [resumed.native.id, reopened],
-          [replaced.native.id, fresh],
-        ] as const) {
-          const prompts = sent.filter((message) => message.method === "session/prompt" && message.params?.["sessionId"] === nativeId).map((message) => JSON.stringify(message.params?.["prompt"]));
-          assert.equal(prompts.length, 2);
-          if (systemPrompt) {
-            assert.match(JSON.stringify(opening["systemPrompt"]), /ARI_RESUME_SYSTEM/, "system: on the request that opens the session");
-            assert.doesNotMatch(prompts[0]!, /ARI_RESUME_SYSTEM/);
-          } else {
-            assert.equal(opening["systemPrompt"], undefined);
-            assert.match(prompts[0]!, /ARI_RESUME_SYSTEM/, "first_user_message: in the first prompt");
-          }
-          assert.match(prompts[0]!, /ARI_RESUME_DEVELOPER/, "first_user_message: in the first prompt");
-          assert.match(prompts[0]!, /Begin\./);
-          assert.doesNotMatch(prompts[1]!, /ARI_RESUME_/, "only the first prompt carries the instructions");
+        assert.equal(sent.filter((message) => message.method === "session/new").length, 1, "only the explicit create opened a new session");
+        const prompts = sent.filter((message) => message.method === "session/prompt" && message.params?.["sessionId"] === resumed.native.id).map((message) => JSON.stringify(message.params?.["prompt"]));
+        assert.equal(prompts.length, 2);
+        if (systemPrompt) {
+          assert.match(JSON.stringify(reopened["systemPrompt"]), /ARI_RESUME_SYSTEM/, "system: on the request that opens the session");
+          assert.doesNotMatch(prompts[0]!, /ARI_RESUME_SYSTEM/);
+        } else {
+          assert.equal(reopened["systemPrompt"], undefined);
+          assert.match(prompts[0]!, /ARI_RESUME_SYSTEM/, "first_user_message: in the first prompt");
         }
+        assert.match(prompts[0]!, /ARI_RESUME_DEVELOPER/, "first_user_message: in the first prompt");
+        assert.match(prompts[0]!, /Begin\./);
+        assert.doesNotMatch(prompts[1]!, /ARI_RESUME_/, "only the first prompt carries the instructions");
       } finally {
         await rig.cleanup();
       }

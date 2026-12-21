@@ -304,15 +304,12 @@ exist for it.
 ## Threads
 
 - `createThread` starts the thread's query at once (`threads.createEmpty`).
-- `resumeThread` checks the session with `getSessionInfo`. A missing session,
-  or one Claude Code refuses to resume (`startup_failure_reason`
-  `session_held_by_background`), is replaced by a fresh session in the
-  policy's directory, with `session.replaced` (`contextLost: true`). Claude
-  Code writes a transcript only once a session holds a message, so a thread
-  that never ran a turn cannot be resumed and is replaced too. Any other
-  failure to start the resumed query (a crash, a timeout, an API error) goes
-  to the caller, and no fresh session starts. A resume replays the stored
-  turns as events unless `quiet`.
+- `resumeThread` checks the session with `getSessionInfo`. A missing transcript
+  returns `not_found`. Claude Code writes it only after the first message.
+  A background writer (`session_held_by_background`) causes `invalid_state`.
+  If new instructions require relaunching a live query and there is no
+  transcript to resume, the driver rejects the change and keeps the query.
+  A successful resume replays the stored turns as events unless `quiet`.
 - A resume of a live thread applies a new `model` and `effort` to the running
   query with `setModel` and `applyFlagSettings`, and a new policy's
   permission mode with `setPermissionMode`; `appliedConfig` reports only
@@ -353,11 +350,8 @@ resumes it with `query({ options: { resume } })`, carrying only the
 LaunchContext the host passed: its instructions as the system prompt's
 `append` (not recorded in the transcript) and its MCP servers through
 `Query.setMcpServers` under the names the host chose. Nothing is written to
-Claude Code's settings or other files. A session Claude Code has no record of,
-or refuses to resume because another process holds it, is replaced by a fresh
-session with `session.replaced` (`contextLost: true`) when the host passed
-`policy`, and rejects with `not_found` otherwise. Any other error is
-returned.
+Claude Code's settings or other files. Missing or held sessions reject
+even when the host supplies a policy.
 
 ## Capabilities against the proposal's §1.2 Claude column
 

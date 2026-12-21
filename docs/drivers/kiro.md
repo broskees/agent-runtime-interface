@@ -128,8 +128,7 @@ The Kiro driver is the ACP base driver with the `kiro-cli acp` launch, so it
 resumes the way [the `acp`
 driver](acp.md#resuming-conversations-ari-did-not-create) does: it asks the
 agent for any session id the host names, with only the host's LaunchContext,
-replaces a session the agent reports missing with a fresh one and
-`session.replaced`, and returns any other error. It lists no native sessions.
+and returns `not_found` for a missing session. It lists no native sessions.
 
 ## Capabilities
 

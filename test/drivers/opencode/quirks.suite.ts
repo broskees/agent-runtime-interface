@@ -571,6 +571,7 @@ describe("a history resume writes nothing", () => {
       // A session OpenCode does not have is not found: a history read never replaces it.
       const sessions = rig.world.sessions.size;
       await assert.rejects(reader.session.resumeThread({ native: { handle: "ses_missing" }, purpose: "history", policy: policy(rig.cwd) }), (error: unknown) => isAriError(error, "not_found"));
+      await assert.rejects(reader.session.resumeThread({ native: { handle: "ses_missing" }, policy: policy(rig.cwd) }), (error) => isAriError(error, "not_found"));
       assert.equal(rig.world.sessions.size, sessions, "no session was created");
       assert.ok(!reader.events.some((event) => event.body.type === "session.replaced"));
     });

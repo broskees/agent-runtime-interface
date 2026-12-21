@@ -217,8 +217,7 @@ const instance = await acpDriver.create(host, {
   `user_message` item, which holds the host's content only.
   `resumeThread` does the same with its `launch`: `system` goes in the
   `systemPrompt` of `session/resume` or `session/load` (both versions take
-  one) or of the `session/new` that replaces a session the agent could not
-  open, and the rest goes at the top of the first prompt after the resume.
+  one). The rest goes at the top of the first prompt after the resume.
 - **Resume.** v2 and v1 agents that advertise it get `session/resume`; v1
   agents that only load get `session/load`, whose replayed history is not
   reported as live output. ACP v2 sends the session's current state after
@@ -226,9 +225,8 @@ const instance = await acpDriver.create(host, {
   synchronization](https://agentclientprotocol.com/protocol/v2/session-setup.md#current-state-synchronization));
   the driver applies it once the thread is registered, so work already
   `running` becomes a `provider_initiated` turn that the agent's later `idle`
-  settles. A session the agent reports missing (`resource_not_found`) is
-  replaced by a fresh one, with `session.replaced` and `contextLost: true`;
-  any other refusal goes to the caller.
+  settles. A missing session (`resource_not_found`) rejects with `not_found`.
+  Any other refusal goes to the caller.
 - **Resume of a held thread.** A resume of a session this ARI session holds
   open sends no `session/resume`: its `config` and `policy` take effect at
   once (`session/set_config_option`), and its first-prompt instructions go
@@ -313,9 +311,8 @@ session has not seen, a missing `policy.cwd` is refused with `validation`. The
 request carries only what the host supplied: the host's MCP servers under the
 names it chose, and its launch instructions (`systemPrompt` where the agent
 takes one, the rest in the thread's first prompt). When the agent reports
-the session missing (`resource_not_found`), the driver starts a fresh session
-in that directory and emits `session.replaced` with `contextLost: true`. Any
-other error goes to the caller as the agent gave it: ACP has no error for a
+the session missing (`resource_not_found`), the driver returns `not_found`.
+Other errors go to the caller as the agent gave them. ACP has no error for a
 session another process holds, so the driver cannot tell a held session from
 another failure. An agent that can neither resume nor load sessions refuses
 with `unsupported` (`acp.session/resume`). The driver lists no native

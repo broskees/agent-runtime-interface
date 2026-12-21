@@ -341,31 +341,17 @@ export class OpencodeSession implements Session {
     const link = known?.link !== undefined && known.link.endpoint.alive ? known.link : await this.#newLink(directory);
     try {
       const found = await link.runtime.getSession(target, directory);
-      if (found !== undefined && history) return this.#historyThread(found, directory, launch, link, known);
-      if (found === undefined && history) throw callErrors.notFound({ resource: "OpenCode session", id: target });
-      if (found !== undefined) {
-        const cwd = found.directory || directory || "";
-        await this.#watch(link, cwd);
-        // Without a mode the session keeps the rules it was saved with; the driver adds only the denies of other threads' entries.
-        const savedRules = policy?.mode === undefined && (known === undefined || known.history) ? await link.runtime.getRules(found.id, cwd) : undefined;
-        const thread = this.#register(found.id, cwd, policy, launch, link, {}, undefined);
-        if (savedRules !== undefined) thread.savedRules = savedRules;
-        if (known !== undefined) thread.hostRules = known.hostRules;
-        await this.#applyRules(thread, this.#context.pool.othersOn(link.endpoint, thread.thread.id));
-        await this.#giveMcpServers(thread);
-        return { ...thread.thread, appliedConfig: this.#applied(thread) };
-      }
-      if (input.policy === undefined || directory === undefined) throw callErrors.notFound({ resource: "OpenCode session", id: target });
-      // The session is gone: fall back to a fresh one, and say so.
-      await this.#watch(link, directory);
-      const created = await link.runtime.createSession({
-        directory,
-        rules: sessionRules(input.policy.mode, link.runtime.generation, [], this.#context.pool.othersOn(link.endpoint, "")),
-        ...(launch.model === undefined ? {} : { model: launch.model }),
-        ...(launch.agent === undefined ? {} : { agent: launch.agent }),
-      });
-      this.#emit({ type: "session.replaced", previousNativeId: target, reason: `OpenCode has no session ${target}; a fresh session replaces it.`, contextLost: true, showRuntimeNote: true }, { threadId: threadIdFor(created.id) });
-      const thread = this.#register(created.id, created.directory || directory, input.policy, launch, link, {}, undefined);
+      if (found === undefined) throw callErrors.notFound({ resource: "OpenCode session", id: target });
+      if (found.id !== target) throw callErrors.protocol("session identity", "OpenCode returned a different session");
+      if (history) return this.#historyThread(found, directory, launch, link, known);
+      const cwd = found.directory || directory || "";
+      await this.#watch(link, cwd);
+      // Without a mode the session keeps the rules it was saved with; the driver adds only the denies of other threads' entries.
+      const savedRules = policy?.mode === undefined && (known === undefined || known.history) ? await link.runtime.getRules(found.id, cwd) : undefined;
+      const thread = this.#register(found.id, cwd, policy, launch, link, {}, undefined);
+      if (savedRules !== undefined) thread.savedRules = savedRules;
+      if (known !== undefined) thread.hostRules = known.hostRules;
+      await this.#applyRules(thread, this.#context.pool.othersOn(link.endpoint, thread.thread.id));
       await this.#giveMcpServers(thread);
       return { ...thread.thread, appliedConfig: this.#applied(thread) };
     } catch (error) {

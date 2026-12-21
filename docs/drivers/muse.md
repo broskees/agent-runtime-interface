@@ -109,7 +109,7 @@ to the minimum: an SDK outside the range gets only the advisory. `muse
 | ARI | MSP |
 |---|---|
 | `createThread` | `hostTools.mcpServerFor(threadId)` when the host has it, then `session/start` with the driver's `sessionId`, `workspaceRoot`, `approvalMode`, `permissionProfile`, `modelId`, and `config.mcpServers` when there is a server to give |
-| `resumeThread` | `session/resume` (`excludeItems` when `quiet`, else the stored items are replayed as settled turns, the last one as Muse's `lastTurn` says), then `session/setApprovalMode`. The turn the answer names as running (`activeTurnId`) runs in ARI too, and the approvals and questions Muse re-issues right after the answer (`pendingRequests`) are its requests. A session that is missing (-32020 `sessionNotFound`) or leased by another host (-32021 `sessionInUse`) falls back to a fresh `session/start` with `session.replaced` and `contextLost: true`. On a thread this session holds loaded, a new `launch` replaces the thread's: its instructions go before the next turn's text, and new MCP servers reload the session on a new host, which is refused with `invalid_state` while a turn or request is open. A new `model` reaches Muse with `session/setModel`; a policy with another mode is refused with `unsupported` (`sessions.switchRuntimeMode`), as on a turn |
+| `resumeThread` | `session/resume` (`excludeItems` when `quiet`, else the stored items are replayed as settled turns, the last one as Muse's `lastTurn` says), then `session/setApprovalMode`. The turn the answer names as running (`activeTurnId`) runs in ARI too, and the approvals and questions Muse re-issues right after the answer (`pendingRequests`) are its requests. A session that is missing (-32020 `sessionNotFound`) or leased by another host (-32021 `sessionInUse`) rejects with `not_found` or `invalid_state`, respectively. On a thread this session holds loaded, a new `launch` replaces the thread's: its instructions go before the next turn's text, and new MCP servers reload the session on a new host, which is refused with `invalid_state` while a turn or request is open. A new `model` reaches Muse with `session/setModel`; a policy with another mode is refused with `unsupported` (`sessions.switchRuntimeMode`), as on a turn |
 | `startTurn` start | `session/setModel` when the model changes, then `turn/start` (`commandId` = turn id, `reasoningEffort` as the host gave it: the driver keeps no list of levels, and Muse takes or refuses the value) |
 | `startTurn` queue | `turn/start` with `ifBusy: "queue"`; the answer's `disposition: "queued"` names the queued turn, announced `pending` until Muse's `turn/started` |
 | `startTurn` steer | `turn/steer` with `expectedTurnId`; a steer whose turn already ended is `prompt_required`, a steer the busy session runtime refuses is sent again, and any other refusal is an error (see "Steer refusal") |
@@ -361,10 +361,8 @@ The driver resumes any stored Muse session the host names with
 seen, `policy.cwd` is required (`validation` otherwise). The host's
 LaunchContext is all it adds: the instructions go before the next turn's text,
 as above, and the MCP servers go into `session/resume` as `config.mcpServers`
-under the names the host chose. A session Muse does not have, or one another
-Muse host holds the lease on, is replaced by a fresh session with
-`session.replaced` (`contextLost: true`) when the host passed `policy`;
-otherwise the error is returned. The driver lists no native sessions
+under the names the host chose. A missing session returns `not_found` and
+a lease held by another host causes `invalid_state`. The driver lists no native sessions
 (`nativeSessions` is absent).
 
 A resume with `purpose: "history"` checks the session with `session/read` on

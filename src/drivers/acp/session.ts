@@ -65,7 +65,7 @@ import type { ProcessExit } from "../../generated/host.ts";
 import type { Thread } from "../../generated/thread.ts";
 import type { HostServices, Session } from "../../runtime.ts";
 import { ACP_EXTENSION, ACP_IDENTITY_VERSION, ARI_RUNTIME_MODES, acpCapabilities, agentTakesSystemPrompt, v1ResumeMethod } from "./capabilities.ts";
-import { ACP_ERRORS, AcpConnection, callErrorFrom } from "./connection.ts";
+import { AcpConnection, callErrorFrom } from "./connection.ts";
 import type { AcpHandshake, AcpLaunch } from "./connection.ts";
 import type * as V1 from "./generated/v1.ts";
 import type * as V2 from "./generated/v2.ts";
@@ -874,7 +874,6 @@ export class AcpSession implements Session {
     // The host's launch instructions reach a resumed session as they reach a new one: `system` on the request that
     // opens it (session/resume and session/load take a system prompt too), the rest in its first prompt.
     const instructions = this.#instructions(agent, launch, undefined);
-    let reason: string;
     try {
       const resumed = await this.#resumeNative(agent, nativeId, cwd, servers, instructions.systemPrompt ?? known?.systemPrompt);
       // The thread runs the resume's policy, else the one it had: a resume that loads a session starts it, so its mode is set again.
@@ -894,25 +893,8 @@ export class AcpSession implements Session {
       await this.#applyMode(agent, state, state.policy, true);
       return { ...state.thread, appliedConfig: this.#currentConfig(state) };
     } catch (error) {
-      // Only a session the agent reports missing is replaced. ACP has no error for a session another process holds,
-      // so any other refusal (and an agent that cannot resume at all) goes to the caller.
-      if (!(error instanceof JsonRpcError) || error.code !== ACP_ERRORS.resourceNotFound) throw callErrorFrom(error, "session/resume");
-      reason = error.message;
+      throw callErrorFrom(error, "session/resume");
     }
-    // The agent has no such session: start a fresh one, and say so, because the old context is gone.
-    const fresh = await this.#newNative(agent, cwd, servers, instructions.systemPrompt);
-    this.#refuseUnoffered(policy, fresh);
-    const threadId = deriveId({ kind: "thread", native: strong(fresh.sessionId), identityVersion: ACP_IDENTITY_VERSION });
-    this.#emit(
-      { type: "session.replaced", previousNativeId: nativeId, reason: `The ACP agent could not resume session ${nativeId}: ${reason}`, contextLost: true, showRuntimeNote: true },
-      { threadId },
-    );
-    const state = this.#register(fresh.sessionId, cwd, { ...policy, cwd }, servers, undefined, undefined, sessionModesOf(fresh));
-    this.#giveInstructions(state, instructions);
-    this.#setOptions(state, fresh.configOptions ?? undefined);
-    await this.#applyConfig(state, input.config);
-    await this.#applyMode(agent, state, state.policy, true);
-    return { ...state.thread, appliedConfig: this.#currentConfig(state) };
   }
 
   /**

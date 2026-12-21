@@ -241,7 +241,7 @@ async function antigravityInstanceOn(layout: AntigravityLayout, service: Process
   return antigravityDriver.create({ ...host, process: service }, { instanceId, config, environment: {} });
 }
 
-test("resume follows the profile: an instance on the user's own profile resumes a conversation another instance on it had, and an instance with profile instance, which has its own conversations, replaces it with a fresh one and says so", async () => {
+test("resume follows the profile and rejects a conversation absent from the instance profile", async () => {
   const machine = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ari-antigravity-resume-")));
   const fake = fakeAgyOnPath(machine);
   const bus = path.join(machine, "session-bus");
@@ -278,14 +278,8 @@ test("resume follows the profile: an instance on the user's own profile resumes 
 
     const own = await open(third, { ...ANTIGRAVITY_DEFAULT_CONFIG, profile: "instance" }, "agy-instance-c");
     try {
-      // The fake numbers sessions per profile, so the fresh one may reuse the old id; the event says what happened.
-      await own.session.resumeThread({ native: { handle }, policy });
-      const said = (await keptEvents(own.session)).filter((event) => event.body.type === "session.replaced");
-      assert.deepEqual(
-        said.map((event) => (event.body.type === "session.replaced" ? [event.body.previousNativeId, event.body.contextLost, event.body.reason] : [])),
-        [[thread.native.id, true, `The ACP agent could not resume session ${thread.native.id}: Resource not found: ${thread.native.id}`]],
-        "its own profile does not hold the conversation, so a fresh one replaced it, and the host is told the old context is gone",
-      );
+      await assert.rejects(own.session.resumeThread({ native: { handle }, policy }), (error) => isAriError(error, "not_found"));
+      assert.ok(!(await keptEvents(own.session)).some(({ body }) => body.type === "session.replaced" || body.type === "thread.upsert"));
     } finally {
       await close(own);
     }

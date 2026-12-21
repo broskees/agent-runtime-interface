@@ -44,9 +44,6 @@
 //   (agent-runs.ts), shared by the instance's sessions: while a run of this
 //   instance holds the agent or is being started on it, the turn is refused,
 //   so no live run is ever expired.
-// - A replacement agent (`session.replaced`) gets every host instruction the
-//   lost thread was given, once, at the top of its first prompt: none of them
-//   reached the new conversation.
 
 import { callErrors, toCallError } from "../../errors.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
@@ -146,9 +143,7 @@ interface CursorThread {
   launchServers: LaunchMcpServer[];
   /** The host's tool server for this thread, sent with every run. */
   hostServer: HostToolServer | undefined;
-  /** Every host instruction the thread was given (launch and `context`, on creation and each resume), oldest first. */
-  readonly instructions: string[];
-  /** The ones not yet sent: they wait for the thread's next prompt. */
+  /** Host instructions waiting for the next prompt. */
   pendingInstructions: string[];
   agent: CursorSdkAgent | undefined;
   opening: Promise<CursorSdkAgent> | undefined;
@@ -243,10 +238,9 @@ export class CursorSession<Store> implements Session {
       // Agent.resume only reads the agent's row (index.js `resumeAgent`), so it also tells whether the store holds an agent this instance did not create.
       agent = await this.#context.sdk.Agent.resume(agentId, this.#agentOptions(cwd, model, policy, launch.servers));
     } catch (error) {
-      const failure = callErrorFromSdk(error, "Agent.resume");
-      if (failure.code !== "not_found") throw failure;
-      return this.#replace(agentId, failure, cwd, policy, model, launch.servers, launch.instructions);
+      throw callErrorFromSdk(error, "Agent.resume");
     }
+    this.#checkIdentity(agent, agentId);
     if (!created) {
       this.#closeHandle(agentId, agent);
       throw callErrors.validation(
@@ -293,10 +287,9 @@ export class CursorSession<Store> implements Session {
       try {
         agent = await this.#context.sdk.Agent.resume(thread.agentId, this.#agentOptions(thread.cwd, model, policy, servers));
       } catch (error) {
-        const failure = callErrorFromSdk(error, "Agent.resume");
-        if (failure.code !== "not_found" || input.policy === undefined) throw failure;
-        return this.#replace(thread.agentId, failure, thread.cwd, policy, model, servers, [...thread.instructions, ...added]);
+        throw callErrorFromSdk(error, "Agent.resume");
       }
+      this.#checkIdentity(agent, thread.agentId);
       thread.agent = agent;
       if (thread.unloaded) {
         thread.unloaded = false;
@@ -309,23 +302,14 @@ export class CursorSession<Store> implements Session {
     this.#refreshMode(thread);
     thread.model = model;
     thread.launchServers = servers;
-    thread.instructions.push(...added);
     thread.pendingInstructions.push(...added);
     return { ...thread.thread, appliedConfig: { model } };
   }
 
-  /** The resumed agent is gone: a fresh agent, and `session.replaced` saying the old conversation is lost. `instructions` go at the top of its first prompt. */
-  async #replace(previousId: string, failure: Error, cwd: string, policy: RuntimePolicy, model: string, servers: LaunchMcpServer[], instructions: string[]): Promise<AppliedThread> {
-    let fresh: CursorSdkAgent;
-    try {
-      fresh = await this.#context.sdk.Agent.create(this.#agentOptions(cwd, model, policy, servers));
-    } catch (createError) {
-      throw callErrorFromSdk(createError, "Agent.create");
-    }
-    await this.#recordCreated(fresh);
-    this.#emit({ type: "session.replaced", previousNativeId: previousId, reason: `Cursor could not resume agent ${previousId}: ${failure.message}`, contextLost: true, showRuntimeNote: true }, { threadId: threadIdFor(fresh.agentId) });
-    const replacement = await this.#register(fresh, cwd, policy, model, servers, instructions, undefined);
-    return { ...replacement.thread, appliedConfig: { model } };
+  #checkIdentity(agent: CursorSdkAgent, expected: string): void {
+    if (agent.agentId === expected) return;
+    this.#closeHandle(agent.agentId, agent);
+    throw callErrors.protocol("agent identity", "Cursor resumed a different agent");
   }
 
   /** Cursor's SDK has no fork: nothing makes a new agent from another agent's conversation. */
@@ -548,7 +532,6 @@ export class CursorSession<Store> implements Session {
       model,
       launchServers: servers,
       hostServer: undefined,
-      instructions: [...instructions],
       pendingInstructions: [...instructions],
       agent,
       opening: undefined,
@@ -570,6 +553,7 @@ export class CursorSession<Store> implements Session {
     thread.opening = opening;
     try {
       const agent = await opening;
+      this.#checkIdentity(agent, thread.agentId);
       thread.agent = agent;
       if (thread.unloaded) {
         thread.unloaded = false;

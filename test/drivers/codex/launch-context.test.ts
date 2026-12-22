@@ -30,6 +30,19 @@ async function finishFirstTurn(current: CodexTestRig, opened: OpenedCodexSession
   await opened.until(() => (opened.session.canRelease() ? true : undefined), "the turn to end");
 }
 
+async function retainedApproval(current: CodexTestRig) {
+  const opened = await current.open();
+  const server = { name: "fake-tools", transport: "stdio", command: "local-tools" };
+  const launch = { mcpServers: [{ ...server, autoApproveTools: true }] };
+  const thread = await opened.session.createThread({ cwd: current.cwd, policy: policy(current.cwd), launch });
+  await finishFirstTurn(current, opened, thread.id);
+  const appServer = current.world.requests.find((request) => request.method === "thread/start")!.server;
+  appServer.retainOnUnsubscribe.add(thread.native.id!);
+  await opened.session.unloadThread!(thread.id);
+  const revoked = { native: { handle: thread.handle! }, launch: { mcpServers: [{ ...server, autoApproveTools: false }] } };
+  return { ...opened, thread, revoked };
+}
+
 function walk(directory: string): string[] {
   if (!fs.existsSync(directory)) return [];
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -410,6 +423,77 @@ describe("no host prompts and host-chosen names", () => {
     await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
     assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], expected);
     assert.deepEqual(opened.bodies("session.replaced"), []);
+  });
+
+  test("alternate Codex UUID spellings cannot bypass a retained runtime or replace its launch through history", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const { session, thread, revoked } = await retainedApproval(rig);
+    const id = thread.native.id!;
+    for (const alias of [id.toUpperCase(), id.replaceAll("-", ""), `{${id}}`, `urn:uuid:${id}`]) {
+      for (const native of [{ handle: alias }, { id: alias, strength: "strong" as const }]) {
+        await assert.rejects(session.resumeThread({ ...revoked, native }), (error) => isAriError(error, "invalid_state"));
+        const history = await session.resumeThread({ ...revoked, native, purpose: "history" });
+        assert.equal(history.id, thread.id);
+        assert.equal(history.status, "unloaded");
+      }
+    }
+    assert.equal(rig.requests("thread/resume").length, 0);
+    assert.equal((await session.readSnapshot!(thread.id)).turns.length, 1);
+    await session.release();
+    const resumed = await session.resumeThread({ ...revoked, native: { handle: id.toUpperCase() } });
+    assert.equal(resumed.id, thread.id);
+    assert.equal(resumed.handle, id);
+    assert.deepEqual(rig.world.storedThread(id)!.launches.at(-1)!["config"], { "mcp_servers.fake-tools": { command: "local-tools" } });
+    await assert.rejects(session.resumeThread({ native: { handle: `{${id}}` }, launch: { mcpServers: [] } }), (error) => isAriError(error, "invalid_state"));
+    assert.equal(rig.requests("thread/resume").length, 1, "the loaded thread rejects another launch before sending a resume");
+  });
+
+  test("a non-UUID handle reaches Codex unchanged", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const { session } = await rig.open();
+    const handle = "Mixed-Case-Handle";
+    await assert.rejects(session.resumeThread({ native: { handle } }), (error) => isAriError(error, "invalid_state"));
+    assert.equal(rig.requests("thread/resume").at(-1)!["threadId"], handle);
+  });
+
+  test("a history-only source stays readable and forkable without loading its runtime", async () => {
+    rig = await codexRig();
+    const first = await rig.open();
+    const thread = await first.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await finishFirstTurn(rig, first, thread.id);
+    await first.session.close();
+    const { session } = await rig.open();
+    const history = await session.resumeThread({ native: { handle: thread.handle! }, purpose: "history" });
+    assert.equal((await session.readSnapshot!(history.id)).turns.length, 1);
+    await session.ext!("codex.readState", "read", { threadId: history.id });
+    const fork = await session.forkThread!({ threadId: history.id, at: { type: "latest" } });
+    assert.notEqual(fork.id, history.id);
+    assert.equal(rig.world.inspect(thread.native.id!)!.loaded, false);
+    assert.deepEqual(rig.requests("thread/resume"), []);
+  });
+
+  test("a refused resume leaves the thread readable but cannot start a goal or review", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const { session, thread, revoked } = await retainedApproval(rig);
+    await assert.rejects(session.resumeThread(revoked), (error) => isAriError(error, "invalid_state"));
+    assert.equal((await session.readSnapshot!(thread.id)).turns.length, 1);
+    await assert.rejects(session.ext!("ari.goal", "set", { threadId: thread.id, objective: "Keep working." }), (error) => isAriError(error, "invalid_state"));
+    await assert.rejects(session.ext!("codex.review", "start", { threadId: thread.id, target: { type: "uncommittedChanges" } }), (error) => isAriError(error, "invalid_state"));
+    assert.deepEqual(rig.requests("thread/goal/set"), []);
+    assert.deepEqual(rig.requests("review/start"), []);
+  });
+
+  test("a refused resume blocks MCP calls until a successful interactive retry", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const { session, thread, revoked } = await retainedApproval(rig);
+    await assert.rejects(session.resumeThread(revoked), (error) => isAriError(error, "invalid_state"));
+    const call = () => session.mcpApps!.callTool(thread.id, "fake-tools", "echo", { text: "hello" });
+    await assert.rejects(call(), (error) => isAriError(error, "invalid_state"));
+    assert.deepEqual(rig.requests("mcpServer/tool/call"), []);
+    await session.release();
+    await session.resumeThread(revoked);
+    assert.equal((await call()).isError, false);
+    assert.equal(rig.requests("mcpServer/tool/call").length, 1);
   });
 
   test("a retained grant cannot silently follow changed headers, a new endpoint or a same-name host override", async () => {

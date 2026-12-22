@@ -152,6 +152,14 @@ export function isUuid(value: string): boolean {
   return /^[0-9a-f]{32}$/i.test(value) || hyphenated.test(value) || hyphenated.test(value.replace(/^\{(.*)\}$/, "$1")) || hyphenated.test(value.replace(/^urn:uuid:/i, ""));
 }
 
+/** ThreadId parses the UUID before lookup and displays it in lowercase hyphenated form
+ * (protocol/src/thread_id.rs:41–45, 77–81; thread_processor.rs:3260, 4836). */
+function parsedThreadId(value: string): string {
+  if (!isUuid(value)) throw new RpcFailure(-32600, `invalid session id: invalid character in ${JSON.stringify(value)}`);
+  const hex = value.toLowerCase().replace(/^urn:uuid:/, "").replace(/[{}-]/g, "");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /** Rust's `str::parse::<i32>`. */
 function parseI32(value: string): number | undefined {
   if (!/^[+-]?\d+$/.test(value)) return undefined;
@@ -604,7 +612,7 @@ export class FakeAppServer {
       case "thread/settings/update":
         return this.#updateSettings(params);
       case "thread/read": {
-        const thread = this.thread(params["threadId"] as string);
+        const thread = this.thread(parsedThreadId(params["threadId"] as string));
         if (params["includeTurns"] === true && !thread.materialized) throw new RpcFailure(-32600, `thread ${thread.id} is not materialized yet; includeTurns is unavailable before first user message`);
         const result = { thread: this.world.threadObject(thread, params["includeTurns"] === true), readState: this.world.readState(thread) };
         this.world.recordExtension("thread/read", params, result);
@@ -844,8 +852,7 @@ export class FakeAppServer {
   }
 
   #resumeThread(params: JsonObject): unknown {
-    const threadId = params["threadId"] as string;
-    if (!isUuid(threadId)) throw new RpcFailure(-32600, `invalid session id: invalid character in ${JSON.stringify(threadId)}`);
+    const threadId = parsedThreadId(params["threadId"] as string);
     const thread = this.store.threads.get(threadId);
     if (thread === undefined || !thread.materialized) throw new RpcFailure(-32600, NO_ROLLOUT(threadId));
     // This connection has it loaded: Codex keeps the running thread as it is and ignores the overrides.

@@ -216,6 +216,24 @@ describe("the fake app-server follows pinned Codex", () => {
     client.world.dispose();
   });
 
+  test("read and resume resolve equivalent UUID spellings to one running thread", async () => {
+    // protocol/src/thread_id.rs:41–45, 77–81; thread_processor.rs:3260, 4836.
+    const client = rawAppServer();
+    await client.handshake();
+    const id = await client.startThread();
+    await client.result("turn/start", { threadId: id, input: [{ type: "text", text: "One.", text_elements: [] }] });
+    await (await nextTurn(client.world)).complete();
+    for (const threadId of [id.toUpperCase(), id.replaceAll("-", ""), `{${id}}`, `urn:uuid:${id}`]) {
+      for (const method of ["thread/read", "thread/resume"]) {
+        const result = await client.result(method, { threadId });
+        assert.equal((result["thread"] as JsonObject)["id"], id);
+      }
+    }
+    assert.equal(client.world.storedThread(id)!.launches.length, 1);
+    assert.deepEqual(client.world.validator.problems, []);
+    client.world.dispose();
+  });
+
   test("unsubscribe can leave a loaded runtime that ignores resume overrides", async () => {
     // thread_processor.rs:1203–1233, 3201–3249, 4900–4955.
     const client = rawAppServer();

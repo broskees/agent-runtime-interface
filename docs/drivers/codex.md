@@ -399,6 +399,10 @@ another process holds open for writing, is replaced by a fresh thread with
 `session.replaced` (`contextLost: true`) when the host passed `policy`;
 without `policy` the error is returned.
 
+Codex [parses thread ids as UUIDs](https://github.com/openai/codex/blob/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex-rs/protocol/src/thread_id.rs#L41-L45).
+The driver treats alternate UUID spellings as the same thread for both
+resume and history reads. Other handles pass through unchanged.
+
 A resume of a thread this session has loaded sends no `thread/resume`:
 Codex ignores a loaded thread's overrides (`thread_processor.rs:4900–4955`).
 The policy's approval settings and a new `model` go with
@@ -460,7 +464,8 @@ the driver checks `thread/loaded/list` (vendored `ThreadLoadedListResponse`:
 "Thread ids for sessions currently loaded in memory."). If the old runtime
 remains, the driver returns `invalid_state` (`thread_loaded`), not a
 confirmation that the change took effect. A thread the host unloaded needs
-a successful resume before a turn or fork. When the session is idle, call
+a successful interactive resume before a turn, fork, goal change, review or
+MCP call. History remains readable. When the session is idle, call
 `release()` and retry the resume with the updated launch. The driver does
 not restart other threads to force the change.
 

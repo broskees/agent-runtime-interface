@@ -263,6 +263,14 @@ function approvalSettings(response: CodexApprovalSettings): CodexApprovalSetting
   return { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox, approvalsReviewer: response.approvalsReviewer };
 }
 
+/** Codex parses ThreadId as a UUID and returns its lowercase hyphenated form
+ * (protocol/src/thread_id.rs:41–45, 77–81). Leave other opaque handles alone. */
+function canonicalThreadId(value: string): string {
+  if (/^[0-9a-f]{32}$/i.test(value)) return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`.toLowerCase();
+  const id = value.startsWith("{") && value.endsWith("}") ? value.slice(1, -1) : value.replace(/^urn:uuid:/i, "");
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : value;
+}
+
 /** A launch with its lists filled in, so two launches that say the same compare equal. */
 function launchShape(launch: LaunchContext | undefined): LaunchContext {
   return {
@@ -400,8 +408,9 @@ export class CodexSession implements Session {
   async resumeThread(input: ResumeThreadInput): Promise<AppliedThread> {
     this.#open();
     input = { ...input, ...(input.launch === undefined ? {} : { launch: structuredClone(input.launch) }) };
-    const nativeId = "handle" in input.native ? input.native.handle : input.native.id;
-    if (nativeId === null) throw callErrors.validation([{ message: "resumeThread needs a native id or handle", path: ["native"] }]);
+    const handle = "handle" in input.native ? input.native.handle : input.native.id;
+    if (handle === null) throw callErrors.validation([{ message: "resumeThread needs a native id or handle", path: ["native"] }]);
+    const nativeId = canonicalThreadId(handle);
     const known = this.#threadsByNative.get(nativeId);
     const knownState = known === undefined ? undefined : this.#threads.get(known);
     if (this.#resuming.has(nativeId)) throw callErrors.invalidState("thread_resuming", "A resume of this thread is already in progress");
@@ -547,9 +556,9 @@ export class CodexSession implements Session {
     this.#open();
     if (input.at.type === "item") throw callErrors.unsupported("threads.fork.fromItem");
     const source = this.#thread(input.threadId);
-    if (source.unloaded && !source.history) throw callErrors.invalidState("thread_unloaded", "Resume the thread before forking it");
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, source);
+    // A history fork reads the stored source and starts a separate runtime.
+    if (!source.history) await this.#ensureLoaded(connection, source);
     const lastTurnId = input.at.type === "turn" ? this.#nativeTurnId(source, input.at.turnId) : undefined;
     const policyInput = input.policy ?? (input.cwd === undefined ? source.policy : { ...source.policy, cwd: input.cwd });
     const policy = codexPolicy(policyInput);
@@ -1004,7 +1013,8 @@ export class CodexSession implements Session {
     if (threadId === undefined) throw callErrors.validation([{ message: `${ns}.${method} needs a threadId`, path: ["threadId"] }]);
     const thread = this.#thread(threadId);
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, thread);
+    const storedRead = (ns === "codex.readState" && method === "read") || ((ns === "ari.goal" || ns === "codex.goal") && method === "get");
+    if (!thread.unloaded || !storedRead) await this.#ensureLoaded(connection, thread);
     const failed = (what: string) => (error: unknown) => {
       throw callErrorFromCodex(error, what);
     };
@@ -1142,7 +1152,8 @@ export class CodexSession implements Session {
 
   /** Loads a thread into the current process when a release, a restart or a crash dropped it. */
   async #ensureLoaded(connection: CodexConnection, thread: ThreadState): Promise<void> {
-    if (thread.loaded || thread.unloaded) return;
+    if (thread.unloaded) throw callErrors.invalidState("thread_unloaded", "Resume the thread first");
+    if (thread.loaded) return;
     if (this.#resuming.has(thread.nativeId)) throw callErrors.invalidState("thread_resuming", "A resume of this thread is already in progress");
     this.#resuming.add(thread.nativeId);
     try {

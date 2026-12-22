@@ -23,6 +23,7 @@ export interface CodexClientRequestMap {
   "thread/read": { params: ThreadReadParams; result: ThreadReadResponse };
   "thread/turns/list": { params: ThreadTurnsListParams; result: ThreadTurnsListResponse };
   "thread/list": { params: ThreadListParams; result: ThreadListResponse };
+  "thread/loaded/list": { params: ThreadLoadedListParams; result: ThreadLoadedListResponse };
   "thread/archive": { params: ThreadArchiveParams; result: ThreadArchiveResponse };
   "thread/delete": { params: ThreadDeleteParams; result: ThreadDeleteResponse };
   "thread/unsubscribe": { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse };
@@ -120,6 +121,7 @@ export const CODEX_CLIENT_REQUEST_METHODS: readonly CodexClientRequestMethod[] =
   "thread/read",
   "thread/turns/list",
   "thread/list",
+  "thread/loaded/list",
   "thread/archive",
   "thread/delete",
   "thread/unsubscribe",
@@ -255,6 +257,11 @@ export class CodexAppServerClient {
   /** `thread/list` */
   threadList(params: CodexClientRequestMap["thread/list"]["params"]): Promise<CodexClientRequestMap["thread/list"]["result"]> {
     return this.#transport.request("thread/list", params) as Promise<CodexClientRequestMap["thread/list"]["result"]>;
+  }
+
+  /** `thread/loaded/list` */
+  threadLoadedList(params: CodexClientRequestMap["thread/loaded/list"]["params"]): Promise<CodexClientRequestMap["thread/loaded/list"]["result"]> {
+    return this.#transport.request("thread/loaded/list", params) as Promise<CodexClientRequestMap["thread/loaded/list"]["result"]>;
   }
 
   /** `thread/archive` */
@@ -2776,6 +2783,20 @@ export type ThreadListResponse = {
   nextCursor?: string | null;
   /** Local receipts for eligible threads on this page, keyed by thread ID. Null means durable read state is unavailable; an absent key means that row is ineligible. */
   readStates?: { [key: string]: ThreadReadState } | null;
+};
+
+export type ThreadLoadedListParams = {
+  /** Opaque pagination cursor returned by a previous call. */
+  cursor?: string | null;
+  /** Optional page size; defaults to no limit. */
+  limit?: number | null;
+};
+
+export type ThreadLoadedListResponse = {
+  /** Thread ids for sessions currently loaded in memory. */
+  data: string[];
+  /** Opaque cursor to pass to the next call to continue after the last item. if None, there are no more items to return. */
+  nextCursor?: string | null;
 };
 
 export type ThreadMemoryReadParams = {

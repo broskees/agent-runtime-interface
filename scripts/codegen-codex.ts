@@ -51,6 +51,7 @@ export const CLIENT_REQUESTS = [
   "thread/read",
   "thread/turns/list",
   "thread/list",
+  "thread/loaded/list",
   "thread/archive",
   "thread/delete",
   "thread/unsubscribe",

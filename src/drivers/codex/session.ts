@@ -60,6 +60,7 @@ import type {
   InjectHistoryResult,
   InterruptTurnInput,
   LaunchContext,
+  LaunchMcpServer,
   McpCallResult,
   McpResourceContents,
   McpTool,
@@ -187,8 +188,8 @@ interface ThreadState {
   /** The approval settings Codex last reported for the thread, or the driver last sent on a turn; undefined before any. */
   reported: CodexApprovalSettings | undefined;
   model: string | undefined;
-  readonly launch: LaunchContext | undefined;
-  readonly instructions: string | undefined;
+  launch: LaunchContext | undefined;
+  instructions: string | undefined;
   active: TurnState | undefined;
   pendingStart: PendingStart | undefined;
   /** Loaded in the current app-server process. */
@@ -262,6 +263,14 @@ function approvalSettings(response: CodexApprovalSettings): CodexApprovalSetting
   return { approvalPolicy: response.approvalPolicy, sandbox: response.sandbox, approvalsReviewer: response.approvalsReviewer };
 }
 
+/** Codex parses ThreadId as a UUID and returns its lowercase hyphenated form
+ * (protocol/src/thread_id.rs:41–45, 77–81). Leave other opaque handles alone. */
+function canonicalThreadId(value: string): string {
+  if (/^[0-9a-f]{32}$/i.test(value)) return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`.toLowerCase();
+  const id = value.startsWith("{") && value.endsWith("}") ? value.slice(1, -1) : value.replace(/^urn:uuid:/i, "");
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : value;
+}
+
 /** A launch with its lists filled in, so two launches that say the same compare equal. */
 function launchShape(launch: LaunchContext | undefined): LaunchContext {
   return {
@@ -273,13 +282,16 @@ function launchShape(launch: LaunchContext | undefined): LaunchContext {
 }
 
 /** Codex config overrides that register each MCP server under its given name. */
-export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport: string; command?: string; args?: string[]; env?: { [key: string]: string }; cwd?: string; url?: string; headers?: { [key: string]: string }; toolTimeoutMs?: number }>): {
+export function mcpServerConfig(servers: readonly LaunchMcpServer[]): {
   [key: string]: unknown;
 } {
   const config: { [key: string]: unknown } = {};
   for (const server of servers) {
     // Codex's per-server `tool_timeout_sec` (seconds, fractions allowed) bounds each tool call; without it Codex waits its default.
-    const toolTimeout = server.toolTimeoutMs === undefined ? {} : { tool_timeout_sec: server.toolTimeoutMs / 1000 };
+    const toolSettings = {
+      ...(server.toolTimeoutMs === undefined ? {} : { tool_timeout_sec: server.toolTimeoutMs / 1000 }),
+      ...(server.autoApproveTools === true ? { default_tools_approval_mode: "approve" } : {}),
+    };
     if (server.transport === "stdio") {
       if (server.command === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no command`, path: ["mcpServers"] }]);
       config[`mcp_servers.${server.name}`] = {
@@ -287,11 +299,11 @@ export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport
         ...(server.args === undefined ? {} : { args: [...server.args] }),
         ...(server.env === undefined ? {} : { env: { ...server.env } }),
         ...(server.cwd === undefined ? {} : { cwd: server.cwd }),
-        ...toolTimeout,
+        ...toolSettings,
       };
     } else if (server.transport === "http") {
       if (server.url === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no url`, path: ["mcpServers"] }]);
-      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }), ...toolTimeout };
+      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }), ...toolSettings };
     } else {
       throw callErrors.unsupported(`mcp.acceptsHostServers.${server.transport}`, `Codex does not accept ${server.transport} MCP servers`);
     }
@@ -307,6 +319,9 @@ export class CodexSession implements Session {
   readonly #sequencer: EventSequencer;
   readonly #threads = new Map<string, ThreadState>();
   readonly #threadsByNative = new Map<string, string>();
+  /** Config actually sent to this process, including the host's per-thread override. */
+  readonly #runtimeMcp = new Map<string, Record<string, unknown>>();
+  readonly #resuming = new Set<string>();
   readonly #turnsByNative = new Map<string, TurnState>();
   readonly #turnsById = new Map<string, TurnState>();
   readonly #requests = new Map<string, PendingRequest>();
@@ -351,12 +366,13 @@ export class CodexSession implements Session {
 
   async createThread(input: CreateThreadInput): Promise<AppliedThread> {
     this.#open();
+    const launch = structuredClone(input.launch);
     const connection = await this.#agent();
     const model = (input.config?.["model"] as string | undefined) ?? this.#runtime.defaultModel;
-    const instructions = joinInstructions([...(input.launch?.appendSystemPrompt ?? []), ...(input.launch?.developerPrompt ?? []), input.context?.system, input.context?.developer]);
+    const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? []), input.context?.system, input.context?.developer]);
     // The thread runs in createThread's cwd: Codex has one working directory per thread, and its sandbox roots are that directory and `additionalRoots`.
-    const started = await this.#startNative(connection, { cwd: input.cwd, policy: input.policy, model, launch: input.launch, instructions, ephemeral: input.persistSession === false });
-    const thread = this.#register(started.nativeId, started.cwd, { ...input.policy, cwd: started.cwd }, started.settings, started.model, input.launch, instructions, input.title);
+    const started = await this.#startNative(connection, { cwd: input.cwd, policy: input.policy, model, launch, instructions, ephemeral: input.persistSession === false });
+    const thread = this.#register(started.nativeId, started.cwd, { ...input.policy, cwd: started.cwd }, started.settings, started.model, launch, instructions, input.title);
     return { ...thread, appliedConfig: { model: started.model, ...(started.reasoningEffort === undefined ? {} : { reasoningEffort: started.reasoningEffort }) } };
   }
 
@@ -384,35 +400,41 @@ export class CodexSession implements Session {
     const started = await connection.client.threadStart(params).catch((error: unknown) => {
       throw callErrorFromCodex(error, "thread");
     });
+    this.#runtimeMcp.set(started.thread.id, config);
     const effort = started.reasoningEffort === null || started.reasoningEffort === undefined ? {} : { reasoningEffort: started.reasoningEffort };
     return { nativeId: started.thread.id, cwd: started.cwd, model: started.model, ...effort, settings: approvalSettings(started) };
   }
 
   async resumeThread(input: ResumeThreadInput): Promise<AppliedThread> {
     this.#open();
-    const nativeId = "handle" in input.native ? input.native.handle : input.native.id;
-    if (nativeId === null) throw callErrors.validation([{ message: "resumeThread needs a native id or handle", path: ["native"] }]);
+    input = { ...input, ...(input.launch === undefined ? {} : { launch: structuredClone(input.launch) }) };
+    const handle = "handle" in input.native ? input.native.handle : input.native.id;
+    if (handle === null) throw callErrors.validation([{ message: "resumeThread needs a native id or handle", path: ["native"] }]);
+    const nativeId = canonicalThreadId(handle);
     const known = this.#threadsByNative.get(nativeId);
     const knownState = known === undefined ? undefined : this.#threads.get(known);
+    if (this.#resuming.has(nativeId)) throw callErrors.invalidState("thread_resuming", "A resume of this thread is already in progress");
     if (knownState !== undefined && !knownState.unloaded && knownState.loaded) return this.#resumeLoaded(knownState, input);
-    if (input.purpose === "history") return this.#readHistory(nativeId, knownState, input);
-    const connection = await this.#agent();
+    this.#resuming.add(nativeId);
+    const launch = input.launch ?? knownState?.launch;
     const policyInput = input.policy ?? (knownState?.history === true ? undefined : knownState?.policy);
     const threadId = threadIdFor(nativeId);
     try {
-      const resumed = await this.#resumeNative(connection, nativeId, threadId, policyInput, input.launch ?? knownState?.launch, input.config);
+      if (input.purpose === "history") return await this.#readHistory(nativeId, knownState, input);
+      const connection = await this.#agent();
+      const resumed = await this.#resumeNative(connection, nativeId, threadId, policyInput, launch, input.config);
       // No policy names no mode: Codex keeps the thread's saved approval settings, which it reports.
       const policy: RuntimePolicy = policyInput === undefined ? { interaction: "default", cwd: resumed.cwd } : { ...policyInput, cwd: policyInput.cwd === "" ? resumed.cwd : policyInput.cwd };
-      const thread = this.#register(resumed.nativeId, resumed.cwd, policy, resumed.settings, resumed.model, input.launch ?? knownState?.launch, resumed.instructions);
+      const thread = this.#register(resumed.nativeId, resumed.cwd, policy, resumed.settings, resumed.model, launch, resumed.instructions);
       await this.#replayHistory(connection, this.#threads.get(thread.id)!, input.quiet === true);
       return { ...thread, appliedConfig: { model: resumed.model } };
     } catch (error) {
       const message = error instanceof JsonRpcError ? error.message : "";
       const locked = /already has an active writer/i.test(message);
       const missing = /no rollout found|thread not found/i.test(message);
-      if ((!locked && !missing) || input.policy === undefined) throw callErrorFromCodex(error, "native session");
+      if (input.purpose === "history" || (!locked && !missing) || input.policy === undefined) throw callErrorFromCodex(error, "native session");
       // Fall back to a fresh native session with the failed resume's launch context, and say so: the old context is gone.
-      const launch = input.launch ?? knownState?.launch;
+      const connection = await this.#agent();
       const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? [])]);
       const model = typeof input.config?.["model"] === "string" ? input.config["model"] : this.#runtime.defaultModel;
       const fresh = await this.#startNative(connection, { cwd: input.policy.cwd, policy: input.policy, model, launch, instructions, ephemeral: false });
@@ -427,6 +449,8 @@ export class CodexSession implements Session {
         { threadId: threadIdFor(fresh.nativeId) },
       );
       return this.#register(fresh.nativeId, fresh.cwd, { ...input.policy, cwd: fresh.cwd }, fresh.settings, fresh.model, launch, instructions);
+    } finally {
+      this.#resuming.delete(nativeId);
     }
   }
 
@@ -533,12 +557,14 @@ export class CodexSession implements Session {
     if (input.at.type === "item") throw callErrors.unsupported("threads.fork.fromItem");
     const source = this.#thread(input.threadId);
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, source);
+    // A history fork reads the stored source and starts a separate runtime.
+    if (!source.history) await this.#ensureLoaded(connection, source);
     const lastTurnId = input.at.type === "turn" ? this.#nativeTurnId(source, input.at.turnId) : undefined;
     const policyInput = input.policy ?? (input.cwd === undefined ? source.policy : { ...source.policy, cwd: input.cwd });
     const policy = codexPolicy(policyInput);
     const model = typeof input.config?.["model"] === "string" ? input.config["model"] : undefined;
-    const launchServers = mcpServerConfig(source.launch?.mcpServers ?? []);
+    const { launch, instructions } = source;
+    const launchServers = mcpServerConfig(launch?.mcpServers ?? []);
     const forked = await connection.client
       .threadFork({
         threadId: source.nativeId,
@@ -548,7 +574,7 @@ export class CodexSession implements Session {
         ...(policy.approvalsReviewer === undefined ? {} : { approvalsReviewer: policy.approvalsReviewer }),
         ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
         ...(lastTurnId === undefined ? {} : { lastTurnId }),
-        ...(source.instructions === undefined ? {} : { developerInstructions: source.instructions }),
+        ...(instructions === undefined ? {} : { developerInstructions: instructions }),
         ...(model === undefined ? {} : { model }),
         ...(Object.keys(launchServers).length === 0 ? {} : { config: launchServers }),
       })
@@ -556,7 +582,8 @@ export class CodexSession implements Session {
         throw callErrorFromCodex(error, "thread");
       });
     // The fork's id is new, so it gets the host's tools from the source's launch servers; its own per-thread server comes with its first resume.
-    return this.#register(forked.thread.id, forked.cwd, { ...policyInput, cwd: forked.cwd }, approvalSettings(forked), forked.model, source.launch, source.instructions, undefined, {
+    this.#runtimeMcp.set(forked.thread.id, launchServers);
+    return this.#register(forked.thread.id, forked.cwd, { ...policyInput, cwd: forked.cwd }, approvalSettings(forked), forked.model, launch, instructions, undefined, {
       threadId: source.thread.id,
       ...(input.at.type === "turn" ? { turnId: input.at.turnId } : {}),
     });
@@ -629,9 +656,10 @@ export class CodexSession implements Session {
     if (thread.active !== undefined) throw callErrors.invalidState("turn_active", "Stop the active turn before unloading the thread");
     if (thread.loaded) {
       const connection = await this.#agent();
-      await connection.client.threadUnsubscribe({ threadId: thread.nativeId }).catch((error: unknown) => {
+      const result = await connection.client.threadUnsubscribe({ threadId: thread.nativeId }).catch((error: unknown) => {
         throw callErrorFromCodex(error, "thread");
       });
+      if (result.status === "notLoaded") this.#runtimeMcp.delete(thread.nativeId);
     }
     thread.loaded = false;
     thread.unloaded = true;
@@ -642,7 +670,7 @@ export class CodexSession implements Session {
   // Parking.
 
   canRelease(): boolean {
-    if (this.#closed) return false;
+    if (this.#closed || this.#resuming.size !== 0) return false;
     const busy = [...this.#threads.values()].some((thread) => thread.active !== undefined || thread.pendingStart !== undefined);
     const pending = [...this.#requests.values()].some((request) => !request.resolved && request.reply !== undefined);
     const working = [...this.#tasks.values()].some((task) => task.running);
@@ -830,7 +858,8 @@ export class CodexSession implements Session {
   async #refreshTerminals(threadId: string): Promise<Array<{ task: TaskInfo; processId: string }>> {
     const thread = this.#thread(threadId);
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, thread);
+    // An unsubscribed runtime can still own terminals. Observe their exit without resuming it.
+    if (!thread.unloaded) await this.#ensureLoaded(connection, thread);
     const listed: Array<{ task: TaskInfo; processId: string }> = [];
     let cursor: string | undefined;
     do {
@@ -985,7 +1014,8 @@ export class CodexSession implements Session {
     if (threadId === undefined) throw callErrors.validation([{ message: `${ns}.${method} needs a threadId`, path: ["threadId"] }]);
     const thread = this.#thread(threadId);
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, thread);
+    const storedRead = (ns === "codex.readState" && method === "read") || ((ns === "ari.goal" || ns === "codex.goal") && method === "get");
+    if (!thread.unloaded || !storedRead) await this.#ensureLoaded(connection, thread);
     const failed = (what: string) => (error: unknown) => {
       throw callErrorFromCodex(error, what);
     };
@@ -1109,6 +1139,7 @@ export class CodexSession implements Session {
       },
     });
     this.#current = connection;
+    this.#runtimeMcp.clear();
     await this.#runtime.signIn(connection);
     return connection;
   }
@@ -1122,13 +1153,20 @@ export class CodexSession implements Session {
 
   /** Loads a thread into the current process when a release, a restart or a crash dropped it. */
   async #ensureLoaded(connection: CodexConnection, thread: ThreadState): Promise<void> {
-    if (thread.loaded || thread.unloaded) return;
-    const resumed = await this.#resumeNative(connection, thread.nativeId, thread.thread.id, thread.policy, thread.launch, undefined).catch((error: unknown) => {
+    if (thread.unloaded) throw callErrors.invalidState("thread_unloaded", "Resume the thread first");
+    if (thread.loaded) return;
+    if (this.#resuming.has(thread.nativeId)) throw callErrors.invalidState("thread_resuming", "A resume of this thread is already in progress");
+    this.#resuming.add(thread.nativeId);
+    try {
+      const resumed = await this.#resumeNative(connection, thread.nativeId, thread.thread.id, thread.policy, thread.launch, undefined);
+      thread.loaded = true;
+      thread.reported = resumed.settings;
+      this.#refreshMode(thread);
+    } catch (error) {
       throw callErrorFromCodex(error, "native session");
-    });
-    thread.loaded = true;
-    thread.reported = resumed.settings;
-    this.#refreshMode(thread);
+    } finally {
+      this.#resuming.delete(thread.nativeId);
+    }
   }
 
   async #resumeNative(
@@ -1143,8 +1181,23 @@ export class CodexSession implements Session {
     const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? [])]);
     // The thread id is known here, so the host's tool server for it, when the host has one, can be passed under the name the host chose.
     const hostServer = await hostToolServerFor(this.#runtime.host, threadId, { transport: "http" });
-    const hostServers = hostServer === undefined ? [] : [hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }];
+    // Only launch servers can opt in, not a per-thread server supplied on resume.
+    const hostServers = hostServer === undefined ? [] : [{ ...hostServer.config, name: hostServer.name, autoApproveTools: false }];
     const mcp = mcpServerConfig([...(launch?.mcpServers ?? []), ...hostServers]);
+    // Unsubscribe detaches the client. A surviving runtime can accept thread/resume
+    // but ignore every override (thread_processor.rs:4900–4955).
+    const previous = this.#runtimeMcp.get(nativeId);
+    if (previous !== undefined && (JSON.stringify(previous) !== JSON.stringify(mcp)
+      || JSON.stringify(launchShape(this.#threads.get(threadId)?.launch)) !== JSON.stringify(launchShape(launch)))) {
+      let cursor: string | undefined;
+      do {
+        const page = await connection.client.threadLoadedList(cursor === undefined ? {} : { cursor });
+        if (page.data.includes(nativeId)) {
+          throw callErrors.invalidState("thread_loaded", "Codex still has the previous launch loaded. When the session is idle, call release() and resume with the new launch.");
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+    }
     const model = typeof config?.["model"] === "string" ? config["model"] : undefined;
     const resumed = await connection.client.threadResume({
       threadId: nativeId,
@@ -1162,6 +1215,7 @@ export class CodexSession implements Session {
       ...(instructions === undefined ? {} : { developerInstructions: instructions }),
       config: mcp,
     });
+    this.#runtimeMcp.set(resumed.thread.id, mcp);
     return { nativeId: resumed.thread.id, cwd: resumed.cwd, model: resumed.model, instructions, settings: approvalSettings(resumed) };
   }
 
@@ -1319,6 +1373,8 @@ export class CodexSession implements Session {
       existing.unloaded = false;
       existing.history = false;
       existing.policy = policy;
+      existing.launch = launch;
+      existing.instructions = instructions;
       existing.reported = reported;
       if (model !== undefined) existing.model = model;
     } else {

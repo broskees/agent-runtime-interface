@@ -399,6 +399,10 @@ another process holds open for writing, is replaced by a fresh thread with
 `session.replaced` (`contextLost: true`) when the host passed `policy`;
 without `policy` the error is returned.
 
+Codex [parses thread ids as UUIDs](https://github.com/openai/codex/blob/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex-rs/protocol/src/thread_id.rs#L41-L45).
+The driver treats alternate UUID spellings as the same thread for both
+resume and history reads. Other handles pass through unchanged.
+
 A resume of a thread this session has loaded sends no `thread/resume`:
 Codex ignores a loaded thread's overrides (`thread_processor.rs:4900–4955`).
 The policy's approval settings and a new `model` go with
@@ -434,6 +438,36 @@ server's `toolTimeoutMs` becomes its `tool_timeout_sec`, in seconds, the
 documented `[mcp_servers.<name>]` key of `config.toml`. Without it, Codex
 0.172 waits 300 seconds for each tool call (`DEFAULT_TOOL_TIMEOUT` in
 `codex-rs/codex-mcp/src/rmcp_client.rs` at `rust-v0.172.0`).
+
+Set `autoApproveTools: true` only on a launch server whose tools the host
+trusts. For HTTP and stdio, the driver sets that server's
+`default_tools_approval_mode` to `approve` in the thread's config overrides.
+OpenAI's [config reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+calls this the "Default approval behavior for MCP tools on this server
+unless a per-tool override exists." False or absent sends no override;
+it does not require a prompt. This changes neither the sandbox nor the
+thread's approval policy. ARI does not answer forms or verification requests
+on the user's behalf.
+
+The driver copies the launch when the host calls `createThread` or
+`resumeThread`. Editing the caller's object does not change a running
+thread or a later fork. A fork inherits its source's current launch
+servers and instructions. Omitting the whole launch on resume reuses
+the launch the session remembers.
+
+To change the setting, unload the thread and resume with the updated
+launch. `thread/unsubscribe` can leave the old runtime in memory. Codex
+can then report a successful resume while ignoring overrides
+([pinned source](https://github.com/openai/codex/blob/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex-rs/app-server/src/request_processors/thread_processor.rs#L4900-L4955)).
+Before changing the launch or effective server config in that process,
+the driver checks `thread/loaded/list` (vendored `ThreadLoadedListResponse`:
+"Thread ids for sessions currently loaded in memory."). If the old runtime
+remains, the driver returns `invalid_state` (`thread_loaded`), not a
+confirmation that the change took effect. A thread the host unloaded needs
+a successful interactive resume before a turn, fork, goal change, review or
+MCP call. History remains readable. When the session is idle, call
+`release()` and retry the resume with the updated launch. The driver does
+not restart other threads to force the change.
 
 `hostTools.mcpServerFor` is optional. A host with no tools of its own leaves
 it out, and a resume passes only the launch servers. A host that answers

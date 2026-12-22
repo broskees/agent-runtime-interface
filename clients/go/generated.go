@@ -4929,6 +4929,8 @@ type LaunchMcpServer struct {
 	Headers       map[string]string `json:"headers,omitzero"`
 	AlwaysLoad    *bool             `json:"alwaysLoad,omitzero"`
 	ToolTimeoutMs *int64            `json:"toolTimeoutMs,omitzero"`
+	// Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input.
+	AutoApproveTools *bool `json:"autoApproveTools,omitzero"`
 }
 
 // A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`.

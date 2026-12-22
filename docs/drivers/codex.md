@@ -435,6 +435,21 @@ documented `[mcp_servers.<name>]` key of `config.toml`. Without it, Codex
 0.172 waits 300 seconds for each tool call (`DEFAULT_TOOL_TIMEOUT` in
 `codex-rs/codex-mcp/src/rmcp_client.rs` at `rust-v0.172.0`).
 
+Set `autoApproveTools: true` only on a launch server whose tools the host
+trusts. For HTTP and stdio, the driver sets that server's
+`default_tools_approval_mode` to `approve` in the thread's config overrides.
+OpenAI's [config reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+calls this the "Default approval behavior for MCP tools on this server
+unless a per-tool override exists." False or absent sends no override;
+it does not require a prompt. This changes neither the sandbox nor the
+thread's approval policy. ARI does not answer forms or verification requests
+on the user's behalf.
+
+To change the setting on a loaded thread, unload it and resume with the
+updated launch. A fork inherits the source's current launch servers and
+instructions. Omitting the whole launch on resume reuses the launch the
+session remembers.
+
 `hostTools.mcpServerFor` is optional. A host with no tools of its own leaves
 it out, and a resume passes only the launch servers. A host that answers
 `unsupported` is skipped the same way, with an `info` diagnostic; any other

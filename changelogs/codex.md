@@ -1,5 +1,12 @@
 # Changelog: `ari/drivers/codex`
 
+## 0.3.5
+
+- `autoApproveTools: true` sets `default_tools_approval_mode` to `approve`
+  on that launch server alone. ARI does not answer elicitations for it.
+- After an unload and resume with a changed launch, forks and reloads use
+  the current servers and launch instructions instead of the original ones.
+
 ## 0.1.0 (unreleased)
 
 First version of the Codex driver.

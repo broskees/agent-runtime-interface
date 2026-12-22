@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { isAriError } from "../../../src/index.ts";
+import { isAriError, LaunchMcpServerSchema } from "../../../src/index.ts";
 import { codexRig, policy } from "./rig.ts";
 import type { CodexTestRig } from "./rig.ts";
 
@@ -207,6 +207,126 @@ describe("no host prompts and host-chosen names", () => {
       "mcp_servers.local-tools": { command: "local-tools", tool_timeout_sec: 90 },
       "mcp_servers.plain-tools": { url: "http://127.0.0.1:4556/mcp" },
     });
+  });
+
+  test("only boolean true opts a launch server into Codex tool approval, without changing the thread policy", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const local = { name: "local", transport: "stdio", command: "local-tools", args: ["serve"], toolTimeoutMs: 90_000 };
+    const remote = { name: "remote", transport: "http", url: "https://example.org/mcp", headers: { "X-Team": "blue" }, toolTimeoutMs: 1500 };
+    // An untyped caller can bypass schema validation. A truthy string must not grant approval.
+    const malformed = { ...local, name: "malformed", autoApproveTools: "true" };
+    const launch = {
+      mcpServers: [
+        { ...local, autoApproveTools: true },
+        { ...remote, autoApproveTools: true },
+        { name: "plain", transport: "stdio", command: "plain-tools" },
+        { name: "off", transport: "http", url: "https://example.org/off", autoApproveTools: false },
+        malformed as typeof local,
+      ],
+    };
+    await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd, "read_only"), launch });
+    assert.deepEqual(rig.requests("thread/start").at(-1), {
+      cwd: rig.cwd, approvalPolicy: "on-request", approvalsReviewer: "user", sandbox: "read-only",
+      config: {
+        "mcp_servers.local": { command: local.command, args: local.args, tool_timeout_sec: 90, default_tools_approval_mode: "approve" },
+        "mcp_servers.remote": { url: remote.url, http_headers: remote.headers, tool_timeout_sec: 1.5, default_tools_approval_mode: "approve" },
+        "mcp_servers.plain": { command: "plain-tools" },
+        "mcp_servers.off": { url: "https://example.org/off" },
+        "mcp_servers.malformed": { command: local.command, args: local.args, tool_timeout_sec: 90 },
+      },
+    });
+    assert.equal(LaunchMcpServerSchema.is(malformed), false);
+    for (const server of launch.mcpServers.slice(0, -1)) assert.ok(LaunchMcpServerSchema.is(server));
+  });
+
+  test("a fork takes the timeout and instructions from the source's latest cold resume, not its initial launch", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const server = { name: "local", transport: "stdio", command: "local-tools" };
+    const thread = await opened.session.createThread({
+      cwd: rig.cwd, policy: policy(rig.cwd),
+      launch: { developerPrompt: ["Initial instructions."], mcpServers: [{ ...server, toolTimeoutMs: 90_000 }] },
+    });
+    await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "one", intent: "start", content: [{ type: "text", text: "One." }] });
+    await (await rig.nextTurn()).complete();
+    await opened.until(() => (opened.session.canRelease() ? true : undefined), "the turn to end");
+    await opened.session.unloadThread!(thread.id);
+    await opened.session.resumeThread({
+      native: { handle: thread.handle! },
+      launch: { developerPrompt: ["Current instructions."], mcpServers: [{ ...server, toolTimeoutMs: 15_000 }] },
+    });
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    for (const method of ["thread/resume", "thread/fork"]) {
+      const frame: Record<string, unknown> = rig.requests(method).at(-1)!;
+      assert.deepEqual({ config: frame["config"], instructions: frame["developerInstructions"] }, {
+        config: { "mcp_servers.local": { command: server.command, tool_timeout_sec: 15 } },
+        instructions: "Current instructions.",
+      }, method);
+    }
+  });
+
+  test("a fork inherits the source launch; resuming with approval off restores the provider default for later forks", async () => {
+    rig = await codexRig({ host: { mcpServerName: () => "per-thread" } });
+    const opened = await rig.open();
+    const server = { name: "local", transport: "stdio", command: "local-tools" };
+    const launch = { mcpServers: [{ ...server, autoApproveTools: true }] };
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "one", intent: "start", content: [{ type: "text", text: "One." }] });
+    await (await rig.nextTurn()).complete();
+    await opened.until(() => (opened.session.canRelease() ? true : undefined), "the turn to end");
+    const native = { handle: thread.handle! };
+    const defaults = { mcpServers: [{ ...server, autoApproveTools: false }] };
+    await assert.rejects(opened.session.resumeThread({ native, launch: defaults }), (error) => isAriError(error, "invalid_state"));
+    await opened.session.unloadThread!(thread.id);
+    await opened.session.resumeThread({ native, launch });
+    const approved = { command: server.command, default_tools_approval_mode: "approve" };
+    const resumed = rig.requests("thread/resume").at(-1)!["config"] as Record<string, object>;
+    assert.deepEqual(resumed["mcp_servers.local"], approved);
+    assert.ok(!("default_tools_approval_mode" in resumed["mcp_servers.per-thread"]!));
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], { "mcp_servers.local": approved });
+
+    await opened.session.unloadThread!(thread.id);
+    await opened.session.resumeThread({ native, launch: defaults });
+    const restored = rig.requests("thread/resume").at(-1)!["config"] as Record<string, object>;
+    assert.deepEqual(restored["mcp_servers.local"], { command: server.command });
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], { "mcp_servers.local": { command: server.command } });
+  });
+
+  test("opting in does not answer a server's form or approve verification", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const launch = { mcpServers: [{ name: "local", transport: "stdio", command: "local-tools", autoApproveTools: true }] };
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "form", intent: "start", content: [{ type: "text", text: "Choose a branch." }] });
+    const turn = await rig.nextTurn();
+    const server = rig.world.requests.find((request) => request.method === "turn/start")!.server;
+    const result = server.request("mcpServer/elicitation/request", {
+      threadId: turn.nativeThreadId, turnId: turn.nativeTurnId, serverName: "local", mode: "form", message: "Which branch?",
+      requestedSchema: { type: "object", properties: { branch: { type: "string" } }, required: ["branch"] },
+    });
+    const request = await opened.until(() => opened.bodies("request.upsert").find((body) => body.request.status === "pending")?.request, "the MCP form");
+    assert.equal(request.questions?.[0]?.id, "branch");
+    await opened.session.respond({ requestId: request.id, responseKey: "answer", answers: { branch: { text: "main" } } });
+    assert.deepEqual(await result, { action: "accept", content: { branch: "main" } });
+
+    // An unsupported challenge can be declined immediately or left for the host to decline.
+    let answered = false;
+    const verification = server.request("mcpServer/elicitation/request", {
+      threadId: turn.nativeThreadId, turnId: turn.nativeTurnId, serverName: "local", mode: "openai/userVerification",
+      challenge: "proof", title: "Verify", description: "Verify identity",
+    }).then((reply) => {
+      answered = true;
+      return reply;
+    });
+    const challenge = await opened.until(() => answered ? true as const : opened.bodies("request.upsert").find(
+      (body) => body.request.id !== request.id && body.request.status === "pending",
+    )?.request, "verification handling");
+    if (challenge !== true) await opened.session.respond({ requestId: challenge.id, responseKey: "deny", optionId: "decline" });
+    assert.deepEqual(await verification, { action: "decline" });
+    await turn.complete();
   });
 
   test("LaunchContext values are never written to a file under Codex's config directories or the instance's paths", async () => {

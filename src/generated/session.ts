@@ -36,6 +36,8 @@ export type McpServerConfig = {
 export type LaunchMcpServer = McpServerConfig & {
   alwaysLoad?: boolean;
   toolTimeoutMs?: number;
+  /** Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input. */
+  autoApproveTools?: boolean;
 };
 
 /** A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`. */
@@ -306,6 +308,10 @@ export const sessionDocument: SchemaDocument = {
             "toolTimeoutMs": {
               "type": "integer",
               "minimum": 1000
+            },
+            "autoApproveTools": {
+              "type": "boolean",
+              "description": "Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input."
             }
           }
         }

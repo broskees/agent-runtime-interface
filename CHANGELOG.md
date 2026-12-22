@@ -2,6 +2,16 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## 0.3.5
+
+Codex. A host can set `LaunchMcpServer.autoApproveTools: true` to ask Codex
+to approve one server's tools by default. False or absent leaves Codex's
+settings in effect. Forks now inherit the latest launch servers and
+instructions after a cold resume, not the original ones.
+
+ACP (#15). The driver validates v2 command subjects, tracks tool identity
+across turns and gives each permission request outside a turn its own id.
+
 ## 0.3.4
 
 Antigravity. A host now gets the command `agy` asks to run. `agy` 1.5.x puts

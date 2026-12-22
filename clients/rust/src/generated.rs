@@ -4772,6 +4772,9 @@ pub struct LaunchMcpServer {
     pub always_load: Option<bool>,
     #[serde(rename = "toolTimeoutMs", default, skip_serializing_if = "Option::is_none")]
     pub tool_timeout_ms: Option<i64>,
+    /// Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input.
+    #[serde(rename = "autoApproveTools", default, skip_serializing_if = "Option::is_none")]
+    pub auto_approve_tools: Option<bool>,
 }
 
 /// A host tool the agent may call without MCP. Calls arrive through `hostTools.callDynamicTool`.

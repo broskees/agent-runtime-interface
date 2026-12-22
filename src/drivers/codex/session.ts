@@ -60,6 +60,7 @@ import type {
   InjectHistoryResult,
   InterruptTurnInput,
   LaunchContext,
+  LaunchMcpServer,
   McpCallResult,
   McpResourceContents,
   McpTool,
@@ -187,8 +188,8 @@ interface ThreadState {
   /** The approval settings Codex last reported for the thread, or the driver last sent on a turn; undefined before any. */
   reported: CodexApprovalSettings | undefined;
   model: string | undefined;
-  readonly launch: LaunchContext | undefined;
-  readonly instructions: string | undefined;
+  launch: LaunchContext | undefined;
+  instructions: string | undefined;
   active: TurnState | undefined;
   pendingStart: PendingStart | undefined;
   /** Loaded in the current app-server process. */
@@ -273,13 +274,16 @@ function launchShape(launch: LaunchContext | undefined): LaunchContext {
 }
 
 /** Codex config overrides that register each MCP server under its given name. */
-export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport: string; command?: string; args?: string[]; env?: { [key: string]: string }; cwd?: string; url?: string; headers?: { [key: string]: string }; toolTimeoutMs?: number }>): {
+export function mcpServerConfig(servers: readonly LaunchMcpServer[]): {
   [key: string]: unknown;
 } {
   const config: { [key: string]: unknown } = {};
   for (const server of servers) {
     // Codex's per-server `tool_timeout_sec` (seconds, fractions allowed) bounds each tool call; without it Codex waits its default.
-    const toolTimeout = server.toolTimeoutMs === undefined ? {} : { tool_timeout_sec: server.toolTimeoutMs / 1000 };
+    const toolSettings = {
+      ...(server.toolTimeoutMs === undefined ? {} : { tool_timeout_sec: server.toolTimeoutMs / 1000 }),
+      ...(server.autoApproveTools === true ? { default_tools_approval_mode: "approve" } : {}),
+    };
     if (server.transport === "stdio") {
       if (server.command === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no command`, path: ["mcpServers"] }]);
       config[`mcp_servers.${server.name}`] = {
@@ -287,11 +291,11 @@ export function mcpServerConfig(servers: ReadonlyArray<{ name: string; transport
         ...(server.args === undefined ? {} : { args: [...server.args] }),
         ...(server.env === undefined ? {} : { env: { ...server.env } }),
         ...(server.cwd === undefined ? {} : { cwd: server.cwd }),
-        ...toolTimeout,
+        ...toolSettings,
       };
     } else if (server.transport === "http") {
       if (server.url === undefined) throw callErrors.validation([{ message: `MCP server ${server.name} has no url`, path: ["mcpServers"] }]);
-      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }), ...toolTimeout };
+      config[`mcp_servers.${server.name}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }), ...toolSettings };
     } else {
       throw callErrors.unsupported(`mcp.acceptsHostServers.${server.transport}`, `Codex does not accept ${server.transport} MCP servers`);
     }
@@ -1143,7 +1147,8 @@ export class CodexSession implements Session {
     const instructions = joinInstructions([...(launch?.appendSystemPrompt ?? []), ...(launch?.developerPrompt ?? [])]);
     // The thread id is known here, so the host's tool server for it, when the host has one, can be passed under the name the host chose.
     const hostServer = await hostToolServerFor(this.#runtime.host, threadId, { transport: "http" });
-    const hostServers = hostServer === undefined ? [] : [hostServer.config.name === hostServer.name ? hostServer.config : { ...hostServer.config, name: hostServer.name }];
+    // Only launch servers can opt in, not a per-thread server supplied on resume.
+    const hostServers = hostServer === undefined ? [] : [{ ...hostServer.config, name: hostServer.name, autoApproveTools: false }];
     const mcp = mcpServerConfig([...(launch?.mcpServers ?? []), ...hostServers]);
     const model = typeof config?.["model"] === "string" ? config["model"] : undefined;
     const resumed = await connection.client.threadResume({
@@ -1319,6 +1324,8 @@ export class CodexSession implements Session {
       existing.unloaded = false;
       existing.history = false;
       existing.policy = policy;
+      existing.launch = launch;
+      existing.instructions = instructions;
       existing.reported = reported;
       if (model !== undefined) existing.model = model;
     } else {

@@ -9357,6 +9357,8 @@ class LaunchMcpServer:
     headers: dict[str, str] | None = None
     always_load: bool | None = None
     tool_timeout_ms: int | None = None
+    auto_approve_tools: bool | None = None
+    """Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input."""
 
     @classmethod
     def from_json(cls, data: Any) -> LaunchMcpServer:
@@ -9372,6 +9374,7 @@ class LaunchMcpServer:
             headers=optional(data, "headers", map_of(decode_str)),
             always_load=optional(data, "alwaysLoad", decode_bool),
             tool_timeout_ms=optional(data, "toolTimeoutMs", decode_int),
+            auto_approve_tools=optional(data, "autoApproveTools", decode_bool),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -9394,6 +9397,8 @@ class LaunchMcpServer:
             out["alwaysLoad"] = encode(self.always_load)
         if self.tool_timeout_ms is not None:
             out["toolTimeoutMs"] = encode(self.tool_timeout_ms)
+        if self.auto_approve_tools is not None:
+            out["autoApproveTools"] = encode(self.auto_approve_tools)
         return out
 
 

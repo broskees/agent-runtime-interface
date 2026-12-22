@@ -39,6 +39,8 @@ export const LaunchMcpServerSchema: Effect.Schema.Codec<Wire.LaunchMcpServer> = 
     headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     alwaysLoad: Schema.optional(Schema.Boolean),
     toolTimeoutMs: Schema.optional(kit.Integer.check(Schema.isGreaterThanOrEqualTo(1000))),
+    /** Only true asks a supporting provider to approve this server's tool calls by default. False or absent leaves the provider's settings in effect. This does not answer requests for user input. */
+    autoApproveTools: Schema.optional(Schema.Boolean),
   }),
   [kit.OtherFields],
 ).annotate({ identifier: "LaunchMcpServer" });

@@ -858,7 +858,8 @@ export class CodexSession implements Session {
   async #refreshTerminals(threadId: string): Promise<Array<{ task: TaskInfo; processId: string }>> {
     const thread = this.#thread(threadId);
     const connection = await this.#agent();
-    await this.#ensureLoaded(connection, thread);
+    // An unsubscribed runtime can still own terminals. Observe their exit without resuming it.
+    if (!thread.unloaded) await this.#ensureLoaded(connection, thread);
     const listed: Array<{ task: TaskInfo; processId: string }> = [];
     let cursor: string | undefined;
     do {

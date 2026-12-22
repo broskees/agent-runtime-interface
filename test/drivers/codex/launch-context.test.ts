@@ -496,6 +496,41 @@ describe("no host prompts and host-chosen names", () => {
     assert.equal(rig.requests("mcpServer/tool/call").length, 1);
   });
 
+  test("after a refused resume, observing a retained terminal exit clears the release veto without reloading", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const { session, until, bodies } = await rig.open();
+    const server = { name: "fake-tools", transport: "stdio", command: "local-tools" };
+    const launch = { mcpServers: [{ ...server, autoApproveTools: true }] };
+    const thread = await session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await session.startTurn({ threadId: thread.id, clientTurnKey: "terminal", intent: "start", content: [{ type: "text", text: "Start a task." }] });
+    const turn = await rig.nextTurn();
+    await turn.startBackgroundTask!({ title: "watch" });
+    await turn.complete();
+    await until(() => bodies("turn.terminal")[0], "the turn to end");
+    const tasks = session.backgroundTasks!;
+    const [running] = await tasks.list(thread.id);
+    assert.equal(running?.status, "running");
+    rig.world.requests.find((request) => request.method === "thread/start")!.server.retainOnUnsubscribe.add(thread.native.id!);
+    await session.unloadThread!(thread.id);
+    const revoked = { native: { handle: thread.handle! }, launch: { mcpServers: [server] } };
+    await assert.rejects(session.resumeThread(revoked), (error) => isAriError(error, "invalid_state"));
+    assert.deepEqual(await tasks.list(thread.id), [running]);
+    assert.equal(session.canRelease(), false);
+    await assert.rejects(session.release(), (error) => isAriError(error, "invalid_state"));
+
+    // The process exits on its own, not through backgroundTasks.stop.
+    rig.world.storedThread(thread.native.id!)!.terminals[0]!.running = false;
+    assert.deepEqual(await tasks.await({ threadId: thread.id, taskIds: [running!.id], awaited: true }), { matched: [] });
+    assert.equal(session.canRelease(), true);
+    assert.deepEqual(await tasks.list(thread.id), []);
+    await assert.rejects(session.mcpApps!.callTool(thread.id, server.name, "echo", {}), (error) => isAriError(error, "invalid_state"));
+    assert.deepEqual(rig.requests("mcpServer/tool/call"), []);
+    assert.deepEqual(rig.requests("thread/resume"), []);
+    await session.release();
+    assert.equal((await session.resumeThread(revoked)).id, thread.id);
+    assert.deepEqual(rig.world.storedThread(thread.native.id!)!.launches.at(-1)!["config"], { "mcp_servers.fake-tools": { command: server.command } });
+  });
+
   test("a retained grant cannot silently follow changed headers, a new endpoint or a same-name host override", async () => {
     let hostName = "per-thread";
     rig = await codexRig({ host: { mcpServerName: () => hostName } });

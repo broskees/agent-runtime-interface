@@ -445,10 +445,24 @@ it does not require a prompt. This changes neither the sandbox nor the
 thread's approval policy. ARI does not answer forms or verification requests
 on the user's behalf.
 
-To change the setting on a loaded thread, unload it and resume with the
-updated launch. A fork inherits the source's current launch servers and
-instructions. Omitting the whole launch on resume reuses the launch the
-session remembers.
+The driver copies the launch when the host calls `createThread` or
+`resumeThread`. Editing the caller's object does not change a running
+thread or a later fork. A fork inherits its source's current launch
+servers and instructions. Omitting the whole launch on resume reuses
+the launch the session remembers.
+
+To change the setting, unload the thread and resume with the updated
+launch. `thread/unsubscribe` can leave the old runtime in memory. Codex
+can then report a successful resume while ignoring overrides
+([pinned source](https://github.com/openai/codex/blob/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex-rs/app-server/src/request_processors/thread_processor.rs#L4900-L4955)).
+Before changing the launch or effective server config in that process,
+the driver checks `thread/loaded/list` (vendored `ThreadLoadedListResponse`:
+"Thread ids for sessions currently loaded in memory."). If the old runtime
+remains, the driver returns `invalid_state` (`thread_loaded`), not a
+confirmation that the change took effect. A thread the host unloaded needs
+a successful resume before a turn or fork. When the session is idle, call
+`release()` and retry the resume with the updated launch. The driver does
+not restart other threads to force the change.
 
 `hostTools.mcpServerFor` is optional. A host with no tools of its own leaves
 it out, and a resume passes only the launch servers. A host that answers

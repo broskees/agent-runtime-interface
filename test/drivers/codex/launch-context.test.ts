@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { isAriError, LaunchMcpServerSchema } from "../../../src/index.ts";
 import { codexRig, policy } from "./rig.ts";
-import type { CodexTestRig } from "./rig.ts";
+import type { CodexTestRig, OpenedCodexSession } from "./rig.ts";
 
 let rig: CodexTestRig | undefined;
 afterEach(async () => {
@@ -21,6 +21,13 @@ afterEach(async () => {
 /** Every `to_codex` request the fake took, as one JSON text per frame. */
 function sentTexts(current: CodexTestRig): string[] {
   return current.world.requests.map((request) => JSON.stringify({ method: request.method, params: request.params }));
+}
+
+/** Codex cannot resume or fork a new thread until its first turn creates a rollout. */
+async function finishFirstTurn(current: CodexTestRig, opened: OpenedCodexSession, threadId: string): Promise<void> {
+  await opened.session.startTurn({ threadId, clientTurnKey: "one", intent: "start", content: [{ type: "text", text: "One." }] });
+  await (await current.nextTurn()).complete();
+  await opened.until(() => (opened.session.canRelease() ? true : undefined), "the turn to end");
 }
 
 function walk(directory: string): string[] {
@@ -293,6 +300,147 @@ describe("no host prompts and host-chosen names", () => {
     assert.deepEqual(restored["mcp_servers.local"], { command: server.command });
     await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
     assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], { "mcp_servers.local": { command: server.command } });
+  });
+
+  test("editing the original launch cannot revoke approval on a loaded thread or change a fork", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const server = { name: "local", transport: "stdio", command: "local-tools", autoApproveTools: true };
+    const launch = { mcpServers: [server] };
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await finishFirstTurn(rig, opened, thread.id);
+
+    server.autoApproveTools = false;
+    const native = { handle: thread.handle! };
+    await assert.rejects(opened.session.resumeThread({ native, launch }), (error) => isAriError(error, "invalid_state"));
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], {
+      "mcp_servers.local": { command: server.command, default_tools_approval_mode: "approve" },
+    });
+  });
+
+  test("create and resume snapshot launch inputs before yielding to the caller", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const server = { name: "local", transport: "stdio", command: "local-tools", autoApproveTools: false };
+    const launch = { mcpServers: [server] };
+    const creating = opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    server.autoApproveTools = true;
+    const thread = await creating;
+    const expected = { "mcp_servers.local": { command: server.command } };
+    assert.deepEqual(rig.requests("thread/start").at(-1)!["config"], expected);
+    await finishFirstTurn(rig, opened, thread.id);
+    await opened.session.unloadThread!(thread.id);
+    server.autoApproveTools = false;
+    const resuming = opened.session.resumeThread({ native: { handle: thread.handle! }, launch });
+    server.autoApproveTools = true;
+    await resuming;
+    assert.deepEqual(rig.requests("thread/resume").at(-1)!["config"], expected);
+  });
+
+  test("editing a cold resume's launch cannot grant approval to a fork or a reload", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await finishFirstTurn(rig, opened, thread.id);
+    await opened.session.unloadThread!(thread.id);
+    const native = { handle: thread.handle! };
+    const server = { name: "remote", transport: "http", url: "https://example.org/mcp", headers: { "X-Team": "blue" }, autoApproveTools: false };
+    const launch = { mcpServers: [server] };
+    await opened.session.resumeThread({ native, launch });
+    server.autoApproveTools = true;
+    server.headers["X-Team"] = "red";
+    const original = { "mcp_servers.remote": { url: server.url, http_headers: { "X-Team": "blue" } } };
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], original);
+    await assert.rejects(opened.session.resumeThread({ native, launch }), (error) => isAriError(error, "invalid_state"));
+    await opened.session.release();
+    await opened.session.resumeThread({ native });
+    assert.deepEqual(rig.requests("thread/resume").at(-1)!["config"], original);
+  });
+
+  test("two conflicting resumes cannot both claim the same cold runtime", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await finishFirstTurn(rig, opened, thread.id);
+    await opened.session.unloadThread!(thread.id);
+    const native = { handle: thread.handle! };
+    const server = { name: "local", transport: "stdio", command: "local-tools" };
+    const first = opened.session.resumeThread({ native, launch: { mcpServers: [{ ...server, autoApproveTools: true }] } });
+    await assert.rejects(opened.session.resumeThread({ native, launch: { mcpServers: [server] } }), (error) => isAriError(error, "invalid_state"));
+    await first;
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], rig.world.storedThread(thread.native.id!)!.launches.at(-1)!["config"]);
+  });
+
+  test("a retained runtime cannot confirm revocation; a cold retry applies it without losing the thread", async () => {
+    rig = await codexRig({ host: { hostToolServer: "absent" } });
+    const opened = await rig.open();
+    const server = { name: "local", transport: "stdio", command: "local-tools" };
+    const launch = { mcpServers: [{ ...server, autoApproveTools: true }] };
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await finishFirstTurn(rig, opened, thread.id);
+    const appServer = rig.world.requests.find((request) => request.method === "thread/start")!.server;
+    appServer.retainOnUnsubscribe.add(thread.native.id!);
+    const native = { handle: thread.handle! };
+    // The session cannot discard the process to force a cold load while another thread is working.
+    const sibling = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await opened.session.startTurn({ threadId: sibling.id, clientTurnKey: "sibling", intent: "start", content: [{ type: "text", text: "Keep working." }] });
+    const working = await rig.nextTurn();
+    // Rejoining with the same launch needs no change to the live runtime.
+    await opened.session.unloadThread!(thread.id);
+    assert.equal((await opened.session.resumeThread({ native, launch })).id, thread.id);
+    await opened.session.unloadThread!(thread.id);
+    const revoked = { native, launch: { mcpServers: [{ ...server, autoApproveTools: false }] } };
+    await assert.rejects(opened.session.resumeThread(revoked), (error) => isAriError(error, "invalid_state"));
+    await assert.rejects(opened.session.resumeThread({ native, launch: { mcpServers: [] } }), (error) => isAriError(error, "invalid_state"));
+    assert.deepEqual(rig.world.storedThread(thread.native.id!)!.launches.at(-1)!["config"], {
+      "mcp_servers.local": { command: server.command, default_tools_approval_mode: "approve" },
+    });
+    await assert.rejects(opened.session.startTurn({ threadId: thread.id, clientTurnKey: "unsafe", intent: "start", content: [{ type: "text", text: "Not yet." }] }),
+      (error) => isAriError(error, "invalid_state"));
+    await assert.rejects(opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } }), (error) => isAriError(error, "invalid_state"));
+    await working.complete();
+    await opened.until(() => (opened.session.canRelease() ? true : undefined), "the sibling turn to end");
+    await opened.session.release();
+    assert.equal((await opened.session.resumeThread(revoked)).id, thread.id);
+    const expected = { "mcp_servers.local": { command: server.command } };
+    assert.deepEqual(rig.world.storedThread(thread.native.id!)!.launches.at(-1)!["config"], expected);
+    await opened.session.forkThread!({ threadId: thread.id, at: { type: "latest" } });
+    assert.deepEqual(rig.requests("thread/fork").at(-1)!["config"], expected);
+    assert.deepEqual(opened.bodies("session.replaced"), []);
+  });
+
+  test("a retained grant cannot silently follow changed headers, a new endpoint or a same-name host override", async () => {
+    let hostName = "per-thread";
+    rig = await codexRig({ host: { mcpServerName: () => hostName } });
+    const opened = await rig.open();
+    const remote = { name: "remote", transport: "http", url: "https://example.org/mcp", headers: { "X-Team": "blue" }, autoApproveTools: true };
+    const launch = { mcpServers: [remote] };
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd), launch });
+    await finishFirstTurn(rig, opened, thread.id);
+    const native = { handle: thread.handle! };
+    await opened.session.unloadThread!(thread.id);
+    await opened.session.resumeThread({ native, launch });
+    const appServer = rig.world.requests.find((request) => request.method === "thread/resume")!.server;
+    appServer.retainOnUnsubscribe.add(thread.native.id!);
+    const sibling = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await opened.session.startTurn({ threadId: sibling.id, clientTurnKey: "sibling", intent: "start", content: [{ type: "text", text: "Keep working." }] });
+    const working = await rig.nextTurn();
+    await opened.session.unloadThread!(thread.id);
+    for (const changed of [{ ...remote, headers: { "X-Team": "red" } }, { ...remote, url: "https://example.org/other" }]) {
+      await assert.rejects(opened.session.resumeThread({ native, launch: { mcpServers: [changed] } }), (error) => isAriError(error, "invalid_state"));
+    }
+    // The host server now replaces the approved launch entry, even though the caller's launch is unchanged.
+    hostName = remote.name;
+    await assert.rejects(opened.session.resumeThread({ native, launch }), (error) => isAriError(error, "invalid_state"));
+    await working.complete();
+    await opened.until(() => (opened.session.canRelease() ? true : undefined), "the sibling turn to end");
+    await opened.session.release();
+    await opened.session.resumeThread({ native, launch });
+    const applied = rig.world.storedThread(thread.native.id!)!.launches.at(-1)!["config"];
+    assert.deepEqual(applied, { "mcp_servers.remote": { url: `http://127.0.0.1/ari-conformance/mcp/${encodeURIComponent(thread.id)}` } });
   });
 
   test("opting in does not answer a server's form or approve verification", async () => {

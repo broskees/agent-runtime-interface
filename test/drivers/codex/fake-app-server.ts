@@ -388,8 +388,12 @@ export class FakeAppServer {
   readonly store: FakeCodexStore;
   readonly memory: MemoryProcess;
   readonly environment: { readonly [name: string]: string };
-  /** Threads this process has loaded, and its one connection is subscribed to. */
+  /** Threads this process has loaded, including a runtime kept after unsubscribe. */
   readonly loaded = new Set<string>();
+  /** Simulate a failed shutdown: no thread/closed, and a resume rejoins the old runtime
+   * (thread_processor.rs:1203–1233, 4900–4955). */
+  readonly retainOnUnsubscribe = new Set<string>();
+  readonly #unsubscribed = new Set<string>();
   readonly #pending = new Map<number, PendingServerRequest>();
   /** Every server request this process sent, by id: what it asked. */
   readonly #sent = new Map<number, string>();
@@ -614,6 +618,15 @@ export class FakeAppServer {
       }
       case "thread/list":
         return this.#listThreads(params);
+      case "thread/loaded/list": {
+        // thread_processor.rs:3201–3249: sorted runtime ids, not subscription ids.
+        const cursor = params["cursor"];
+        if (typeof cursor === "string" && !isUuid(cursor)) throw new RpcFailure(-32600, `invalid cursor: ${cursor}`);
+        const ids = [...this.loaded].sort().filter((id) => typeof cursor !== "string" || id > cursor);
+        const limit = typeof params["limit"] === "number" ? Math.max(1, params["limit"]) : ids.length;
+        const data = ids.slice(0, limit);
+        return { data, nextCursor: data.length < ids.length ? data.at(-1) : null };
+      }
       case "thread/archive":
         return this.#archive(params);
       case "thread/unarchive": {
@@ -629,6 +642,11 @@ export class FakeAppServer {
       case "thread/unsubscribe": {
         const threadId = params["threadId"] as string;
         if (!this.loaded.has(threadId)) return { status: "notLoaded" };
+        if (this.#unsubscribed.has(threadId)) return { status: "notSubscribed" };
+        if (this.retainOnUnsubscribe.has(threadId)) {
+          this.#unsubscribed.add(threadId);
+          return { status: "unsubscribed" };
+        }
         this.loaded.delete(threadId);
         return new Answer({ status: "unsubscribed" }, () => this.notify("thread/closed", { threadId }));
       }
@@ -831,7 +849,10 @@ export class FakeAppServer {
     const thread = this.store.threads.get(threadId);
     if (thread === undefined || !thread.materialized) throw new RpcFailure(-32600, NO_ROLLOUT(threadId));
     // This connection has it loaded: Codex keeps the running thread as it is and ignores the overrides.
-    if (this.loaded.has(threadId)) return this.#threadResponse(thread, params, params["excludeTurns"] !== true);
+    if (this.loaded.has(threadId)) {
+      this.#unsubscribed.delete(threadId);
+      return this.#threadResponse(thread, params, params["excludeTurns"] !== true);
+    }
     const heldElsewhere = this.world.servers.some((server) => server !== this && server.alive && server.loaded.has(threadId));
     if (this.store.locked.has(threadId) || heldElsewhere) throw new RpcFailure(-32603, LOCKED_MESSAGE(threadId));
     if (typeof params["cwd"] === "string") thread.cwd = this.world.realpath(params["cwd"]);

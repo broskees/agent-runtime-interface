@@ -6,6 +6,9 @@
   on that launch server alone. ARI does not answer elicitations for it.
 - After an unload and resume with a changed launch, forks and reloads use
   the current servers and launch instructions instead of the original ones.
+- The driver copies launch inputs and refuses a changed launch if Codex
+  still holds the old runtime after unsubscribe. Release the idle session
+  and retry the resume rather than assuming a tool grant was revoked.
 
 ## 0.1.0 (unreleased)
 

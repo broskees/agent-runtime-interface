@@ -216,6 +216,29 @@ describe("the fake app-server follows pinned Codex", () => {
     client.world.dispose();
   });
 
+  test("unsubscribe can leave a loaded runtime that ignores resume overrides", async () => {
+    // thread_processor.rs:1203–1233, 3201–3249, 4900–4955.
+    const client = rawAppServer();
+    await client.handshake();
+    const first = await client.startThread();
+    const threadId = await client.startThread({ config: { "mcp_servers.local": { command: "local-tools", default_tools_approval_mode: "approve" } } });
+    await client.result("turn/start", { threadId, input: [{ type: "text", text: "One.", text_elements: [] }] });
+    await (await nextTurn(client.world)).complete();
+    client.world.servers[0]!.retainOnUnsubscribe.add(threadId);
+    assert.deepEqual(await client.result("thread/unsubscribe", { threadId }), { status: "unsubscribed" });
+    assert.deepEqual(await client.result("thread/unsubscribe", { threadId }), { status: "notSubscribed" });
+    const page = await client.result("thread/loaded/list", { limit: 1 });
+    assert.deepEqual(page, { data: [first], nextCursor: first });
+    assert.deepEqual(await client.result("thread/loaded/list", { cursor: page["nextCursor"] }), { data: [threadId], nextCursor: null });
+    await client.result("thread/resume", { threadId, config: { "mcp_servers.local": { command: "local-tools" } } });
+    assert.equal(client.world.storedThread(threadId)!.launches.length, 1, "the original launch is still active");
+    assert.ok(!client.frames.some((frame) => frame["method"] === "thread/closed"));
+    await client.result("thread/unsubscribe", { threadId: first });
+    assert.deepEqual(await client.result("thread/unsubscribe", { threadId: first }), { status: "notLoaded" });
+    assert.deepEqual(client.world.validator.problems, []);
+    client.world.dispose();
+  });
+
   test("approval settings persist: omitted on resume or fork they keep the thread's or the source's; turn/start overrides last", async () => {
     // thread_processor.rs:4782–4791, 5788–5794; turn_processor.rs:865–990.
     const client = rawAppServer();

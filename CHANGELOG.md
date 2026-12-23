@@ -2,6 +2,18 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+Assistant message phases. An `assistant_message` item may now carry `phase`:
+`commentary`, `partial_answer` or `final_answer`, the harness's own label for
+its text. The field is optional and the set is open; absent means unknown,
+not a final answer. A driver sets it only when its harness reports it, and
+only the Codex driver does: through 0.3.5 it dropped Codex's `phase`. Other
+drivers are unchanged. The Rust, Python and Go clients have the field; a
+client generated before it decodes such an event without error but drops
+`phase` when it encodes the event again. See "Assistant message phases" in
+`spec/v1/README.md` and "Message phases" in `docs/drivers/codex.md`.
+
 ## 0.3.5
 
 Codex. A host can set `LaunchMcpServer.autoApproveTools: true` to ask Codex

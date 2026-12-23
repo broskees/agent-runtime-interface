@@ -1,5 +1,13 @@
 # Changelog: `ari/drivers/codex`
 
+## Unreleased
+
+- An `agentMessage`'s `phase` (`commentary`, `partial_answer`,
+  `final_answer`) is now the `assistant_message` item's `phase`, live and
+  from history. Through 0.3.5 the driver dropped it. A missing, null or
+  unknown phase gives none, and the driver never infers one. See "Message
+  phases" in `docs/drivers/codex.md`.
+
 ## 0.3.5
 
 - `autoApproveTools: true` sets `default_tools_approval_mode` to `approve`

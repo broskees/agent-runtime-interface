@@ -3677,12 +3677,32 @@ type SearchResult struct {
 	Snippet *string `json:"snippet,omitzero"`
 }
 
+// How the producer classified an assistant message's text. `commentary`: narration mid-turn, such as a preamble or progress; more output or tool calls may follow. `partial_answer`: stable answer text that more output or tool calls may follow. `final_answer`: the producer's declared terminal answer for the turn. A driver sets it only when the harness itself reports it, and never infers one.
+//
+// Open: any string is kept; Recognized reports whether this client knows it.
+type AssistantPhase string
+
+const (
+	AssistantPhaseCommentary    AssistantPhase = "commentary"
+	AssistantPhasePartialAnswer AssistantPhase = "partial_answer"
+	AssistantPhaseFinalAnswer   AssistantPhase = "final_answer"
+)
+
+// Recognized reports whether this client knows the value.
+func (v AssistantPhase) Recognized() bool {
+	switch v {
+	case AssistantPhaseCommentary, AssistantPhasePartialAnswer, AssistantPhaseFinalAnswer:
+		return true
+	}
+	return false
+}
+
 type ItemError struct {
 	Message string  `json:"message"`
 	Code    *string `json:"code,omitzero"`
 }
 
-// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
+// One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`, assistant messages `phase`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`.
 type Item struct {
 	ID     string     `json:"id"`
 	Kind   ItemKind   `json:"kind"`
@@ -3697,8 +3717,10 @@ type Item struct {
 	// True when tool output or a diff hit the session's payload limits.
 	Truncated *bool `json:"truncated,omitzero"`
 	// Host metadata echoed back on user messages.
-	HostMeta   AnyValue        `json:"hostMeta,omitzero"`
-	Text       *string         `json:"text,omitzero"`
+	HostMeta AnyValue `json:"hostMeta,omitzero"`
+	Text     *string  `json:"text,omitzero"`
+	// On `assistant_message` items only, when the harness reported a phase. Absent means the phase is unknown.
+	Phase      *AssistantPhase `json:"phase,omitzero"`
 	Content    []ContentBlock  `json:"content,omitzero"`
 	Reasoning  *string         `json:"reasoning,omitzero"`
 	Output     *string         `json:"output,omitzero"`
@@ -3731,28 +3753,30 @@ type ItemPatch struct {
 	Status *ItemStatus      `json:"status,omitzero"`
 	TurnID Nullable[string] `json:"turnId,omitzero"`
 	// The item this one sits under. Each item of a subagent's transcript names the call that spawned the subagent.
-	ParentItemID Nullable[string]         `json:"parentItemId,omitzero"`
-	Title        Nullable[string]         `json:"title,omitzero"`
-	StartedAt    Nullable[string]         `json:"startedAt,omitzero"`
-	CompletedAt  Nullable[string]         `json:"completedAt,omitzero"`
-	Truncated    Nullable[bool]           `json:"truncated,omitzero"`
-	HostMeta     AnyValue                 `json:"hostMeta,omitzero"`
-	Text         Nullable[string]         `json:"text,omitzero"`
-	Content      Nullable[[]ContentBlock] `json:"content,omitzero"`
-	Reasoning    Nullable[string]         `json:"reasoning,omitzero"`
-	Output       Nullable[string]         `json:"output,omitzero"`
-	Plan         Nullable[string]         `json:"plan,omitzero"`
-	Command      Nullable[[]string]       `json:"command,omitzero"`
-	Cwd          Nullable[string]         `json:"cwd,omitzero"`
-	ExitCode     Nullable[int64]          `json:"exitCode,omitzero"`
-	DurationMs   Nullable[float64]        `json:"durationMs,omitzero"`
-	Changes      Nullable[[]FileChange]   `json:"changes,omitzero"`
-	Paths        Nullable[[]string]       `json:"paths,omitzero"`
-	Query        Nullable[string]         `json:"query,omitzero"`
-	Results      Nullable[[]SearchResult] `json:"results,omitzero"`
-	Tool         Nullable[ToolInvocation] `json:"tool,omitzero"`
-	Todos        Nullable[[]TodoEntry]    `json:"todos,omitzero"`
-	Image        Nullable[ImageContent]   `json:"image,omitzero"`
+	ParentItemID Nullable[string] `json:"parentItemId,omitzero"`
+	Title        Nullable[string] `json:"title,omitzero"`
+	StartedAt    Nullable[string] `json:"startedAt,omitzero"`
+	CompletedAt  Nullable[string] `json:"completedAt,omitzero"`
+	Truncated    Nullable[bool]   `json:"truncated,omitzero"`
+	HostMeta     AnyValue         `json:"hostMeta,omitzero"`
+	Text         Nullable[string] `json:"text,omitzero"`
+	// On `assistant_message` items only, when the harness reported a phase. `null` clears a phase the harness no longer reports.
+	Phase      Nullable[AssistantPhase] `json:"phase,omitzero"`
+	Content    Nullable[[]ContentBlock] `json:"content,omitzero"`
+	Reasoning  Nullable[string]         `json:"reasoning,omitzero"`
+	Output     Nullable[string]         `json:"output,omitzero"`
+	Plan       Nullable[string]         `json:"plan,omitzero"`
+	Command    Nullable[[]string]       `json:"command,omitzero"`
+	Cwd        Nullable[string]         `json:"cwd,omitzero"`
+	ExitCode   Nullable[int64]          `json:"exitCode,omitzero"`
+	DurationMs Nullable[float64]        `json:"durationMs,omitzero"`
+	Changes    Nullable[[]FileChange]   `json:"changes,omitzero"`
+	Paths      Nullable[[]string]       `json:"paths,omitzero"`
+	Query      Nullable[string]         `json:"query,omitzero"`
+	Results    Nullable[[]SearchResult] `json:"results,omitzero"`
+	Tool       Nullable[ToolInvocation] `json:"tool,omitzero"`
+	Todos      Nullable[[]TodoEntry]    `json:"todos,omitzero"`
+	Image      Nullable[ImageContent]   `json:"image,omitzero"`
 	// The subagent whose own transcript holds this item: its owner. Absent on the parent thread's own items, spawn calls included; a spawn call made inside a subagent's transcript carries that subagent. A spawn call never names the subagents it started: each of their records points to it with `parentItemId`.
 	SubagentID Nullable[string]    `json:"subagentId,omitzero"`
 	RequestID  Nullable[string]    `json:"requestId,omitzero"`

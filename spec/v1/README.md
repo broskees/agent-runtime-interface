@@ -84,6 +84,52 @@ policy, or a resume of a thread the session holds, that names no mode sends
 the harness nothing, and the thread keeps its mode. Each driver's page in
 `docs/drivers/` says what its harness reports.
 
+## Assistant message phases
+
+An `assistant_message` item may carry `phase`, the harness's own label for
+its text:
+
+| `phase` | Meaning |
+|---|---|
+| `commentary` | Narration mid-turn, such as a preamble or progress. More output or tool calls may follow. |
+| `partial_answer` | Stable answer text. More output or tool calls may follow. |
+| `final_answer` | The harness's declared terminal answer for the turn. |
+
+- A driver sets `phase` only when its harness reports one. It never infers a
+  phase from the text, the item's place in the turn or the turn's end. The
+  Codex driver is the only one that sets it (`docs/drivers/codex.md`).
+- Absent means unknown, not `final_answer`. A host keeps its own behavior for
+  a message with no phase.
+- `phase` may come on the upsert that opens the item, or first on a later
+  one, such as the settling upsert. `null` in a patch clears it. The settled
+  item and the thread's history carry the same phase.
+- The set is open: a host keeps a value it does not know and treats it as
+  unknown.
+- `phase` is not a status. The item's `status` and the turn's
+  `turn.terminal` still say when work ends.
+
+These three events are the Codex driver's output for the live Codex 0.172.0
+recording `test/drivers/codex/recordings/approval_allowed.ndjson`, exactly as
+`test/item-phase.test.ts` checks them. They open a commentary message, settle
+it, then settle the final answer; deltas and a command run in between.
+
+<!-- assistant-phase-examples -->
+```json
+{"seq":7,"at":"2026-12-14T21:33:33.737Z","sessionId":"session_2a551b4617f598f17dec0e6e6127b9c9","threadId":"thread_ff992c39cbf2a4023185650c1178142d","turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","body":{"type":"item.upsert","item":{"id":"item_ca5f6bc767cd9b660590d0a14e050ec8","native":{"id":"msg_044a9b4680eee2ec016b07c629e88087d2831c93eb5bb8644e","strength":"strong"},"turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","startedAt":"2026-11-26T05:39:53.932Z","kind":"assistant_message","status":"running","text":"","phase":"commentary"}}}
+{"seq":20,"at":"2026-12-14T21:33:33.737Z","sessionId":"session_2a551b4617f598f17dec0e6e6127b9c9","threadId":"thread_ff992c39cbf2a4023185650c1178142d","turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","body":{"type":"item.upsert","item":{"id":"item_ca5f6bc767cd9b660590d0a14e050ec8","native":{"id":"msg_044a9b4680eee2ec016b07c629e88087d2831c93eb5bb8644e","strength":"strong"},"turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","startedAt":"2026-11-26T05:39:53.932Z","completedAt":"2026-11-26T05:39:54.382Z","kind":"assistant_message","status":"completed","text":"I’ll run the command exactly once in the current directory.","phase":"commentary"}}}
+{"seq":29,"at":"2026-12-14T21:33:33.743Z","sessionId":"session_2a551b4617f598f17dec0e6e6127b9c9","threadId":"thread_ff992c39cbf2a4023185650c1178142d","turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","body":{"type":"item.upsert","item":{"id":"item_a7fe7108775682dbd61a18e7fd95e631","native":{"id":"msg_044a9b4680eee2ec016b07c62d196087d282afecac7a53099b","strength":"strong"},"turnId":"turn_ec7f85b9be1826ca7d9ef3a6ea370772","startedAt":"2026-11-26T05:39:57.124Z","completedAt":"2026-11-26T05:39:57.247Z","kind":"assistant_message","status":"completed","text":"done","phase":"final_answer"}}}
+```
+
+`phase` is an optional field added within version 1, so an older consumer
+reads these events without error. What it does with the field differs:
+
+- The TypeScript reducer keeps fields it does not know (`applyPatch`), so an
+  older `ari/host` keeps `phase` in its item state.
+- A Rust, Python or Go client generated before the field decodes each item
+  into a type without it. When a host encodes such an event again, for
+  example to relay it, `phase` is gone. Such a host passes `phase` on only
+  after it moves to a client generated with the field.
+
 ## Event grammar
 
 Every session stream satisfies these rules. `ari/host`'s `EventGrammar` checks

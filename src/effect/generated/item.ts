@@ -69,6 +69,9 @@ export const SearchResultSchema: Effect.Schema.Codec<Wire.SearchResult> = Schema
   [kit.OtherFields],
 ).annotate({ identifier: "SearchResult" });
 
+/** How the producer classified an assistant message's text. `commentary`: narration mid-turn, such as a preamble or progress; more output or tool calls may follow. `partial_answer`: stable answer text that more output or tool calls may follow. `final_answer`: the producer's declared terminal answer for the turn. A driver sets it only when the harness itself reports it, and never infers one. */
+export const AssistantPhaseSchema: Effect.Schema.Codec<Wire.AssistantPhase> = Schema.Union([Schema.Literals(["commentary", "partial_answer", "final_answer"]), Schema.String]).annotate({ identifier: "AssistantPhase" });
+
 export const ItemErrorSchema: Effect.Schema.Codec<Wire.ItemError> = Schema.StructWithRest(
   Schema.Struct({
     message: Schema.String,
@@ -77,7 +80,7 @@ export const ItemErrorSchema: Effect.Schema.Codec<Wire.ItemError> = Schema.Struc
   [kit.OtherFields],
 ).annotate({ identifier: "ItemError" });
 
-/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
+/** One item of turn output. Payload fields by kind: messages and reviews use `text` (user messages may add `content`, assistant messages `phase`); `reasoning` uses `reasoning`; `command_execution` uses `command`, `cwd`, `exitCode`, `durationMs` and `output`; `file_change` uses `changes`; `file_read` uses `paths` and `output`; `file_search` and `web_search` use `query` and `results`; tool kinds use `tool` and `output`; `todo_list` uses `todos`; `proposed_plan` uses `plan`; `compaction` uses `text` for the summary; `image` uses `image`; `subagent_spawn` names no subagent (each subagent it started points to it with its own `parentItemId`); `system_notice` uses `text`; `error` uses `error`; extension kinds use `data` and `fallback`. */
 export const ItemSchema: Effect.Schema.Codec<Wire.Item> = Schema.StructWithRest(
   Schema.Struct({
     id: Schema.String,
@@ -95,6 +98,8 @@ export const ItemSchema: Effect.Schema.Codec<Wire.Item> = Schema.StructWithRest(
     /** Host metadata echoed back on user messages. */
     hostMeta: Schema.optional(Schema.suspend(() => AnyValueSchema)),
     text: Schema.optional(Schema.String),
+    /** On `assistant_message` items only, when the harness reported a phase. Absent means the phase is unknown. */
+    phase: Schema.optional(Schema.suspend(() => AssistantPhaseSchema)),
     content: Schema.optional(Schema.mutable(Schema.Array(Schema.suspend(() => ContentBlockSchema)))),
     reasoning: Schema.optional(Schema.String),
     output: Schema.optional(Schema.String),
@@ -137,6 +142,8 @@ export const ItemPatchSchema: Effect.Schema.Codec<Wire.ItemPatch> = Schema.Struc
     truncated: Schema.optional(Schema.Union([Schema.Boolean, Schema.Null])),
     hostMeta: Schema.optional(Schema.suspend(() => AnyValueSchema)),
     text: Schema.optional(Schema.Union([Schema.String, Schema.Null])),
+    /** On `assistant_message` items only, when the harness reported a phase. `null` clears a phase the harness no longer reports. */
+    phase: Schema.optional(Schema.Union([Schema.suspend(() => AssistantPhaseSchema), Schema.Null])),
     content: Schema.optional(Schema.Union([
   Schema.mutable(Schema.Array(Schema.suspend(() => ContentBlockSchema))),
   Schema.Null,

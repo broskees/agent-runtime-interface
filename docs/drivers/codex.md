@@ -336,6 +336,23 @@ supported member against the fake app-server.
   `web_search`, `imageView` `file_read`, review mode items `review`,
   `contextCompaction` `compaction`, `hookPrompt` `system_notice`; any other
   type is `x:codex.<type>` with a fallback.
+- **Message phases.** An `agentMessage`'s `phase` (`commentary`,
+  `partial_answer` or `final_answer`) becomes the `assistant_message` item's
+  `phase`, the ARI phase of the same name and meaning (spec/v1/README.md,
+  "Assistant message phases"). It goes out on the upsert that opens the item
+  when `item/started` has it, on the settling upsert, and from history
+  (`thread/read`, `thread/turns/list`). Codex documents the field in the
+  app-server's message schema, which the CLI writes with
+  `codex app-server generate-json-schema`
+  ([Codex App Server](https://learn.chatgpt.com/docs/app-server), "Message
+  schema"); the vendored schema's `MessagePhase` says "callers must treat
+  `None` as 'phase unknown'". So a missing or null phase gives the item no
+  `phase`, and so does a value the pinned schema does not list. The driver
+  never infers one. When an item opened with a phase and Codex settles it
+  with none, the settling upsert sends `phase: null`, so the host keeps what
+  the settled item and history say. Child agents' messages follow the same
+  rule. Codex 0.172.0 reports the phase on `item/started` already
+  (`test/drivers/codex/recordings/approval_allowed.ndjson`).
 - **Subagents.** The child runs on its own native thread. `thread/started`
   for a thread whose `parentThreadId` is a thread of the session, or a known
   child, announces it. Its record goes out then, unlinked. A `spawnAgent`

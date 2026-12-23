@@ -382,7 +382,7 @@ returned.
 | File-read approval | Y | Y | |
 | Approvals from subagents | – | Y | `CanUseTool` options carry `agentID` "if running within the context of a sub-agent" (SDK `CanUseTool`) |
 | Structured questions | Y | Y | |
-| Todo list / proposed plan | Y/Y | Y/Y | |
+| Todo list / proposed plan | Y/Y | Y/Y (see [The to-do list](#the-to-do-list)) | |
 | Subagents / exposes child thread ids | Y/– | Y/– | |
 | Wait for / close subagents | –/– | –/Y | `Query.stopTask(taskId)` stops a running task, and a subagent is a task (`task_started` with `task_type: "local_agent"`) |
 | Accepts system / developer context | Y/Y | Y/Y, through `system` and `first_user_message` | |
@@ -423,6 +423,32 @@ thread keeps its mode. Claude Code leaves plan mode only for a mode the
 driver names, so a policy that leaves `plan` for the default interaction
 without naming a mode is refused: `unsupported` with
 `runtimePolicy.switchInSession`.
+
+### The to-do list
+
+Claude Code keeps its list with `TodoWrite`, whose call carries the whole
+list, or with the newer `TaskCreate` and `TaskUpdate`, whose calls carry one
+change each. A `TodoWrite` call is itself the `todo_list` item. For the newer
+tools the driver keeps the list and gives each turn that changes it one
+`todo_list` item, with the whole list again at each change; the calls stay
+`tool_call` items. `TaskList` and `TaskGet` change nothing.
+
+A change counts once its result says that Claude Code made it. On the stream
+the result is data (`tool_use_result`, in the shapes `TaskCreateOutput` and
+`TaskUpdateOutput` of the SDK's `sdk-tools.d.ts`). `getSessionMessages()`
+gives only the text the model reads, so a snapshot takes it from there
+("Task #3 created successfully: …", "Updated task #3 …", as Claude Code
+2.1.357 writes them). A task goes by the id Claude Code gave it, never by its
+place or its subject. A result that names no id changes nothing.
+
+The first such call of a resumed or forked thread reads the thread's
+transcript once, for the tasks made before. What the driver does not show:
+
+- a task made before a compaction, after a restart of the driver: the
+  transcript the SDK returns starts at the compaction;
+- a change a subagent made, which stays a call in the subagent's transcript;
+- a change whose turn ended while the transcript was still read, until the
+  next change.
 
 ## The 42 optional members
 

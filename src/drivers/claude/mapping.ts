@@ -51,6 +51,11 @@ export function itemIdFor(threadId: string, nativeId: string): string {
   return deriveId({ kind: "item", native: strongRef(nativeId), identityVersion: CLAUDE_IDENTITY_VERSION, scope: threadId });
 }
 
+/** The native key of a turn's to-do list item: the prompt that started the turn, which the transcript keeps too, else the turn itself. */
+export function todoListKeyFor(turn: { readonly id: string; readonly promptUuid: string | undefined }): string {
+  return `todos:${turn.promptUuid ?? turn.id}`;
+}
+
 /** The user message the driver sent for a turn. */
 export function promptItemIdFor(threadId: string, promptUuid: string): string {
   return itemIdFor(threadId, `prompt:${promptUuid}`);

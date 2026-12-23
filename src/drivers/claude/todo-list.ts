@@ -37,7 +37,12 @@ export class ClaudeTodoList {
     if (isTodoListTool(name)) this.#calls.set(toolUseId, { name, input: asRecord(input) });
   }
 
-  /** Applies a call's `tool_result` block, with the result as data where the stream gave it. True when the list changed. */
+  /**
+   * Applies a call's `tool_result` block, with the result as data where the
+   * stream gave it. True when Claude Code carried the call out, also when the
+   * list has it already: a transcript read late holds the results that
+   * waited for it.
+   */
   answered(block: { [key: string]: unknown }, data?: unknown): boolean {
     const toolUseId = asString(block["tool_use_id"]);
     const call = toolUseId === undefined ? undefined : this.#calls.get(toolUseId);
@@ -48,17 +53,17 @@ export class ClaudeTodoList {
     return call.name === "TaskCreate" ? this.#created(call.input, asRecord(asRecord(data)["task"]), text) : this.#updated(call.input, asRecord(data), text);
   }
 
-  /** Applies one transcript row of the thread itself. True when the list changed. */
+  /** Applies one transcript row of the thread itself. True when it holds a call Claude Code carried out. */
   read(entry: ClaudeSessionMessage): boolean {
     const content = asRecord(entry.message)["content"];
     if (entry.parent_tool_use_id !== null || !Array.isArray(content)) return false;
-    let changed = false;
+    let carriedOut = false;
     for (const raw of content) {
       const block = asRecord(raw);
       if (entry.type === "assistant" && block["type"] === "tool_use" && typeof block["id"] === "string" && typeof block["name"] === "string") this.called(block["id"], block["name"], block["input"]);
-      else if (entry.type === "user" && block["type"] === "tool_result") changed = this.answered(block) || changed;
+      else if (entry.type === "user" && block["type"] === "tool_result") carriedOut = this.answered(block) || carriedOut;
     }
-    return changed;
+    return carriedOut;
   }
 
   #created(input: { [key: string]: unknown }, task: { [key: string]: unknown }, text: string): boolean {
@@ -72,18 +77,20 @@ export class ClaudeTodoList {
   #updated(input: { [key: string]: unknown }, data: { [key: string]: unknown }, text: string): boolean {
     const done = typeof data["success"] === "boolean" ? data["success"] : UPDATED.test(text);
     const id = asString(input["taskId"]);
-    const entry = id === undefined ? undefined : this.#entries.get(id);
-    // A task this thread's rows never showed (made before a compaction, or by a subagent) has no subject to show.
-    if (!done || entry === undefined) return false;
+    if (!done || id === undefined) return false;
     const status = asString(input["status"]);
-    if (status === "deleted") return this.#entries.delete(entry.id!);
-    const next: TodoEntry = {
+    if (status === "deleted") {
+      this.#entries.delete(id);
+      return true;
+    }
+    const entry = this.#entries.get(id);
+    // A task this thread's rows never showed (made before a compaction, or by a subagent) has no subject to show.
+    if (entry === undefined) return false;
+    this.#entries.set(id, {
       ...entry,
       text: asString(input["subject"]) ?? entry.text,
       status: status !== undefined && STATUSES.has(status) ? (status as TodoEntry["status"]) : entry.status,
-    };
-    if (next.text === entry.text && next.status === entry.status) return false;
-    this.#entries.set(entry.id!, next);
+    });
     return true;
   }
 }

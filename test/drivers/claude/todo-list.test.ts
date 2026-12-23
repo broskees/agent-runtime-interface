@@ -177,6 +177,35 @@ describe("the to-do list Claude Code keeps with TaskCreate and TaskUpdate", () =
     });
   });
 
+  test("a transcript that already has the results of the calls that wait for it still gives the turn its list", async () => {
+    await withRig(async (rig) => {
+      const thread = await rig.thread();
+      await inTurn(rig, thread.id, async (tasks) => {
+        await tasks.create("1", "Read the code");
+        await tasks.create("2", "Drop me");
+      });
+      const read = rig.world.sdk.getSessionMessages;
+      for (const change of [["1", { status: "completed" }, ["1 completed Read the code", "2 pending Drop me"]], ["2", { status: "deleted" }, ["1 completed Read the code"]]] as const) {
+        let release = (): void => undefined;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const { log, turn } = await resumedElsewhere(rig, thread.handle!);
+        (rig.world.sdk as { getSessionMessages: typeof read }).getSessionMessages = async (...args) => {
+          await held;
+          return read(...args);
+        };
+        await turn(async (tasks) => {
+          await tasks.update(change[0], change[1]);
+          await until(() => log.find((event) => event.body.type === "item.upsert" && event.body.item.output?.startsWith("Updated") === true), "the call's result");
+          release();
+          await until(() => lists(log.events)[0], "the list");
+        });
+        assert.deepEqual(rows(lists(log.events)[0]!.todos), change[2]);
+      }
+    });
+  });
+
   test("a turn that ends while the transcript is read gets no late item; the next change shows the whole list", async () => {
     await withRig(async (rig) => {
       const thread = await rig.thread();

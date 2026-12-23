@@ -253,6 +253,14 @@ function isObject(value: unknown): value is { [key: string]: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// JSON.parse may already have rounded a native integer. Never present a
+// different account, file or record id for approval.
+function unsafeApprovalNumber(value: unknown): boolean {
+  if (typeof value === "number") return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+  if (Array.isArray(value)) return value.some(unsafeApprovalNumber);
+  return isObject(value) && Object.values(value).some(unsafeApprovalNumber);
+}
+
 function joinInstructions(parts: ReadonlyArray<string | undefined>): string | undefined {
   const present = parts.filter((part): part is string => part !== undefined && part.trim() !== "");
   return present.length === 0 ? undefined : present.join("\n\n");
@@ -830,6 +838,9 @@ export class CodexSession implements Session {
     }
     if (input.optionId !== undefined && !(request.options ?? []).some((option) => option.optionId === input.optionId)) {
       throw callErrors.validation([{ message: `no option ${input.optionId}`, path: ["optionId"] }]);
+    }
+    if (request.kind === "mcp_elicitation" && !request.questions?.length && input.optionId === undefined) {
+      throw callErrors.validation([{ message: "an MCP confirmation requires an explicit option", path: ["optionId"] }]);
     }
     if (input.optionId === undefined && input.answers === undefined) throw callErrors.validation([{ message: "respond needs optionId or answers", path: [] }]);
     pending.reply!(input);
@@ -2130,7 +2141,11 @@ export class CodexSession implements Session {
     const origin = this.#origin(params.threadId, params.turnId);
     if (origin === undefined) return Promise.resolve({ action: "decline" });
     const turnId = origin.turn?.id;
-    const nativeKey = `elicitation:${params.serverName}:${"elicitationId" in params ? params.elicitationId : "message" in params ? params.message : params.challenge}`;
+    // A verification challenge or opaque form cannot be answered with a yes/no decision.
+    if (params.mode !== "form" && params.mode !== "url") return Promise.resolve({ action: "decline" });
+    // Live requests have no item id. Identical prompts can overlap, and the
+    // app-server can reuse its RPC ids when it restarts within this session.
+    const nativeKey = `elicitation:${globalThis.crypto.randomUUID()}`;
     const questions: Question[] = [];
     if (params.mode === "form") {
       const required = new Set(params.requestedSchema.required ?? []);
@@ -2148,16 +2163,21 @@ export class CodexSession implements Session {
     } else if (params.mode === "url") {
       questions.push({ id: "url", type: "url", prompt: params.message, url: params.url });
     }
-    const title = "message" in params ? params.message : params.title;
+    const confirmation = questions.length === 0;
+    const meta = confirmation && isObject(params._meta) && params._meta["codex_approval_kind"] === "mcp_tool_call" ? params._meta : undefined;
+    const toolName = meta?.["tool_name"];
+    const name = typeof toolName === "string" && toolName.trim() ? `${toolName}\n${params.message}` : params.message;
+    const input = meta?.["tool_params"];
+    if (unsafeApprovalNumber(input)) return Promise.resolve({ action: "decline" });
     return this.#pendingRequest(
       {
         id: requestIdFor(origin.thread.thread.id, nativeKey),
         native: strongRef(nativeKey),
         kind: "mcp_elicitation",
         origin: { threadId: origin.thread.thread.id, ...(turnId === undefined ? {} : { turnId }) },
-        subject: { tool: { server: params.serverName, name: title } },
+        subject: { tool: { server: params.serverName, name, ...(input === undefined ? {} : { input }) } },
         options: [
-          { optionId: "accept", label: "Submit", decision: "accept", scope: "once" },
+          { optionId: "accept", label: confirmation ? "Allow once" : "Submit", decision: "accept", scope: "once" },
           { optionId: "decline", label: "Decline", decision: "decline" },
           { optionId: "cancel", label: "Cancel", decision: "cancel" },
         ],

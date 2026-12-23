@@ -170,7 +170,7 @@ schema `vendor-schemas/codex/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex_app_
 | Wait for / close subagents | Y/Y | –/Y | Closing is `turn/interrupt` on the subagent's thread. Waiting is a tool the model calls (`CollabAgentTool` `"wait"` in the schema); there is no client request to wait. |
 | Accepts system / developer context | Y/Y | developer only | `ThreadStartParams.baseInstructions` replaces Codex's whole base prompt rather than adding to it, so host system and developer text both go to `developerInstructions` (thread start, resume, fork) and per-turn text to `additionalContext`. `context.instructionChannels` is `["developer"]`. |
 | Can generate summaries | Y | – | No request returns a summary: `thread/compact/start` answers `{}` (schema: `ThreadCompactStartResponse`). Handoff summaries in `injectHistory` are accepted. |
-| Native turn / item / request ID strength | strong/strong/strong | strong/strong/strong | A request's native id is the server request kind plus its item id (JSON-RPC ids restart at 0 per process). |
+| Native turn / item / request ID strength | strong/strong/strong | strong/strong/strong | Item requests use the server request kind and item id. Live MCP elicitations get a fresh id per call because prompts can repeat and JSON-RPC ids restart at 0 per process. |
 | Policy enforcement | native | native, all five modes | `auto` is `approvalsReviewer: "auto_review"`; every other mode names `"user"`. The driver names the reviewer on every start, resume, fork and per-turn policy, because Codex keeps a thread's reviewer when a request leaves it out (app-server `thread_processor.rs:4782–4791`, `5788–5794`). `policy.native` is passed on: its `approvalPolicy`, `sandbox`, `sandboxPolicy` and `approvalsReviewer` replace the mode's, and its `permissions` (a named profile) goes on start, resume, fork and turn. Codex refuses a profile with a sandbox on one request (schema: `ThreadStartParams.permissions`, `TurnStartParams.permissions`), so a profile wins over the sandbox the mode sets, which is then not sent; a sandbox `native` names itself is sent with it, for Codex to judge. |
 
 ### The mode Codex reports
@@ -275,6 +275,17 @@ supported member against the fake app-server.
   (`turn_processor.rs:1550–1605`), so `interruptTurn` returns after the turn
   stopped. `no active turn to interrupt` and `expected active turn id ...`
   mean the turn already ended.
+- **MCP confirmations.** A live `mcp_elicitation` without questions needs
+  an explicit `optionId` (`accept` once, `decline` or `cancel`). Show a
+  decision card with the server, prompt and supplied arguments. An empty
+  answers map leaves the request pending. For Codex tool approvals the
+  driver includes the tool name with the prompt and copies `_meta.tool_params`
+  to `subject.tool.input` ([Codex source](https://github.com/openai/codex/blob/3d86e43b075adeba2193ec5c22ac92f55afd82e6/codex-rs/core/src/mcp_tool_call.rs#L2397-L2530)).
+  Treat those arguments as sensitive. The driver declines arguments containing
+  an integer outside JavaScript’s safe range to avoid showing a rounded id.
+  Forms with fields and URL prompts
+  stay questions. The driver declines unsupported verification challenges
+  and opaque form modes.
 - **Async questions.** An `agentMessage` item with `delivery: "async"` and
   `questions` becomes a `user_input` request with `response: { mode:
   "message" }` and `survivesRestart: true`. It stays pending when its turn

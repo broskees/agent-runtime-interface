@@ -351,6 +351,7 @@ export interface CodexNativeTurn extends NativeTurn {
   ): Promise<{ decision: Promise<unknown> }>;
   /** A file-change approval for an item `changeFiles` reported; resolves with the client's decision. */
   fileChangeApproval(itemId: string): Promise<{ decision: Promise<unknown> }>;
+  elicit(params: JsonObject): Promise<unknown>;
   /** A blocking `item/tool/requestUserInput`; resolves with the client's answers. */
   requestUserInput(questions: ReadonlyArray<{ id: string; question: string; options?: string[] }>): Promise<{ answers: Promise<unknown> }>;
   /** A dynamic tool call to the client; resolves with the client's result. */
@@ -1828,6 +1829,10 @@ export class FakeCodexWorld {
         live();
         const decision = server.request("item/fileChange/requestApproval", { threadId: turn.threadId, turnId: turn.id, itemId, startedAtMs: Date.now() });
         return { decision: decision.then((result) => (isObject(result) ? result["decision"] : result)) };
+      },
+      elicit: (params) => {
+        live();
+        return server.request("mcpServer/elicitation/request", { threadId: turn.threadId, turnId: turn.id, serverName: "example", ...params });
       },
       requestUserInput: async (questions) => {
         live();

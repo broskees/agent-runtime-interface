@@ -116,3 +116,8 @@ First version of `ari/drivers/claude` and `ari/meta/claude`.
   diagnostic), and Claude Code gets only the launch MCP servers; any other
   error from the host is a `warn` diagnostic. The thread starts either way;
   an earlier build failed it on `unsupported`.
+- Claude Code's newer task tools give a `todo_list` item too. `TaskCreate`
+  and `TaskUpdate` carry one change each, so the driver keeps the list and
+  each turn that changes it has one `todo_list` item with all of it, live and
+  in a snapshot. The calls stay `tool_call` items, as before. A resumed
+  thread's list starts from its transcript, read when a call first needs it.

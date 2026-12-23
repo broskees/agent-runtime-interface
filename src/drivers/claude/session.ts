@@ -95,6 +95,7 @@ import {
   subagentIdFor,
   taskIdFor,
   threadIdFor,
+  todoListKeyFor,
   toolItemFields,
   toolItemKind,
   toolResultText,
@@ -133,6 +134,7 @@ import type {
   ClaudeUuid,
   ClaudeApiRetryMessage,
 } from "./sdk.ts";
+import { ClaudeTodoList, isTodoListTool } from "./todo-list.ts";
 
 /** What a session needs from its instance. */
 export interface ClaudeSessionContext {
@@ -316,6 +318,10 @@ interface ClaudeThread {
   readonly tasks: Map<string, TaskState>;
   /** Subagent transcripts, by the tool_use id of the call that spawned each. */
   readonly children: Map<string, ChildTranscript>;
+  /** Claude Code's to-do list; undefined until a call that changes it needs what the transcript already says. */
+  todoList: ClaudeTodoList | undefined;
+  /** What waits for that transcript, in order, while it is read. */
+  todoListWaiting: Array<(list: ClaudeTodoList) => void> | undefined;
   providerTurns: number;
   commands: string[] | undefined;
   goal: AriGoal | null;
@@ -685,6 +691,8 @@ export class ClaudeSession implements Session {
       steers: new Map(),
       tasks: new Map(),
       children: new Map(),
+      todoList: undefined,
+      todoListWaiting: undefined,
       providerTurns: 0,
       commands: undefined,
       goal: null,
@@ -824,6 +832,8 @@ export class ClaudeSession implements Session {
   }
 
   async #startQuery(thread: ClaudeThread, mode: StartMode): Promise<LiveQuery> {
+    // A new session has no list yet, so there is no transcript to read for one.
+    if (mode.kind === "new") thread.todoList ??= new ClaudeTodoList();
     // A new query starts in the mode its options give it (or the user's settings do); Claude Code reports it at the next turn.
     thread.reportedMode = undefined;
     this.#refreshMode(thread);
@@ -1213,6 +1223,8 @@ export class ClaudeSession implements Session {
         if (spawned !== undefined) this.#children.bind(spawned.scope, { spawnItemId: itemId });
         // A SetGoal call alone sets nothing: its result says whether Claude Code set the goal or only proposed it.
         if (tool.name === "SetGoal" && turn !== undefined) turn.goalMayChange = true;
+        // Only the thread's own calls: a subagent's stay plain items of its transcript.
+        if (turn !== undefined && isTodoListTool(tool.name)) this.#withTodoList(thread, (list) => list.called(tool.id, tool.name, tool.input));
       }
     });
     scope.blocksSeen.set(message.message.id, seen + message.message.content.length);
@@ -1236,7 +1248,53 @@ export class ClaudeSession implements Session {
         ...(capped.truncated ? { truncated: true } : {}),
         completedAt: nowIso(),
       });
+      // The structured result belongs to the message, so it names a call only when the message holds one result.
+      const data = content.filter((each) => asRecord(each)["type"] === "tool_result").length === 1 ? message.tool_use_result : undefined;
+      const turn = thread.turn;
+      if (turn !== undefined && scope === turn && (thread.todoList !== undefined || thread.todoListWaiting !== undefined)) this.#onTodoResult(thread, turn, block, data);
     }
+  }
+
+  // The to-do list.
+
+  /**
+   * Runs `use` with the thread's to-do list, in the order asked. A resumed or
+   * forked thread's list starts as its transcript has it, read once, when the
+   * first call needs it: most turns never do, and a long transcript takes
+   * seconds. What is applied again on top of it ends the same.
+   */
+  #withTodoList(thread: ClaudeThread, use: (list: ClaudeTodoList) => void): void {
+    if (thread.todoList !== undefined) return use(thread.todoList);
+    if (thread.todoListWaiting !== undefined) {
+      thread.todoListWaiting.push(use);
+      return;
+    }
+    const waiting = [use];
+    thread.todoListWaiting = waiting;
+    void this.#todoListFromTranscript(thread).then((list) => {
+      thread.todoList = list;
+      thread.todoListWaiting = undefined;
+      for (const next of waiting) next(list);
+    });
+  }
+
+  async #todoListFromTranscript(thread: ClaudeThread): Promise<ClaudeTodoList> {
+    const list = new ClaudeTodoList();
+    try {
+      for (const entry of await this.#transcript(thread)) list.read(entry);
+    } catch (error) {
+      this.#context.host.diagnostics.log({ level: "warn", msg: `The earlier to-do list of thread ${thread.thread.id} could not be read from the transcript: ${errorText(error)}` });
+    }
+    return list;
+  }
+
+  /** The turn's one to-do list item, with the whole list each time a call changed it: calls that run at once can end in any order. */
+  #onTodoResult(thread: ClaudeThread, turn: ActiveTurn, block: { [key: string]: unknown }, data: unknown): void {
+    this.#withTodoList(thread, (list) => {
+      // A turn that ended while the transcript was read keeps its items; the list has the change for the next one.
+      if (!list.answered(block, data) || thread.turn !== turn) return;
+      this.#upsertItem(thread, turn, todoListKeyFor(turn), { kind: "todo_list", status: "running", todos: list.entries() });
+    });
   }
 
   #onRateLimit(thread: ClaudeThread, event: ClaudeRateLimitEvent): void {
@@ -1787,6 +1845,8 @@ export class ClaudeSession implements Session {
     const items: Item[] = [];
     const toolItems = new Map<string, Item>();
     const blocksSeen = new Map<string, number>();
+    const todoList = new ClaudeTodoList();
+    let todoItem: Item | undefined;
     let current: Turn | undefined;
     for (const entry of transcript) {
       const prompt = promptTextOf(entry);
@@ -1810,8 +1870,16 @@ export class ClaudeSession implements Session {
         items.push({ id: promptItemIdFor(thread.thread.id, entry.uuid), kind: "user_message", native: strongRef(entry.uuid), status: "completed", turnId: id, text: prompt });
         continue;
       }
+      const listChanged = todoList.read(entry);
       if (current === undefined || entry.parent_tool_use_id !== null) continue;
       items.push(...this.#historyItems(thread, entry, { turnId: current.id }, blocksSeen, toolItems));
+      if (!listChanged) continue;
+      if (todoItem?.turnId !== current.id) {
+        const key = todoListKeyFor({ id: current.id, promptUuid: current.native.id ?? undefined });
+        todoItem = { id: itemIdFor(thread.thread.id, key), kind: "todo_list", native: strongRef(key), status: "completed", turnId: current.id };
+        items.push(todoItem);
+      }
+      todoItem.todos = todoList.entries();
     }
     // Claude Code keeps each subagent's transcript apart from the session's; child scopes place it under the call that spawned it, as live events do.
     const placed = new Map<string, Item>();

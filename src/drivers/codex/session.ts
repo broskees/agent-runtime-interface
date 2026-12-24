@@ -41,7 +41,7 @@ import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
 import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
-import type { TaskInfo } from "../../generated/background.ts";
+import type { BackgroundTaskSummary, TaskInfo } from "../../generated/background.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ContentBlock } from "../../generated/common.ts";
 import type { ConfigChangePlan, RuntimePolicy } from "../../generated/config.ts";
@@ -327,7 +327,11 @@ export class CodexSession implements Session {
   readonly #requests = new Map<string, PendingRequest>();
   readonly #responses = new Map<string, Promise<RespondResult | void>>();
   readonly #turnKeys = new Map<string, Promise<StartTurnResult>>();
-  readonly #tasks = new Map<string, { readonly processId: string; readonly threadId: string; readonly title: string; running: boolean }>();
+  readonly #tasks = new Map<string, { readonly processId: string; readonly summary: BackgroundTaskSummary; running: boolean }>();
+  /** When a command that still runs began, and in which turn, by its native item id: the terminal list names the item only. */
+  readonly #commandStarts = new Map<string, { readonly startedAt: string; readonly turnId?: string }>();
+  /** One set per terminal listing in flight: the tasks that ended before its answer was used. */
+  readonly #endedDuringListing = new Set<Set<string>>();
   readonly #subagents = new Map<string, SubagentState>();
   readonly #subagentsByChild = new Map<string, SubagentState>();
   /** Every child agent's transcript, nested under the spawnAgent call that started it. */
@@ -860,28 +864,44 @@ export class CodexSession implements Session {
     const connection = await this.#agent();
     // An unsubscribed runtime can still own terminals. Observe their exit without resuming it.
     if (!thread.unloaded) await this.#ensureLoaded(connection, thread);
-    const listed: Array<{ task: TaskInfo; processId: string }> = [];
-    let cursor: string | undefined;
-    do {
-      const page = await connection.client.threadBackgroundTerminalsList({ threadId: thread.nativeId, ...(cursor === undefined ? {} : { cursor }) }).catch((error: unknown) => {
-        throw callErrorFromCodex(error, "thread");
-      });
-      for (const terminal of page.data) {
-        const id = taskIdFor(threadId, terminal.processId);
-        listed.push({ processId: terminal.processId, task: { id, kind: "terminal", status: "running", title: terminal.command, threadId, command: [terminal.command], cwd: terminal.cwd } });
-      }
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor !== undefined);
-    for (const [, task] of this.#tasks) if (task.threadId === threadId) task.running = false;
-    for (const entry of listed) this.#tasks.set(entry.task.id, { processId: entry.processId, threadId, title: entry.task.title ?? "", running: true });
-    return listed;
+    const found: Array<{ summary: BackgroundTaskSummary; processId: string; cwd: string }> = [];
+    const ended = new Set<string>();
+    this.#endedDuringListing.add(ended);
+    try {
+      let cursor: string | undefined;
+      do {
+        const page = await connection.client.threadBackgroundTerminalsList({ threadId: thread.nativeId, ...(cursor === undefined ? {} : { cursor }) }).catch((error: unknown) => {
+          throw callErrorFromCodex(error, "thread");
+        });
+        for (const terminal of page.data) {
+          const id = taskIdFor(threadId, terminal.processId);
+          found.push({ processId: terminal.processId, cwd: terminal.cwd, summary: { id, kind: "terminal", status: "running", title: terminal.command, threadId, ...this.#commandStarts.get(terminal.itemId) } });
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor !== undefined);
+    } finally {
+      this.#endedDuringListing.delete(ended);
+    }
+    const listed = found.filter((terminal) => !ended.has(terminal.summary.id));
+    for (const [, task] of this.#tasks) if (task.summary.threadId === threadId) task.running = false;
+    for (const { summary, processId } of listed) this.#tasks.set(summary.id, { processId, summary, running: true });
+    return listed.map(({ summary, processId, cwd }) => ({ processId, task: { ...summary, command: [summary.title ?? ""], cwd } }));
+  }
+
+  /** A command's process ended, in its turn or after it: its terminal leaves the list then, not at the next turn's end. */
+  #commandEnded(threadId: string, native: Extract<ThreadItem, { type: "commandExecution" }>): void {
+    this.#commandStarts.delete(native.id);
+    if (typeof native.processId !== "string") return;
+    const id = taskIdFor(threadId, native.processId);
+    for (const ended of this.#endedDuringListing) ended.add(id);
+    const task = this.#tasks.get(id);
+    if (task === undefined || !task.running) return;
+    task.running = false;
+    this.#emitBackground();
   }
 
   #emitBackground(): void {
-    const tasks = [...this.#tasks.entries()]
-      .filter(([, task]) => task.running)
-      .map(([id, task]) => ({ id, kind: "terminal" as const, status: "running" as const, title: task.title, threadId: task.threadId }));
-    this.#emit({ type: "background.updated", tasks });
+    this.#emit({ type: "background.updated", tasks: [...this.#tasks.values()].filter((task) => task.running).map((task) => task.summary) });
   }
 
   /** Background terminals, MCP apps and the subagent stop exist on every Codex session, so they are plain members. */
@@ -1584,7 +1604,7 @@ export class CodexSession implements Session {
         if (status === "failed") this.#settle(turn, "failed", failureFromCodex(native.error ?? turn.lastError, this.#resetAt()));
         else if (status === "interrupted") this.#settle(turn, "interrupted");
         else this.#settle(turn, "completed");
-        void this.#afterTurn(turn.threadId);
+        void this.#reportTerminals(turn.threadId);
         return;
       }
       case "item/started":
@@ -1600,6 +1620,11 @@ export class CodexSession implements Session {
           if (item.type === "subAgentActivity" || item.type === "collabAgentToolCall") this.#collabItem(child.parentThreadId, child.scope, item, this.#childItem(child.id, childTurnId, item).id);
           return;
         }
+        if (thread !== undefined && item.type === "commandExecution") {
+          // Codex sends the end of a command that outlived its turn too, under that turn's id.
+          if (method === "item/completed") this.#commandEnded(thread.thread.id, item);
+          else if (typeof params["startedAtMs"] === "number") this.#commandStarts.set(item.id, { startedAt: new Date(params["startedAtMs"]).toISOString(), ...(turn === undefined ? {} : { turnId: turn.id }) });
+        }
         if (thread !== undefined && (item.type === "subAgentActivity" || item.type === "collabAgentToolCall")) {
           this.#collabItem(thread.thread.id, turn === undefined ? { threadId: thread.thread.id } : this.#envelope(turn), item, turn === undefined ? undefined : itemIdFor(turn.id, item.id));
         }
@@ -1608,6 +1633,10 @@ export class CodexSession implements Session {
         else this.#itemCompleted(turn, item);
         return;
       }
+      case "item/commandExecution/terminalInteraction":
+        // The agent reads or writes a terminal that it left running: that one is in the background, also while the turn goes on.
+        if (threadId !== undefined && this.#tasks.get(taskIdFor(threadId, String(params["processId"])))?.running !== true) void this.#reportTerminals(threadId);
+        return;
       case "item/agentMessage/delta":
         this.#delta(params, "text");
         return;
@@ -1896,8 +1925,8 @@ export class CodexSession implements Session {
     this.#emit({ type: "subagent.upsert", subagent: { id: subagent.id, status: mapped, ...(settled ? { completedAt: new Date().toISOString() } : {}) } }, { threadId: subagent.parentThreadId });
   }
 
-  /** After a turn: report background terminals that outlive it. */
-  async #afterTurn(threadId: string): Promise<void> {
+  /** Reports the thread's background terminals when they are not the ones reported last. */
+  async #reportTerminals(threadId: string): Promise<void> {
     try {
       if (this.#closed || this.#connection === undefined) return;
       const before = new Set([...this.#tasks.entries()].filter(([, task]) => task.running).map(([id]) => id));
@@ -2224,6 +2253,7 @@ export class CodexSession implements Session {
       for (const task of this.#tasks.values()) task.running = false;
       this.#emitBackground();
     }
+    this.#commandStarts.clear();
     this.#emit({ type: "notice", level: "error", code: "codex.exited", text: message });
   }
 

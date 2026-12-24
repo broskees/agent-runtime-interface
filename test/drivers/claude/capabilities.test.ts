@@ -158,6 +158,40 @@ describe("claude driver: capability honesty for the 42 optional members", () => 
     }
   });
 
+  test("a command that its tool call waits for is no background work until Claude moves it there", async () => {
+    const rig = await openClaudeRig();
+    try {
+      const thread = await rig.thread();
+      const { turnId, native } = await rig.turn(thread.id, "Start work.");
+      const lists = () => rig.log.filter((event) => event.body.type === "background.updated").map((event) => (event.body as { tasks: Array<{ title?: string }> }).tasks.map((task) => task.title));
+      const listed = async () => (await rig.session.backgroundTasks!.list(thread.id)).map((task) => task.title);
+      const query = rig.world.queries.at(-1)!;
+      const system = (message: Record<string, unknown>) => query.emit({ type: "system", uuid: rig.world.uuid(), session_id: thread.handle!, ...message } as never);
+      const start = (task_id: string, background: { is_backgrounded?: boolean }) => system({ subtype: "task_started", task_id, tool_use_id: `call-${task_id}`, description: task_id, task_type: "local_bash", ...background });
+
+      start("short build", { is_backgrounded: false });
+      start("dev server", { is_backgrounded: true });
+      start("older Claude Code", {});
+      await until(() => lists().length === 2 || undefined, "two lists");
+      assert.deepEqual(lists(), [["dev server"], ["dev server", "older Claude Code"]]);
+      assert.deepEqual(await listed(), ["dev server", "older Claude Code"]);
+
+      system({ subtype: "task_updated", task_id: "short build", patch: { is_backgrounded: true } });
+      await until(() => lists().length === 3 || undefined, "the moved command");
+      assert.deepEqual(lists().at(-1), ["short build", "dev server", "older Claude Code"]);
+
+      start("quick check", { is_backgrounded: false });
+      system({ subtype: "task_notification", task_id: "quick check", status: "completed", summary: "" });
+      system({ subtype: "task_notification", task_id: "dev server", status: "stopped", summary: "" });
+      await until(() => lists().length === 4 || undefined, "the ended server");
+      assert.deepEqual(lists().at(-1), ["short build", "older Claude Code"]);
+      await native.complete();
+      await rig.terminal(turnId);
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
   test("invalidateCaches, catalog.refresh and maintenance.advisory: the catalog comes from a query that is closed at once", async () => {
     const rig = await openClaudeRig();
     try {

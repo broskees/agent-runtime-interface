@@ -284,6 +284,8 @@ interface TaskState {
   readonly turnId: string | undefined;
   readonly startedAt: string;
   status: "running" | "completed" | "failed" | "stopped";
+  /** Listed as background work: false for a command that its tool call still waits for (`is_backgrounded: false`). Always true for a subagent, and when Claude Code does not say. */
+  yielded: boolean;
   awaited: boolean;
   summary: string | undefined;
   readonly settled: Set<() => void>;
@@ -1020,7 +1022,12 @@ export class ClaudeSession implements Session {
         const updated = message as ClaudeTaskUpdatedMessage;
         const task = thread.tasks.get(updated.task_id);
         const status = updated.patch.status;
-        if (task === undefined || status === undefined) return;
+        if (task === undefined) return;
+        if (updated.patch.is_backgrounded === true && !task.yielded) {
+          task.yielded = true;
+          if (task.status === "running") this.#emitBackground(thread);
+        }
+        if (status === undefined) return;
         if (status === "completed" || status === "failed") this.#settleTask(thread, task, status, updated.patch.error);
         else if (status === "killed") this.#settleTask(thread, task, "stopped", updated.patch.error);
         return;
@@ -1336,6 +1343,7 @@ export class ClaudeSession implements Session {
       turnId: turn?.id,
       startedAt: nowIso(),
       status: "running",
+      yielded: subagent || started.is_backgrounded !== false,
       awaited: false,
       summary: undefined,
       settled: new Set(),
@@ -1359,7 +1367,7 @@ export class ClaudeSession implements Session {
         this.#children.bind(task.scope, { subagent: record });
       }
     }
-    this.#emitBackground(thread);
+    if (task.yielded) this.#emitBackground(thread);
   }
 
   #settleTask(thread: ClaudeThread, task: TaskState, status: "completed" | "failed" | "stopped", summary: string | undefined): void {
@@ -1373,14 +1381,14 @@ export class ClaudeSession implements Session {
       const outcome: SubagentOutcome = { status: subagentStatus, ...(summary === undefined || summary === "" ? {} : { summary }) };
       if (task.scope !== undefined) this.#children.settle(task.scope, outcome);
     }
-    this.#emitBackground(thread);
+    if (task.yielded) this.#emitBackground(thread);
     for (const wake of task.settled) wake();
     task.settled.clear();
   }
 
   #emitBackground(thread: ClaudeThread): void {
     const tasks: BackgroundTaskSummary[] = [...thread.tasks.values()]
-      .filter((task) => task.status === "running")
+      .filter((task) => task.yielded && task.status === "running")
       .map((task) => ({ id: task.id, kind: task.kind, status: task.status, title: task.title, threadId: thread.thread.id, ...(task.turnId === undefined ? {} : { turnId: task.turnId }), startedAt: task.startedAt }));
     this.#emit({ type: "background.updated", tasks }, { threadId: thread.thread.id });
   }
@@ -1409,7 +1417,7 @@ export class ClaudeSession implements Session {
     list: async (threadId: string, options?: BackgroundTaskListOptions): Promise<TaskInfo[]> => {
       const thread = this.#thread(threadId);
       return [...thread.tasks.values()]
-        .filter((task) => task.kind !== "subagent" || options?.includeSubagents === true)
+        .filter((task) => task.yielded && (task.kind !== "subagent" || options?.includeSubagents === true))
         .map((task) => ({
           id: task.id,
           kind: task.kind,

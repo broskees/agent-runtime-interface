@@ -390,7 +390,7 @@ returned.
 | Native turn / item / request id strength | weak/strong/strong | weak/strong/strong | |
 | Policy enforcement | native | native | |
 | Read-only runtime mode | (not in §1.2) | – | `PermissionMode` has no read-only mode (`default`, `acceptEdits`, `bypassPermissions`, `plan`, `dontAsk`, `auto`) |
-| Background tasks list / stop / await | (not in §1.2) | Y/Y/Y | `task_started` and `task_notification` messages, `Query.stopTask` |
+| Background tasks list / stop / await | (not in §1.2) | Y/Y/Y | `task_started`, `task_updated` and `task_notification` messages, `Query.stopTask`. A command that its tool call waits for (`is_backgrounded: false`) is not listed until Claude Code moves it to the background |
 
 Runtime modes map to permission modes: `approval_required` to `default`,
 `auto_accept_edits` to `acceptEdits`, `auto` to `auto`, `full_access` to

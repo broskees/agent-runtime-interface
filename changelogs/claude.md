@@ -116,3 +116,9 @@ First version of `ari/drivers/claude` and `ari/meta/claude`.
   diagnostic), and Claude Code gets only the launch MCP servers; any other
   error from the host is a `warn` diagnostic. The thread starts either way;
   an earlier build failed it on `unsupported`.
+- `background.updated` and `backgroundTasks.list` hold only the commands that
+  Claude Code runs in the background. Before, they also held each command that
+  its tool call still waited for (`task_started` with `is_backgrounded: false`),
+  so a host could not tell a dev server from a build in progress. A command that
+  Claude Code moves to the background later is listed from then on. A subagent
+  is listed as before, and so is a task that Claude Code does not mark.

@@ -1,5 +1,14 @@
 # Changelog: `ari/drivers/codex`
 
+## Unreleased
+
+- A background terminal leaves `background.updated` when its process ends.
+  Before, it stayed there until the next turn ended, and kept `canRelease()`
+  false until then.
+- A terminal that the agent reads or writes during a turn is listed at once,
+  not only at the turn's end.
+- A listed terminal has its `startedAt` and `turnId`.
+
 ## 0.3.5
 
 - `autoApproveTools: true` sets `default_tools_approval_mode` to `approve`

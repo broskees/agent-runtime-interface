@@ -582,6 +582,68 @@ describe("codex quirks", () => {
     assert.deepEqual(opened.bodies("background.updated").at(-1)!.tasks, []);
   });
 
+  test("a background terminal is listed when the agent reads it, with its start, and leaves the list when its process ends", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    const started = await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "b-2", intent: "start", content: [{ type: "text", text: "Watch the build." }] });
+    const turnId = (started as { turnId: string }).turnId;
+    const native = await rig.nextTurn();
+    const server = rig.world.requests.find((request) => request.method === "turn/start")!.server;
+    const threadId = thread.native.id!;
+    const listed = () => opened.bodies("background.updated");
+    const latest = () => listed().at(-1)?.tasks.map((task) => task.title);
+    const before = Date.now();
+    await native.startBackgroundTask!({ title: "npm run dev" });
+    await native.startBackgroundTask!({ title: "npm run watch" });
+    const [dev, watch] = rig.world.storedThread(threadId)!.terminals;
+    const nativeTurn = rig.world.storedThread(threadId)!.turns.at(-1)!.id;
+    const ends = (terminal: typeof dev) => {
+      terminal!.running = false;
+      const command = terminal!.command;
+      const item = { type: "commandExecution", id: terminal!.itemId, command, commandActions: [{ type: "unknown", command }], cwd: terminal!.cwd, status: "completed", exitCode: 0, processId: terminal!.processId, source: "unifiedExecStartup" };
+      server.notify("item/completed", { threadId, turnId: nativeTurn, item, completedAtMs: Date.now() });
+    };
+
+    // In the turn: Codex reports each read of a terminal that still runs (process_manager.rs, write_stdin_inner).
+    assert.deepEqual(listed(), []);
+    server.notify("item/commandExecution/terminalInteraction", { threadId, turnId: nativeTurn, itemId: dev!.itemId, processId: dev!.processId, stdin: "" });
+    const [task] = await opened.until(() => listed().at(-1)?.tasks, "the terminals to be listed during the turn");
+    assert.equal(opened.bodies("turn.terminal").length, 0);
+    assert.equal(task!.turnId, turnId);
+    assert.ok(Date.parse(task!.startedAt!) >= before - 1 && Date.parse(task!.startedAt!) <= Date.now());
+
+    // One ends in the turn, the other after it: Codex sends both ends (async_watcher.rs, spawn_exit_watcher).
+    ends(dev);
+    await opened.until(() => latest()?.join() === "npm run watch" || undefined, "the first terminal to leave the list");
+    await native.complete();
+    await terminal(opened, turnId);
+    assert.equal(opened.session.canRelease(), false);
+    ends(watch);
+    await opened.until(() => latest()?.length === 0 || undefined, "the second terminal to leave the list");
+    assert.equal(opened.session.canRelease(), true, "nothing runs any more");
+  });
+
+  test("a terminal that ends while Codex answers the terminal list is not listed", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    const started = await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "b-3", intent: "start", content: [{ type: "text", text: "Start it." }] });
+    const native = await rig.nextTurn();
+    await native.startBackgroundTask!({ title: "npm run dev" });
+    const threadId = thread.native.id!;
+    const { itemId, processId, command, cwd } = rig.world.storedThread(threadId)!.terminals[0]!;
+    const server = rig.world.requests.find((request) => request.method === "turn/start")!.server;
+    const listing = opened.session.backgroundTasks!.list(thread.id);
+    const item = { type: "commandExecution", id: itemId, command, commandActions: [{ type: "unknown", command }], cwd, status: "completed", exitCode: 0, processId, source: "unifiedExecStartup" };
+    server.notify("item/completed", { threadId, turnId: rig.world.storedThread(threadId)!.turns.at(-1)!.id, item, completedAtMs: Date.now() });
+    assert.deepEqual(await listing, []);
+    rig.world.storedThread(threadId)!.terminals[0]!.running = false;
+    await native.complete();
+    await terminal(opened, (started as { turnId: string }).turnId);
+    assert.equal(opened.session.canRelease(), true);
+  });
+
   test("fork (from a turn and into another directory), compaction, MCP apps and feedback upload reach Codex and return what it produced", async () => {
     rig = await codexRig();
     const opened = await rig.open();

@@ -220,7 +220,7 @@ from `thread/tokenUsage/updated`; and the extensions below.
 | Member | Outcome |
 |---|---|
 | `readSnapshot`, `forkThread`, `rollbackThread`, `compactThread`, `injectHistory`, `unloadThread` | supported |
-| `backgroundTasks.list`, `.stop`, `.await` | supported (`thread/backgroundTerminals/list` and `/terminate`) |
+| `backgroundTasks.list`, `.stop`, `.await` | supported (`thread/backgroundTerminals/list` and `/terminate`). Codex has no event for the list, so `background.updated` follows its items: a terminal leaves it with the `item/completed` that Codex sends when the process ends, also after the turn. One joins it when the agent reads or writes it (`item/commandExecution/terminalInteraction`), else at the turn's end |
 | `stopSubagent` | supported (`turn/interrupt` on the subagent's thread) |
 | `mcpApps.listTools`, `.callTool`, `.readResource` | supported (`mcpServerStatus/list`, `mcpServer/tool/call`, `mcpServer/resource/read`) |
 | `contextWindow`, `canReuseContextUsage` | supported |

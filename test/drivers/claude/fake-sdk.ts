@@ -80,6 +80,10 @@ export interface FakeTurn extends NativeTurn {
   rateLimit(info: { status: "allowed" | "allowed_warning" | "rejected"; resetsAt?: number; rateLimitType?: "five_hour" | "seven_day"; utilization?: number }): Promise<void>;
   /** Claude calls its SetGoal tool; `askUser` (the tool's default) only proposes the goal to the user. */
   proposeGoal(condition: string, options?: { askUser?: boolean }): Promise<void>;
+  /** Claude calls a tool; the id of the call. Its result comes with `answerTool`, so calls can run at once and end in any order. */
+  callTool(name: string, input: Record<string, unknown>): Promise<string>;
+  /** The result of a `callTool`: the text the model reads, and the tool's structured output (`tool_use_result`), which the transcript does not keep. */
+  answerTool(toolUseId: string, text: string, output?: unknown, isError?: boolean): Promise<void>;
   /** Streams a hook's started and response messages (`includeHookEvents`). */
   runHook(name: string, event: string, output: string): Promise<void>;
   /** The API refuses the credential: an `authentication_failed` assistant error and a 401 result. */
@@ -833,6 +837,16 @@ class FakeNativeTurn implements FakeTurn {
     this.#query.toolResult(toolUseId, askUser ? SET_GOAL_PROPOSED : SET_GOAL_SET, false, null);
   }
 
+  async callTool(name: string, input: Record<string, unknown>): Promise<string> {
+    this.#live();
+    return this.#query.toolUse(name, input, null);
+  }
+
+  async answerTool(toolUseId: string, text: string, output?: unknown, isError = false): Promise<void> {
+    this.#live();
+    this.#query.toolResult(toolUseId, text, isError, null, output);
+  }
+
   async runHook(name: string, event: string, output: string): Promise<void> {
     this.#live();
     const query = this.#query;
@@ -1161,10 +1175,10 @@ export class FakeQuery implements Query {
   }
 
   /** @internal A tool's result, as Claude Code feeds it back. */
-  toolResult(toolUseId: string, output: string, isError: boolean, parent: string | null): void {
+  toolResult(toolUseId: string, output: string, isError: boolean, parent: string | null, structured: unknown = { stdout: output, stderr: "", interrupted: false }): void {
     const uuid = this.world.uuid();
     const message: SDKUserMessage["message"] = { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: output, is_error: isError }] };
-    this.emit({ type: "user", message, parent_tool_use_id: parent, uuid, session_id: this.sessionId!, tool_use_result: { stdout: output, stderr: "", interrupted: false } });
+    this.emit({ type: "user", message, parent_tool_use_id: parent, uuid, session_id: this.sessionId!, tool_use_result: structured });
     this.#record({ type: "user", uuid, session_id: this.sessionId!, message: structuredClone(message), parent_tool_use_id: parent, parent_agent_id: null });
   }
 

@@ -41,12 +41,14 @@ import type {
   ProbeResult,
   TransferredProfile,
   UpdateAdvisory,
+  WorkspaceSnapshot,
 } from "../../generated/instance.ts";
 import type { LimitStatus, ResetCreditOutcome } from "../../generated/usage.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { CODEX_INSTALL_HINT, CODEX_MINIMUM_VERSION, CODEX_TESTED_VERSIONS, CODEX_UPDATE_STEP } from "../../meta/codex.ts";
 import type { CodexDriverConfig } from "../../meta/codex.ts";
 import { CODEX_CAPABILITIES } from "./capabilities.ts";
+import { codexCommands, codexSkills } from "./commands.ts";
 import { CodexConnection, callErrorFromCodex } from "./connection.ts";
 import type { ThreadListParams } from "./generated/protocol.ts";
 import { CODEX_IDENTITY_VERSION, isoFromSeconds, limitsFromCodex, strongRef } from "./mapping.ts";
@@ -546,6 +548,17 @@ export class CodexInstance implements Instance {
   }
 
   // Catalog.
+
+  workspace = {
+    /** `/review` and the skills Codex finds for `cwd` (`skills/list`). */
+    snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
+      const connection = await this.#accountConnection();
+      const skills = await codexSkills(connection.client, cwd).catch((error: unknown) => {
+        throw callErrorFromCodex(error, "skills");
+      });
+      return { commands: codexCommands(skills), skills: [], options: [] };
+    },
+  };
 
   catalog: Instance["catalog"] = {
     list: async () => {

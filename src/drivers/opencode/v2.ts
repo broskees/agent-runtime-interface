@@ -19,7 +19,8 @@
 //   `session.tool.*` events named by the tool call id.
 
 import { callErrors } from "../../errors.ts";
-import type { CatalogModel, McpEntry, NativeError, NativeEvent, NativeMessage, NativeQuestion, NativeRule, NativeRuntime, NativeSessionInfo, NativeToolState, PromptInput } from "./native.ts";
+import type { CatalogModel, McpEntry, NativeCommand, NativeError, NativeEvent, NativeMessage, NativeQuestion, NativeRule, NativeRuntime, NativeSessionInfo, NativeToolState, PromptInput } from "./native.ts";
+import { nativeCommands } from "./native.ts";
 import { fromV2Rules } from "./rules.ts";
 import type { V2Client, V2Sdk } from "./sdk.ts";
 import type { ServerEndpoint } from "./server.ts";
@@ -336,6 +337,10 @@ export const INSTRUCTIONS_KEY = "ari";
 /** The largest page of messages 2.x serves (2.1.2 `@opencode/protocol` `SessionMessagesQuery`: `limit` 1 to 200). */
 const MESSAGE_PAGE_LIMIT = 200;
 
+/** How long a directory's commands may take to load (`commands`), and the wait between two reads. */
+const COMMANDS_LOAD_MS = 5000;
+const COMMANDS_READ_AGAIN_MS = 200;
+
 /** An OpenCode 2.x server as a `NativeRuntime`. One runtime is shared by every session of an instance. */
 export class V2Runtime implements NativeRuntime {
   readonly generation = 2 as const;
@@ -482,6 +487,40 @@ export class V2Runtime implements NativeRuntime {
     );
     const messageId = isObject(admitted) ? str(admitted["id"]) : undefined;
     return messageId === undefined ? {} : { messageId };
+  }
+
+  /**
+   * 2.x loads a directory after the first request that names it, and lists no command, or only the first of them, until
+   * it has. It always has its own `init` and `review`, so an empty list is one still loading: read again until two
+   * reads agree, for at most `COMMANDS_LOAD_MS`.
+   */
+  async commands(directory: string): Promise<NativeCommand[]> {
+    const read = async (): Promise<NativeCommand[]> => {
+      const listed = await call("commands", () => this.#client.command.list({ location: { directory } }));
+      return nativeCommands(isObject(listed) ? listed["data"] : undefined);
+    };
+    const deadline = Date.now() + COMMANDS_LOAD_MS;
+    let commands = await read();
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, COMMANDS_READ_AGAIN_MS));
+      const again = await read();
+      const settled = again.length > 0 && again.length === commands.length;
+      commands = again;
+      if (settled) break;
+    }
+    return commands;
+  }
+
+  async command(name: string, input: PromptInput): Promise<void> {
+    await this.#prepare(input);
+    await call(`command ${name}`, () =>
+      this.#client.session.command({
+        sessionID: input.sessionId,
+        name,
+        text: input.text,
+        ...(input.files.length === 0 ? {} : { files: input.files.map((file) => ({ uri: file.url, name: file.name })) }),
+      }),
+    );
   }
 
   async steer(input: PromptInput): Promise<{ joined: boolean; messageId?: string }> {

@@ -72,6 +72,7 @@ export const CLIENT_REQUESTS = [
   "turn/interrupt",
   "model/list",
   "config/read",
+  "skills/list",
   "mcpServerStatus/list",
   "mcpServer/tool/call",
   "mcpServer/resource/read",

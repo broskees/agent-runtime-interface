@@ -4,7 +4,7 @@
 
 import { deriveId } from "../../driver-kit/ids.ts";
 import type { NativeRef } from "../../generated/common.ts";
-import type { EffectiveMode, RuntimePolicy } from "../../generated/config.ts";
+import type { EffectiveMode, RuntimePolicy, SlashCommand } from "../../generated/config.ts";
 import type { Failure } from "../../generated/errors.ts";
 import type { FileChange, ItemKind, ItemPatch, TodoEntry } from "../../generated/item.ts";
 import type { Question, RequestKind, RequestOption } from "../../generated/request.ts";
@@ -18,6 +18,7 @@ import type {
   ClaudePermissionUpdate,
   ClaudeRateLimitInfo,
   ClaudeResultMessage,
+  ClaudeSlashCommand,
 } from "./sdk.ts";
 
 /** Bumped when the driver changes how it derives ids. */
@@ -481,4 +482,9 @@ export function claudeMcpConfig(server: LaunchMcpServer, alwaysLoad: boolean): C
     return server.transport === "http" ? { type: "http", url: server.url, ...headers, ...timeout, ...load } : { type: "sse", url: server.url, ...headers, ...timeout, ...load };
   }
   throw new TypeError(`MCP server ${server.name} uses transport ${server.transport}, which Claude Code does not support`);
+}
+
+/** Claude Code's commands as ARI slash commands. */
+export function slashCommandsFrom(commands: readonly ClaudeSlashCommand[]): SlashCommand[] {
+  return commands.map(({ name, description, argumentHint }) => ({ name, ...(description === "" ? {} : { description }), ...(argumentHint === "" ? {} : { argumentHint }) }));
 }

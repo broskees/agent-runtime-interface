@@ -42,6 +42,7 @@ import type {
   ProbeResult,
   TextGenerationRequest,
   UpdateAdvisory,
+  WorkspaceSnapshot,
 } from "../../generated/instance.ts";
 import type { LimitStatus } from "../../generated/usage.ts";
 import {
@@ -57,7 +58,7 @@ import type { ClaudeDriverConfig } from "../../meta/claude.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { ARI_VERSION } from "../../version.ts";
-import { limitStatusFrom, limitWindowFrom, strongRef } from "./mapping.ts";
+import { limitStatusFrom, limitWindowFrom, slashCommandsFrom, strongRef } from "./mapping.ts";
 import type { ClaudeLimitWindowState } from "./mapping.ts";
 import { claudeProcessOptions } from "./process.ts";
 import type { ClaudeQueryOptions, ClaudeRateLimitInfo, ClaudeResultMessage, ClaudeSdkLoader, ClaudeSdkRuntime, ClaudeUserMessage } from "./sdk.ts";
@@ -602,6 +603,30 @@ export class ClaudeInstance implements Instance {
       query.close();
     }
   }
+
+  workspace = {
+    /**
+     * The commands Claude Code offers in `cwd` (`Query.supportedCommands`),
+     * from a query with the instance's own `settingSources`, closed before any
+     * prompt. It runs no hook and starts no MCP server, so commands that MCP
+     * prompts add show only once a thread runs (`commands.updated`).
+     */
+    snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
+      const { runtime, claudeCode } = await this.#available();
+      const { settingSources: _none, ...isolated } = await this.#isolatedOptions(claudeCode);
+      const input = noPrompts();
+      const query = runtime.sdk.query({
+        prompt: input,
+        options: { ...isolated, ...(this.#config.settingSources === undefined ? {} : { settingSources: [...this.#config.settingSources] }), settings: { disableAllHooks: true }, cwd },
+      });
+      try {
+        return { commands: slashCommandsFrom(await query.supportedCommands()), skills: [], options: [] };
+      } finally {
+        input.end();
+        query.close();
+      }
+    },
+  };
 
   /** Options for a query that must not act: no settings files, no MCP servers, no tools, nothing persisted. */
   async #isolatedOptions(claudeCode: ClaudeCode): Promise<ClaudeQueryOptions> {

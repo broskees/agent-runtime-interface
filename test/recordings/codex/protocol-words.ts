@@ -2606,6 +2606,9 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "error": {
       "place": "message.params.error"
     },
+    "errors": {
+      "place": "message.result.data.errors"
+    },
     "gitInfo": {
       "place": "message.params.thread.gitInfo"
     },
@@ -2665,6 +2668,9 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "serviceTiers": {
       "place": "message.result.data.serviceTiers"
     },
+    "skills": {
+      "place": "message.result.data.skills"
+    },
     "source": {
       "words": [
         "appServer",
@@ -2715,10 +2721,34 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
       ]
     }
   },
+  "message.result.data.errors": {},
   "message.result.data.resourceTemplates": {},
   "message.result.data.resources": {},
   "message.result.data.serverInfo": {},
   "message.result.data.serviceTiers": {},
+  "message.result.data.skills": {
+    "dependencies": {
+      "place": "message.result.data.skills.dependencies"
+    },
+    "interface": {
+      "place": "message.result.data.skills.interface"
+    },
+    "scope": {
+      "words": [
+        "admin",
+        "repo",
+        "system",
+        "user"
+      ]
+    }
+  },
+  "message.result.data.skills.dependencies": {
+    "tools": {
+      "place": "message.result.data.skills.dependencies.tools"
+    }
+  },
+  "message.result.data.skills.dependencies.tools": {},
+  "message.result.data.skills.interface": {},
   "message.result.data.supportedReasoningEfforts": {},
   "message.result.data.tools": {
     "*": {

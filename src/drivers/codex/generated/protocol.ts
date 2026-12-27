@@ -44,6 +44,7 @@ export interface CodexClientRequestMap {
   "turn/interrupt": { params: TurnInterruptParams; result: TurnInterruptResponse };
   "model/list": { params: ModelListParams; result: ModelListResponse };
   "config/read": { params: ConfigReadParams; result: ConfigReadResponse };
+  "skills/list": { params: SkillsListParams; result: SkillsListResponse };
   "mcpServerStatus/list": { params: ListMcpServerStatusParams; result: ListMcpServerStatusResponse };
   "mcpServer/tool/call": { params: McpServerToolCallParams; result: McpServerToolCallResponse };
   "mcpServer/resource/read": { params: McpResourceReadParams; result: McpResourceReadResponse };
@@ -142,6 +143,7 @@ export const CODEX_CLIENT_REQUEST_METHODS: readonly CodexClientRequestMethod[] =
   "turn/interrupt",
   "model/list",
   "config/read",
+  "skills/list",
   "mcpServerStatus/list",
   "mcpServer/tool/call",
   "mcpServer/resource/read",
@@ -362,6 +364,11 @@ export class CodexAppServerClient {
   /** `config/read` */
   configRead(params: CodexClientRequestMap["config/read"]["params"]): Promise<CodexClientRequestMap["config/read"]["result"]> {
     return this.#transport.request("config/read", params) as Promise<CodexClientRequestMap["config/read"]["result"]>;
+  }
+
+  /** `skills/list` */
+  skillsList(params: CodexClientRequestMap["skills/list"]["params"]): Promise<CodexClientRequestMap["skills/list"]["result"]> {
+    return this.#transport.request("skills/list", params) as Promise<CodexClientRequestMap["skills/list"]["result"]>;
   }
 
   /** `mcpServerStatus/list` */
@@ -2225,6 +2232,70 @@ export type Settings = {
   developer_instructions?: string | null;
   model: string;
   reasoning_effort?: ReasoningEffort | null;
+};
+
+export type SkillDependencies = {
+  tools: SkillToolDependency[];
+};
+
+export type SkillErrorInfo = {
+  message: string;
+  path: string;
+};
+
+export type SkillInterface = {
+  brandColor?: string | null;
+  defaultPrompt?: string | null;
+  displayName?: string | null;
+  iconLarge?: AbsolutePathBuf | null;
+  /** Remote large icon URL from the plugin catalog. */
+  iconLargeUrl?: string | null;
+  iconSmall?: AbsolutePathBuf | null;
+  /** Remote small icon URL from the plugin catalog. */
+  iconSmallUrl?: string | null;
+  shortDescription?: string | null;
+};
+
+export type SkillMetadata = {
+  dependencies?: SkillDependencies | null;
+  description: string;
+  enabled: boolean;
+  interface?: SkillInterface | null;
+  name: string;
+  path: LegacyAppPathString;
+  /** Owning plugin ID, matching `PluginSummary.id`, when known. */
+  pluginId?: string | null;
+  scope: SkillScope;
+  /** Legacy short_description from SKILL.md. Prefer SKILL.json interface.short_description. */
+  shortDescription?: string | null;
+};
+
+export type SkillScope = "user" | "repo" | "system" | "admin";
+
+export type SkillsListEntry = {
+  cwd: string;
+  errors: SkillErrorInfo[];
+  skills: SkillMetadata[];
+};
+
+export type SkillsListParams = {
+  /** When empty, defaults to the current session working directory. */
+  cwds?: string[];
+  /** When true, bypass the skills cache and re-scan skills from disk. */
+  forceReload?: boolean;
+};
+
+export type SkillsListResponse = {
+  data: SkillsListEntry[];
+};
+
+export type SkillToolDependency = {
+  command?: string | null;
+  description?: string | null;
+  transport?: string | null;
+  type: string;
+  url?: string | null;
+  value: string;
 };
 
 export type SortDirection = "asc" | "desc";

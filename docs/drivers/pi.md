@@ -231,6 +231,16 @@ prompt names the attachment as unreadable, as the proposal's §10 requires;
 that is the only text the driver adds to a prompt. A `resource_link` or an
 image URL becomes its URI.
 
+## Slash commands
+
+`workspace.snapshot(cwd)` lists the extension commands, prompt templates and
+skills that Pi's `get_commands` returns ([Pi
+rpc-commands.md](https://raw.githubusercontent.com/badlogic/pi-mono/main/packages/coding-agent/docs/rpc-commands.md)),
+without the driver's own `ari-` commands. Pi's `prompt` runs a command from
+its text, so a turn whose text starts with `/name` goes to Pi as the host sent
+it. Commands of Pi's own terminal screen, such as `/settings`, are not in that
+list and do nothing over RPC.
+
 ## Requests
 
 - The bridge's approval dialogs become approvals (`command`, `file_change` or
@@ -449,7 +459,8 @@ it has no row. Every difference names its source.
 
 Of the 42 optional `Session` and `Instance` members, the driver implements
 `readSnapshot`, `forkThread`, `rollbackThread`, `compactThread`,
-`unloadThread`, `contextWindow` and the `auth` group. `auth.complete` rejects
+`unloadThread`, `contextWindow`, `workspace.snapshot` (`commands` only) and
+the `auth` group. `auth.complete` rejects
 with `unsupported{capability: "auth.complete"}`, because no Pi sign-in returns
 through a callback URL. Every other optional member is left out.
 `test/drivers/pi/capabilities.test.ts` holds the full list.

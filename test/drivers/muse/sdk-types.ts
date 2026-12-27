@@ -60,6 +60,7 @@ export const methodsListed: { readonly [M in keyof MuseMethods]: M extends keyof
   "approval/decide": true,
   "userInput/answer": true,
   "model/list": true,
+  "skill/list": true,
   "usage/read": true,
 };
 

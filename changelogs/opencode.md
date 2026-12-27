@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `workspace.snapshot` lists the server's commands, and a turn that starts with
+  a listed `/name` runs that command. On 1.x the host's instructions do not
+  reach a command.
 - First version of the OpenCode driver, for OpenCode 1.x servers through
   `@opencode-ai/sdk` (tested with 1.19.6) and 2.x servers through
   `@opencode/client` (tested with 2.1.2), both optional peers loaded with a

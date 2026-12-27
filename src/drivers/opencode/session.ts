@@ -24,11 +24,13 @@
 //   `prompt_required`. 1.x has no such call, so 1.x steering is off.
 
 import { callErrors, toCallError } from "../../errors.ts";
+import { deriveId } from "../../driver-kit/ids.ts";
 import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
 import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { truncateUtf8 } from "../../driver-kit/truncate.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
+import { slashCommandOf } from "../../driver-kit/slash-command.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ConfigValues, ContentBlock } from "../../generated/common.ts";
@@ -87,6 +89,9 @@ const SUPPORTED_MODES: ReadonlySet<string> = new Set<RuntimeMode>(["read_only", 
 function effectiveModeOf(policy: RuntimePolicy | undefined): EffectiveMode {
   return policy?.mode === undefined ? { source: "harness" } : { mode: policy.mode, interaction: policy.interaction, source: "host" };
 }
+/** How long after a command's answer its user message may still arrive on the event stream. */
+const COMMAND_EVENTS_MS = 1_000;
+
 const SUPPORTED_OPTIONS = new Set(["model", "agent"]);
 
 interface Envelope {
@@ -258,6 +263,8 @@ export class OpencodeSession implements Session {
   readonly #requests = new Map<string, PendingRequest>();
   readonly #responses = new Map<string, Promise<void>>();
   readonly #turnKeys = new Map<string, Promise<StartTurnResult>>();
+  /** Turns of commands that sent no prompt. */
+  #commandTurns = 0;
   /** Event streams by server and directory. */
   readonly #watches = new Map<string, Promise<{ close(): void }>>();
   /** Servers the driver is stopping on purpose. */
@@ -606,6 +613,7 @@ export class OpencodeSession implements Session {
       this.#setPolicy(thread, turnPolicy);
       await this.#applyRules(thread, this.#context.pool.othersOn(link.endpoint, thread.thread.id));
     }
+    const command = await this.#commandOf(thread, link, input.content);
     if (thread.pendingPrompt !== undefined) throw callErrors.invalidState("previous_turn_active", `Thread ${thread.thread.id} is starting a turn`);
     let resolveTurn: (turn: ActiveTurn) => void = () => undefined;
     let rejectTurn: (error: unknown) => void = () => undefined;
@@ -617,15 +625,9 @@ export class OpencodeSession implements Session {
     const timeoutMs = this.#input.handshakeTimeoutMs ?? 120_000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const sent = await link.runtime.prompt({
-        sessionId: thread.sessionId,
-        directory: thread.directory,
-        text: prompt.text,
-        files: prompt.files,
-        system: this.#system(thread, input.context),
-        model: thread.launch.model,
-        agent: thread.launch.agent,
-      });
+      const native = { sessionId: thread.sessionId, directory: thread.directory, text: prompt.text, files: prompt.files, system: this.#system(thread, input.context), model: thread.launch.model, agent: thread.launch.agent };
+      if (command !== undefined) return await this.#runCommand(thread, input, admitted, link.runtime.command(command.name, { ...native, text: command.text }), timeoutMs);
+      const sent = await link.runtime.prompt(native);
       // 2.x names the message in its answer; 1.x only in the user message's event.
       if (sent.messageId !== undefined) this.#admit(thread, sent.messageId, prompt.text);
       const turn = await Promise.race([
@@ -640,6 +642,40 @@ export class OpencodeSession implements Session {
       throw error;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** The command of the server's own list that `content` names, with its arguments. Later text joins them, as it joins a prompt; files go beside. */
+  async #commandOf(thread: OcThread, link: Link, content: readonly ContentBlock[]): Promise<{ name: string; text: string } | undefined> {
+    const command = slashCommandOf(content);
+    if (command === undefined) return undefined;
+    // The server could not list its commands: the text goes as the user wrote it.
+    const listed = await link.runtime.commands(thread.directory).catch(() => []);
+    if (!listed.some((candidate) => candidate.name === command.name)) return undefined;
+    const later = command.rest.length === 0 ? "" : (await this.#promptContent(command.rest)).text;
+    return { name: command.name, text: [command.args, later].filter((text) => text !== "").join("\n") };
+  }
+
+  /** Waits for a command's turn: it opens with the command's user message, or, when the command sent no prompt, starts and ends once the server is done with it. */
+  async #runCommand(thread: OcThread, input: StartTurnInput, admitted: Promise<ActiveTurn>, ran: Promise<void>, timeoutMs: number): Promise<StartTurnResult> {
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const after = (ms: number): Promise<undefined> => new Promise((resolve) => timers.push(setTimeout(() => resolve(undefined), ms)));
+    // A refused command ends the wait; an answer leaves its events a moment to arrive.
+    const answered = ran.then(() => after(COMMAND_EVENTS_MS)).then(() => "ran" as const);
+    // A 1.x run that fails after its turn opened reports the failure in its events too.
+    answered.catch(() => undefined);
+    try {
+      const first = await Promise.race([admitted, answered, after(timeoutMs)]);
+      if (first === undefined) throw callErrors.transport(`OpenCode did not report the command within ${timeoutMs} ms`);
+      if (first !== "ran") return { status: "accepted", turnId: first.id, accepted: "started" };
+      thread.pendingPrompt = undefined;
+      this.#commandTurns += 1;
+      const native = { id: null, strength: "weak" as const, ordinal: this.#commandTurns, fingerprint: `command:${input.clientTurnKey}` };
+      const turn = this.#openTurn(thread, deriveId({ kind: "turn", native, identityVersion: IDENTITY_VERSION, scope: thread.thread.id }), native, undefined, "user", input);
+      this.#settle(thread, turn, "completed");
+      return { status: "accepted", turnId: turn.id, accepted: "started" };
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
     }
   }
 

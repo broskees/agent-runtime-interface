@@ -231,6 +231,24 @@ Claude Code.
   seconds. `invalid_request` and `model_not_found` are `validation_error`;
   the rest are `provider_error`.
 
+## Slash commands
+
+Claude Code runs a command from the text of a prompt: a turn whose text starts
+with `/name` goes to the SDK as the host sent it ([Slash commands in the
+SDK](https://code.claude.com/docs/en/agent-sdk/slash-commands)).
+
+- `workspace.snapshot(cwd)` lists the commands of a directory before any
+  thread runs, from `Query.supportedCommands()` ([TypeScript SDK
+  reference](https://code.claude.com/docs/en/agent-sdk/typescript)). The query
+  gets no prompt and closes after the answer. It reads the instance's own
+  `settingSources`, runs no hook and starts no MCP server, so commands that
+  MCP prompts add show only once a thread runs.
+- A running thread reports its commands in `commands.updated`, from
+  `system/init` and `commands_changed`, with the description and argument hint
+  that Claude Code gave.
+- Commands that need Claude Code's own terminal screen are not in the SDK's
+  list.
+
 ## Requests
 
 Permission prompts come through `canUseTool` and wait as `live` requests
@@ -441,7 +459,7 @@ exercises every supported one against the fake SDK.
 | `Instance.invalidateCaches`, `maintenance.advisory`, `auth.methods`, `.state`, `.reportRuntimeFailure`, `.start`, `.respond`, `.cancel`, `.logout`, `catalog.refresh`, `limits.current`, `.accountKey`, `textGeneration.generate`, `nativeSessions.list`, `.delete`, `.archive` | supported | |
 | `Instance.auth.complete` | rejects `unsupported{auth.complete}` | Sign-in runs in `claude auth login`; no callback comes back |
 | `Instance.auth.transferProfile`, `.transferSession` | absent | Claude has no credential handover |
-| `Instance.workspace.snapshot` | absent | Commands and skills come only from a running query |
+| `Instance.workspace.snapshot` | supported (`commands` only) | |
 | `Instance.limits.consumeResetCredit` | absent | The SDK has no reset credits |
 | `Instance.usageHistory.scan` | absent | The SDK keeps no usage history |
 | `Instance.subProviders.*` | absent | Claude has no sub-providers |

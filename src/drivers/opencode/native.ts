@@ -121,6 +121,14 @@ export interface CatalogModel {
   readonly contextWindow?: number;
 }
 
+/** A command the server lists: the user's and project's own, OpenCode's, and those of MCP prompts and skills. */
+export interface NativeCommand {
+  readonly name: string;
+  readonly description?: string;
+  /** 1.x only. */
+  readonly source?: string;
+}
+
 /** One OpenCode server, of either generation, as the session drives it. */
 export interface NativeRuntime {
   readonly generation: 1 | 2;
@@ -149,5 +157,21 @@ export interface NativeRuntime {
   compact(sessionId: string, directory: string, model: string | undefined): Promise<void>;
   addMcp(entry: McpEntry): Promise<void>;
   removeMcp(name: string, directory: string): Promise<void>;
+  commands(directory: string): Promise<NativeCommand[]>;
+  /**
+   * Runs a command the server lists, with `input.text` as its arguments. 1.x answers when its run is over, 2.x once
+   * the command ran, which for most sends a prompt. Its user message arrives with the events, as a prompt's does.
+   */
+  command(name: string, input: PromptInput): Promise<void>;
   models(directory: string): Promise<{ models: CatalogModel[]; defaultModel?: string }>;
+}
+
+/** The commands of a server's list, whatever else each entry holds (1.x adds the whole template). */
+export function nativeCommands(listed: unknown): NativeCommand[] {
+  if (!Array.isArray(listed)) return [];
+  return listed.flatMap((entry): NativeCommand[] => {
+    const { name, description, source } = (entry ?? {}) as { name?: unknown; description?: unknown; source?: unknown };
+    if (typeof name !== "string" || name === "") return [];
+    return [{ name, ...(typeof description === "string" && description !== "" ? { description } : {}), ...(typeof source === "string" ? { source } : {}) }];
+  });
 }

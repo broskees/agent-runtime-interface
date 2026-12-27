@@ -212,6 +212,14 @@ Events:
   `authRequired` is `permission_error`; `contextOverflow` and `configError`
   are `validation_error`; anything else is `provider_error`.
 
+## Slash commands
+
+Muse lists the skills a user can type as `/selector` for a session only
+(`skill/list` of `@muse-code/sdk`). The driver reads the list when a thread
+opens and on `skill/changed`, and reports it in `commands.updated`. A turn
+whose text starts with a listed `/selector` sends Muse's `skill` input part
+with the text after it as `arguments`. Any other text is an ordinary prompt.
+
 ## Accounts and sign-in
 
 MSP has no sign-in check: its stable surface has no account method. So the
@@ -310,7 +318,7 @@ where it has no row. Every difference names its source.
 | `auth.methods`, `.state`, `.reportRuntimeFailure`, `.start`, `.respond`, `.cancel`, `.logout` | supported |
 | `auth.complete` | rejects with `unsupported{capability: "auth.complete"}` |
 | `auth.transferProfile`, `auth.transferSession` | absent |
-| `workspace.snapshot` | absent |
+| `workspace.snapshot` | absent: `skill/list` needs a session |
 | `limits.current`, `limits.accountKey` | supported (`usage/read`) |
 | `limits.consumeResetCredit`, `usageHistory.scan`, `textGeneration.generate` | absent |
 | `nativeSessions.*`, `subProviders.*` | absent |

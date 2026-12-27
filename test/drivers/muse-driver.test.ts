@@ -17,4 +17,5 @@ import "./muse/subagents.suite.ts";
 import "./muse/launch-context.suite.ts";
 import "./muse/host-tools.suite.ts";
 import "./muse/capabilities.suite.ts";
+import "./muse/commands.suite.ts";
 import "./muse/conformance.suite.ts";

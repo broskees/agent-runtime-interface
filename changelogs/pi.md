@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `workspace.snapshot` lists the commands of Pi's `get_commands`.
 - `subagentExtension` (off by default) shows the results of Pi's example
   subagent extension as subagents under its `subagent` call, with their
   messages as their own items, live and in `readSnapshot`. Only the

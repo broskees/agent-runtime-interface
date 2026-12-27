@@ -133,6 +133,8 @@ export type ClaudeQueryOptions = {
   canUseTool?: ClaudeCanUseTool;
   systemPrompt?: ClaudeSystemPrompt;
   settingSources?: Array<"user" | "project" | "local">;
+  /** Settings above the user's, project's and local ones. */
+  settings?: { disableAllHooks?: boolean };
   includePartialMessages?: boolean;
   forwardSubagentText?: boolean;
   includeHookEvents?: boolean;
@@ -304,6 +306,7 @@ export type ClaudeQuery = AsyncIterable<ClaudeMessage> & {
   readonly rewindFiles: (userMessageId: string, options?: { dryRun?: boolean }) => Promise<ClaudeRewindResult>;
   readonly initializationResult: () => Promise<ClaudeInitializeResult>;
   readonly supportedModels: () => Promise<ClaudeModelInfo[]>;
+  readonly supportedCommands: () => Promise<ClaudeSlashCommand[]>;
   readonly close: () => void;
 };
 

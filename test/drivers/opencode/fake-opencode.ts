@@ -218,6 +218,8 @@ export class FakeWorld {
   #serverCount = 0;
   #eventChecker: ((value: unknown) => string[]) | undefined;
   /** What `inspectSession` and the ext activity read: every session read, as the harness maps it. */
+  /** Every `session.command`, as the server got it. */
+  readonly commands: Json[] = [];
   readonly sessionReads: Array<{ readonly sessionId: string; readonly rules: Rule[] }> = [];
 
   constructor(generation: Generation) {
@@ -1170,6 +1172,7 @@ export class FakeServer {
       return;
     }
     const answer = this.world.generation === 1 ? this.#routeV1(matched, url, body as Json | undefined) : this.#routeV2(matched, url, body as Json | undefined);
+    if (answer === "held") return;
     const hasAnswerBody = answer.body !== undefined;
     for (const problem of this.world.validator.checkResponse(matched, answer.status, answer.body, hasAnswerBody)) this.world.violation(problem);
     this.world.frames.push({ server: this.number, direction: "response", operation: matched.operationId, status: answer.status, body: answer.body });
@@ -1242,7 +1245,7 @@ export class FakeServer {
     return fork;
   }
 
-  #routeV1(matched: MatchedOperation, url: URL, body: Json | undefined): { status: number; body?: unknown; after?: () => void } {
+  #routeV1(matched: MatchedOperation, url: URL, body: Json | undefined): { status: number; body?: unknown; after?: () => void } | "held" {
     const sessionId = matched.pathParams["sessionID"];
     const directory = url.searchParams.get("directory") ?? process.cwd();
     switch (matched.operationId) {
@@ -1290,6 +1293,16 @@ export class FakeServer {
         const system = typeof body?.["system"] === "string" ? body["system"] : undefined;
         // 204 at once; the run reports itself through events (1.x `handlers/session.ts` `promptAsync`).
         return { status: 204, after: () => void this.#startRun(session, text, system, "prompt") };
+      }
+      case "session.command": {
+        const session = this.#session(sessionId!);
+        if (session === undefined) return this.#notFound(`Session ${sessionId}`);
+        this.world.commands.push(body ?? {});
+        if (body?.["command"] === "quiet") return { status: 400, body: { _tag: "BadRequest" } };
+        this.world.cleanup(session);
+        // 1.x answers with the finished message once the run is over: here, never, so the driver has only the events.
+        this.#startRun(session, `Fix the tests: ${String(body?.["arguments"])}`, undefined, "prompt");
+        return "held";
       }
       case "session.abort": {
         const run = sessionId === undefined ? undefined : this.#runs.get(sessionId);
@@ -1356,6 +1369,8 @@ export class FakeServer {
         this.mcp.get(directory)?.delete(name);
         return { status: 200, body: true };
       }
+      case "command.list":
+        return { status: 200, body: [{ name: "fix-tests", description: "Fix failing tests", source: "command", template: "Fix the tests: $ARGUMENTS", hints: ["$ARGUMENTS"] }, { name: "quiet", source: "command", template: "", hints: [] }] satisfies V1.CommandListResponses[200] };
       case "config.providers":
         return { status: 200, body: { providers: [this.#v1Provider()], default: { fake: "fake-small" } } satisfies V1.ConfigProvidersResponses[200] };
       default:
@@ -1474,6 +1489,14 @@ export class FakeServer {
         const metadata = steer ? { metadata: { "ari.steer": true } } : {};
         return { status: 200, body: { data: { id: started.messageId, sessionID: session.id, time: { created: Date.now() }, type: "user", payload: { text, ...metadata }, delivery: "steer" } satisfies V2.SessionPromptOutput } };
       }
+      case "session.command": {
+        const session = this.#session(sessionId!);
+        if (session === undefined) return this.#notFound(sessionId!);
+        this.world.commands.push(body ?? {});
+        // `quiet` runs its callback and sends no prompt.
+        if (body?.["name"] !== "quiet") this.#startRun(session, `Fix the tests: ${String(body?.["text"])}`, [...session.instructions.values()].join("\n\n") || undefined, "prompt");
+        return { status: 204 };
+      }
       case "session.switchModel": {
         const session = this.#session(sessionId!);
         if (session === undefined) return this.#notFound(sessionId!);
@@ -1582,6 +1605,8 @@ export class FakeServer {
         this.mcp.set(directory, entries);
         return { status: 204 };
       }
+      case "command.list":
+        return { status: 200, body: { location: { directory: url.searchParams.get("location[directory]") ?? process.cwd() }, data: [{ name: "fix-tests", description: "Fix failing tests" }, { name: "quiet" }] } satisfies V2.CommandListOutput };
       case "model.list": {
         const directory = url.searchParams.get("location[directory]") ?? process.cwd();
         const model = (id: string, name: string, context: number): V2.ModelInfo => ({

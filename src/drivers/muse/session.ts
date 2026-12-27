@@ -46,6 +46,7 @@ import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
 import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
+import { slashCommandOf } from "../../driver-kit/slash-command.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ContentBlock } from "../../generated/common.ts";
@@ -435,6 +436,7 @@ export class MuseSession implements Session {
       const model = started.session.modelId ?? spec.model;
       const state = this.#register(nativeId, host, { cwd: spec.cwd, policy: spec.policy, muse: spec.muse, approvalMode: started.session.approvalMode?.mode, launch: spec.launch, model, instructions: spec.instructions, ...(spec.title === undefined ? {} : { title: spec.title }) });
       void this.#readModels(host, nativeId);
+      void this.#readCommands(host, nativeId);
       return { thread: { ...state.thread, ...(model === undefined ? {} : { appliedConfig: { model } }) }, model };
     } finally {
       this.#flushOpening(nativeId);
@@ -596,6 +598,7 @@ export class MuseSession implements Session {
         if (!turn.settled) this.#begin(turn);
       }
       void this.#readModels(host, nativeId);
+      void this.#readCommands(host, nativeId);
       const applied = state.model ?? model;
       return { ...state.thread, ...(applied === undefined ? {} : { appliedConfig: { model: applied } }) };
     } finally {
@@ -743,7 +746,7 @@ export class MuseSession implements Session {
       if (active === undefined || active.settled || (input.expectedTurnId !== undefined && input.expectedTurnId !== active.id)) return { status: "prompt_required" };
       const host = thread.host;
       if (host === undefined || host.exited) return { status: "prompt_required" };
-      const parts = await this.#inputParts(input.content, turnInstructions);
+      const parts = (await this.#skillParts(host, thread.nativeId, input.content, turnInstructions)) ?? (await this.#inputParts(input.content, turnInstructions));
       const steered: StartTurnResult = { status: "accepted", turnId: active.id, accepted: "steered" };
       // One commandId for every send: a busy refusal wrote nothing, so the resend is the same command.
       const commandId = host.mintCommandId();
@@ -788,7 +791,7 @@ export class MuseSession implements Session {
       thread.model = model;
     }
     const instructions = joinInstructions([thread.instructions, turnInstructions]);
-    const parts = await this.#inputParts(input.content, instructions);
+    const parts = (await this.#skillParts(host, thread.nativeId, input.content, instructions)) ?? (await this.#inputParts(input.content, instructions));
     const displayText = input.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
     const nativeId = host.mintCommandId();
     const turn = this.#newTurn(thread, nativeId, "user", input.clientTurnKey, input.hostTag);
@@ -1116,6 +1119,32 @@ export class MuseSession implements Session {
     } catch {
       this.#modelsRead = false;
     }
+  }
+
+  /** Tells the host the session's user-invocable skills (`skill/list`), which Muse runs as `/selector`. */
+  async #readCommands(host: MuseHost, nativeId: string): Promise<void> {
+    try {
+      const { skills } = await host.request("skill/list", { sessionId: nativeId });
+      const thread = this.#threadsByNative.get(nativeId);
+      if (thread === undefined) return;
+      this.#emit(
+        { type: "commands.updated", commands: skills.map((skill) => ({ name: skill.selector, ...(skill.description === "" ? {} : { description: skill.description }), ...(skill.argumentHint === undefined ? {} : { argumentHint: skill.argumentHint }), source: skill.source })) },
+        { threadId: thread.thread.id },
+      );
+    } catch (error) {
+      this.#runtime.host.diagnostics.log({ level: "debug", msg: `Muse did not list its skills: ${error instanceof Error ? error.message : String(error)}` });
+    }
+  }
+
+  /** Content that names one of the session's skills as `/selector`: Muse's `skill` part, then the rest. */
+  async #skillParts(host: MuseHost, nativeId: string, content: readonly ContentBlock[], instructions: string | undefined): Promise<MuseInputPart[] | undefined> {
+    const command = slashCommandOf(content);
+    if (command === undefined) return undefined;
+    // Muse could not list its skills: the text goes as the user wrote it.
+    const listed = await host.request("skill/list", { sessionId: nativeId }).catch(() => undefined);
+    if (listed?.skills.some((skill) => skill.selector === command.name) !== true) return undefined;
+    const rest = command.rest.length === 0 && instructions === undefined ? [] : await this.#inputParts(command.rest, instructions);
+    return [{ type: "skill", selector: command.name, ...(command.args === "" ? {} : { arguments: command.args }) }, ...rest];
   }
 
   /** Stops a thread's host in order: stdin closes, the host drains and releases its lease. */
@@ -1491,6 +1520,9 @@ export class MuseSession implements Session {
       }
       case "session/modelChanged":
         thread.model = (params as unknown as MuseNotifications["session/modelChanged"]).modelId;
+        return;
+      case "skill/changed":
+        if (thread.host !== undefined) void this.#readCommands(thread.host, nativeSession);
         return;
       case "session/approvalModeChanged":
         thread.approvalMode = (params as unknown as MuseNotifications["session/approvalModeChanged"]).mode;

@@ -1,5 +1,10 @@
 # Changelog: `ari/drivers/muse`
 
+## Unreleased
+
+- `commands.updated` reports the skills a user can type, and a turn that starts
+  with a listed `/selector` sends Muse's `skill` part.
+
 ## 0.1.0 (unreleased)
 
 First version of the Muse Code driver.

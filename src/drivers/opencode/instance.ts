@@ -18,7 +18,7 @@ import { CliTooOldError } from "../../driver-kit/cli-too-old.ts";
 import { callErrors, toCallError } from "../../errors.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import type { CallError } from "../../generated/errors.ts";
-import type { InstanceStatus, ModelCatalog, OpenSessionInput, ProbeResult, UpdateAdvisory } from "../../generated/instance.ts";
+import type { InstanceStatus, ModelCatalog, OpenSessionInput, ProbeResult, UpdateAdvisory, WorkspaceSnapshot } from "../../generated/instance.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { IDENTITY_VERSION } from "./capabilities.ts";
 import type { ServerShape } from "./capabilities.ts";
@@ -123,6 +123,21 @@ export class OpencodeInstance implements Instance {
         return { models: listed.models.map((model) => ({ id: model.id, label: model.label, ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }) })), ...(listed.defaultModel === undefined ? {} : { defaultModelId: listed.defaultModel }) };
       } finally {
         // A 1.x server started only for the catalog stops again; a shared server stays.
+        if (shape.generation === 1 && !shape.external) await link.endpoint.stop();
+      }
+    },
+  };
+
+  workspace = {
+    /** The commands the server offers in `cwd` (`command.list`), from a server of the instance. */
+    snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
+      const detected = await this.#pool.detect();
+      const shape: ServerShape = { generation: detected.generation, external: detected.external };
+      const link = await this.#pool.linkFor(detected, shape, cwd, 120_000);
+      try {
+        return { commands: await link.runtime.commands(cwd), skills: [], options: [] };
+      } finally {
+        // A 1.x server started only for the list stops again; a shared server stays.
         if (shape.generation === 1 && !shape.external) await link.endpoint.stop();
       }
     },

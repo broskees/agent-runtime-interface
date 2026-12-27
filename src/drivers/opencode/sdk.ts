@@ -45,6 +45,8 @@ export interface V1Client {
     messages: V1Call<Directory & { sessionID: string }>;
     /** [session.prompt_async] */
     promptAsync: V1Call<Directory & { sessionID: string; messageID?: string; model?: { providerID: string; modelID: string }; agent?: string; system?: string; parts?: V1Part[] }>;
+    /** [session.command] */
+    command: V1Call<Directory & { sessionID: string; command?: string; arguments?: string; model?: string; agent?: string; parts?: Array<{ type: "file"; mime: string; url: string; filename?: string }> }>;
     /** [session.abort] */
     abort: V1Call<Directory & { sessionID: string }>;
     /** [session.fork] */
@@ -65,6 +67,8 @@ export interface V1Client {
   };
   /** [config.providers] */
   readonly config: { providers: V1Call<Directory> };
+  /** [command.list] */
+  readonly command: { list: V1Call<Directory> };
 }
 
 export interface V1Sdk {
@@ -102,6 +106,8 @@ export interface V2Client {
       readonly delivery?: "steer" | "queue";
       readonly resume?: boolean;
     }): Promise<unknown>;
+    /** [session.command] */
+    command(input: { readonly sessionID: string; readonly name: string; readonly text: string; readonly files?: ReadonlyArray<{ readonly uri: string; readonly name?: string }> }): Promise<void>;
     /** [session.switchModel] */
     switchModel(input: { readonly sessionID: string; readonly model: { readonly id: string; readonly providerID: string } }): Promise<void>;
     /** [session.switchAgent] */
@@ -152,6 +158,8 @@ export interface V2Client {
   };
   /** [model.list] */
   readonly model: { list(input?: { readonly location?: Location }): Promise<unknown> };
+  /** [command.list] */
+  readonly command: { list(input?: { readonly location?: Location }): Promise<unknown> };
 }
 
 export interface V2Sdk {

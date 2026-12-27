@@ -36,7 +36,7 @@ import { keepingMode } from "../../driver-kit/policy.ts";
 import type { BackgroundTaskSummary, TaskInfo } from "../../generated/background.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
 import type { ContentBlock } from "../../generated/common.ts";
-import type { ConfigChangePlan, RuntimePolicy } from "../../generated/config.ts";
+import type { ConfigChangePlan, RuntimePolicy, SlashCommand } from "../../generated/config.ts";
 import type { Failure } from "../../generated/errors.ts";
 import type { AriEvent, AriEventBody } from "../../generated/events.ts";
 import { AriGoalGetParamsSchema } from "../../generated/extensions/ari.goal.ts";
@@ -100,6 +100,7 @@ import {
   toolResultText,
   turnIdFor,
   usageFromResult,
+  slashCommandsFrom,
 } from "./mapping.ts";
 import type { ClaudeApprovalAnswer } from "./mapping.ts";
 import { claudeProcessOptions } from "./process.ts";
@@ -318,6 +319,8 @@ interface ClaudeThread {
   readonly children: Map<string, ChildTranscript>;
   providerTurns: number;
   commands: string[] | undefined;
+  /** What Claude Code last said about each command, by name: `system/init` names them only. */
+  commandDetails: ReadonlyMap<string, SlashCommand>;
   goal: AriGoal | null;
 }
 
@@ -687,6 +690,7 @@ export class ClaudeSession implements Session {
       children: new Map(),
       providerTurns: 0,
       commands: undefined,
+      commandDetails: new Map(),
       goal: null,
     };
     this.#applyConfig(thread, input.config);
@@ -837,7 +841,9 @@ export class ClaudeSession implements Session {
     });
     failed.catch(() => undefined);
     const query = this.#context.sdk.query({ prompt: input, options });
-    const ready = Promise.race([query.initializationResult().then(() => undefined), failed]);
+    const ready = Promise.race([query.initializationResult().then((initialized) => {
+        thread.commandDetails = new Map(slashCommandsFrom(initialized.commands).map((command) => [command.name, command]));
+      }), failed]);
     ready.catch(() => undefined);
     const live: LiveQuery = { query, input, abort, append, closedBy: undefined, ended: false, initialized: false, ready, startFailed, endWaiters: new Set() };
     void this.#pump(thread, live);
@@ -986,7 +992,7 @@ export class ClaudeSession implements Session {
         this.#refreshMode(thread);
         if (thread.commands === undefined || thread.commands.join("\n") !== init.slash_commands.join("\n")) {
           thread.commands = [...init.slash_commands];
-          this.#emit({ type: "commands.updated", commands: init.slash_commands.map((name) => ({ name })) }, { threadId: thread.thread.id });
+          this.#emit({ type: "commands.updated", commands: init.slash_commands.map((name) => thread.commandDetails.get(name) ?? { name }) }, { threadId: thread.thread.id });
         }
         return;
       }
@@ -1000,11 +1006,10 @@ export class ClaudeSession implements Session {
       }
       case "commands_changed": {
         const changed = message as ClaudeCommandsChangedMessage;
-        thread.commands = changed.commands.map((command) => command.name);
-        this.#emit(
-          { type: "commands.updated", commands: changed.commands.map((command) => ({ name: command.name, description: command.description, ...(command.argumentHint === "" ? {} : { argumentHint: command.argumentHint }) })) },
-          { threadId: thread.thread.id },
-        );
+        const commands = slashCommandsFrom(changed.commands);
+        thread.commands = commands.map((command) => command.name);
+        thread.commandDetails = new Map(commands.map((command) => [command.name, command]));
+        this.#emit({ type: "commands.updated", commands }, { threadId: thread.thread.id });
         return;
       }
       case "task_started":

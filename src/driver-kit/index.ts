@@ -27,6 +27,9 @@ export type {
   JsonRpcResponse,
 } from "./json-rpc.ts";
 
+export { slashCommandOf } from "./slash-command.ts";
+export type { SlashCommandText } from "./slash-command.ts";
+
 export { truncateUtf8 } from "./truncate.ts";
 export type { TruncatedText } from "./truncate.ts";
 

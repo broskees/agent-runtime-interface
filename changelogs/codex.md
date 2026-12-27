@@ -1,5 +1,11 @@
 # Changelog: `ari/drivers/codex`
 
+## Unreleased
+
+- `workspace.snapshot` lists `/review` and the skills Codex finds.
+- A turn that starts with `/review` starts Codex's reviewer. One that starts
+  with a skill's name sends that skill. Other text stays a prompt.
+
 ## 0.3.5
 
 - `autoApproveTools: true` sets `default_tools_approval_mode` to `approve`

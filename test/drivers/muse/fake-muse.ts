@@ -738,6 +738,9 @@ export class FakeMuseHost {
         return this.#compact(params);
       case "model/list":
         return this.#modelList(params);
+      case "skill/list":
+        this.#session((params as Params<"skill/list">).sessionId);
+        return { skills: [{ selector: "fix-bug", displayName: "fix-bug", description: "Fix a bug", argumentHint: "<issue>", source: "project" }] } satisfies Result<"skill/list">;
       case "usage/read":
         return this.#usageRead();
       case "turn/start":

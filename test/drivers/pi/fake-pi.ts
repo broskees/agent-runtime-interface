@@ -1071,10 +1071,8 @@ function handleCommand(command: { [key: string]: unknown }): void {
       return;
     }
     case "get_commands": {
-      const commands =
-        bridge === undefined
-          ? []
-          : ["ari-mcp", "ari-rewind", "ari-context", "ari-persist"].map((name) => ({ name, description: `ARI bridge command ${name}`, source: "extension", sourceInfo: { path: bridgePath!, source: "cli", scope: "temporary", origin: "top-level" } }));
+      const own = bridge === undefined ? [] : ["ari-mcp", "ari-rewind", "ari-context", "ari-persist"].map((name) => ({ name, description: `ARI bridge command ${name}`, source: "extension", sourceInfo: { path: bridgePath!, source: "cli", scope: "temporary", origin: "top-level" } }));
+      const commands = [...own, { name: "fix-tests", description: "Fix failing tests", source: "prompt", sourceInfo: { path: path.join(process.cwd(), ".pi/prompts/fix-tests.md"), source: "local", scope: "project", origin: "top-level" } }];
       respond(id, "get_commands", { commands });
       return;
     }

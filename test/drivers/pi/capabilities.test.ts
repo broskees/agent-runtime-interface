@@ -52,7 +52,7 @@ const OUTCOMES: { readonly [member: string]: Outcome } = {
   "Instance.auth.transferProfile": { outcome: "absent" },
   "Instance.auth.transferSession": { outcome: "absent" },
   "Instance.catalog.refresh": { outcome: "absent" },
-  "Instance.workspace.snapshot": { outcome: "absent" },
+  "Instance.workspace.snapshot": { outcome: "supported" },
   "Instance.limits.current": { outcome: "absent" },
   "Instance.limits.accountKey": { outcome: "absent" },
   "Instance.limits.consumeResetCredit": { outcome: "absent" },

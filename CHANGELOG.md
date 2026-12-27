@@ -2,6 +2,18 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+Slash commands. A host runs an agent's own command by starting a turn whose
+text starts with `/name`, with the arguments after it. Claude, ACP agents and
+Pi read that text themselves. Codex, OpenCode and Muse now run a name they
+list and take any other text as an ordinary prompt.
+
+A host lists the commands of a directory with `workspace.snapshot`, now
+supported by Claude, Codex, OpenCode and Pi. Muse now reports its skills in
+`commands.updated` once a thread runs, and Claude's list there now carries
+descriptions and argument hints.
+
 ## 0.3.5
 
 Codex. A host can set `LaunchMcpServer.autoApproveTools: true` to ask Codex

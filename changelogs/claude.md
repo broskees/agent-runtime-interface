@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `workspace.snapshot` lists the commands Claude Code offers in a directory,
+  from a query that gets no prompt, runs no hook and starts no MCP server.
+- `commands.updated` carries each command's description and argument hint.
+
 First version of `ari/drivers/claude` and `ari/meta/claude`.
 
 - Runs the user's own Claude Code through the Claude Agent SDK

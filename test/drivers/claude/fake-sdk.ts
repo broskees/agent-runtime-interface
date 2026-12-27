@@ -1277,7 +1277,7 @@ export class FakeQuery implements Query {
   async initializationResult(): Promise<Awaited<ReturnType<Query["initializationResult"]>>> {
     await this.#init.promise;
     return {
-      commands: [{ name: "compact", description: "Compact the conversation", argumentHint: "" }],
+      commands: await this.supportedCommands(),
       agents: [],
       output_style: "default",
       available_output_styles: ["default"],
@@ -1285,6 +1285,16 @@ export class FakeQuery implements Query {
       account: { email: "fake@example.invalid", subscriptionType: "pro", apiProvider: "firstParty" },
       claude_code_version: CLAUDE_CODE_VERSION,
     };
+  }
+
+  /** The built-in command, and the project's own when the query loads project settings (every source when it names none). */
+  async supportedCommands(): Promise<Awaited<ReturnType<Query["supportedCommands"]>>> {
+    await this.#init.promise;
+    const sources = this.options.settingSources;
+    return [
+      { name: "compact", description: "Compact the conversation", argumentHint: "" },
+      ...(sources === undefined || sources.includes("project") ? [{ name: "ship", description: "Ship the change", argumentHint: "<branch>" }] : []),
+    ];
   }
 
   async supportedModels(): Promise<ModelInfo[]> {
@@ -1348,9 +1358,6 @@ export class FakeQuery implements Query {
   }
   reinitialize(): ReturnType<Query["reinitialize"]> {
     return this.#unused("reinitialize");
-  }
-  supportedCommands(): ReturnType<Query["supportedCommands"]> {
-    return this.#unused("supportedCommands");
   }
   supportedAgents(): ReturnType<Query["supportedAgents"]> {
     return this.#unused("supportedAgents");

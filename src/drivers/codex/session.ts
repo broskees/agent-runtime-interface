@@ -40,6 +40,7 @@ import { EventSequencer } from "../../driver-kit/sequencer.ts";
 import { ChildScopes, treeOrder } from "../../driver-kit/child-scope.ts";
 import type { ChildScope, TurnPlace } from "../../driver-kit/child-scope.ts";
 import { hostToolServerFor } from "../../driver-kit/host-tools.ts";
+import { slashCommandOf } from "../../driver-kit/slash-command.ts";
 import { keepingMode } from "../../driver-kit/policy.ts";
 import type { TaskInfo } from "../../generated/background.ts";
 import type { Capabilities } from "../../generated/capabilities.ts";
@@ -76,6 +77,7 @@ import type { Subagent, SubagentOutcome } from "../../generated/subagent.ts";
 import type { Thread, ThreadSnapshot, Turn } from "../../generated/thread.ts";
 import type { LimitStatus } from "../../generated/usage.ts";
 import type { HostServices, Session } from "../../runtime.ts";
+import { REVIEW_COMMAND, codexSkills } from "./commands.ts";
 import { CodexConnection, callErrorFromCodex } from "./connection.ts";
 import type {
   CommandExecutionApprovalDecision,
@@ -705,7 +707,10 @@ export class CodexSession implements Session {
     if (input.intent !== "start" && input.intent !== "steer") return { status: "unsupported", capability: `turns.${input.intent}` };
     const connection = await this.#agent();
     await this.#ensureLoaded(connection, thread);
-    const userInput = await this.#userInput(input.content);
+    const command = slashCommandOf(input.content);
+    // A review takes text only, so `/review` with files or images stays a prompt.
+    if (command?.name === REVIEW_COMMAND && command.rest.length === 0 && input.intent === "start") return this.#startReview(connection, thread, input, command.args);
+    const userInput = (await this.#skillInput(connection, thread, input.content)) ?? (await this.#userInput(input.content));
 
     if (input.intent === "steer") {
       const active = thread.active;
@@ -767,6 +772,57 @@ export class CodexSession implements Session {
       const turn = known ?? this.#beginTurn(thread, response.turn, true);
       // Codex keeps a turn's approval settings for later turns; its answer does not repeat them.
       if (policy !== undefined) this.#sentSettings(thread, policy);
+      return { status: "accepted", turnId: turn.id, accepted: "started" };
+    } catch (error) {
+      if (thread.pendingStart === pending) thread.pendingStart = undefined;
+      throw callErrorFromCodex(error, "thread");
+    }
+  }
+
+  /** The input of a turn that names one of the thread's skills as a command: `$name` in the text and the `skill` item, as Codex documents. */
+  async #skillInput(connection: CodexConnection, thread: ThreadState, content: readonly ContentBlock[]): Promise<UserInput[] | undefined> {
+    const command = slashCommandOf(content);
+    if (command === undefined) return undefined;
+    // Codex could not list its skills: the text goes as the user wrote it.
+    const skills = await codexSkills(connection.client, thread.thread.cwd).catch(() => []);
+    const skill = skills.find((candidate) => candidate.name === command.name);
+    if (skill === undefined) return undefined;
+    return [
+      { type: "text", text: command.args === "" ? `$${skill.name}` : `$${skill.name} ${command.args}`, text_elements: [] },
+      { type: "skill", name: skill.name, path: skill.path },
+      ...(command.rest.length === 0 ? [] : await this.#userInput(command.rest)),
+    ];
+  }
+
+  /**
+   * `/review`: Codex's own reviewer (`review/start`) on this thread, for the
+   * uncommitted changes or what `args` describes. `review/start` takes no
+   * settings, so the turn's mode, model and effort go first, through
+   * `thread/settings/update`; a turn's own context has no place in a review.
+   */
+  async #startReview(connection: CodexConnection, thread: ThreadState, input: StartTurnInput, args: string): Promise<StartTurnResult> {
+    if (thread.active !== undefined || thread.pendingStart !== undefined) throw callErrors.invalidState("previous_turn_active", "A turn is still running on this thread");
+    const policy = input.policy === undefined ? undefined : codexPolicy(input.policy);
+    const model = typeof input.config?.["model"] === "string" ? input.config["model"] : undefined;
+    const effort = typeof input.config?.["reasoningEffort"] === "string" ? input.config["reasoningEffort"] : this.#runtime.defaultEffort;
+    this.#expectHostTurn(thread, { clientTurnKey: input.clientTurnKey, ...(input.hostTag === undefined ? {} : { hostTag: input.hostTag }), answerNamesTurn: true });
+    const pending = thread.pendingStart;
+    try {
+      const settings: ThreadSettingsUpdateParams = {
+        threadId: thread.nativeId,
+        ...(policy?.approvalPolicy === undefined ? {} : { approvalPolicy: policy.approvalPolicy }),
+        ...(policy?.approvalsReviewer === undefined ? {} : { approvalsReviewer: policy.approvalsReviewer }),
+        ...(policy?.sandboxPolicy === undefined ? {} : { sandboxPolicy: policy.sandboxPolicy }),
+        ...(policy?.permissions === undefined ? {} : { permissions: policy.permissions }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+      };
+      if (Object.keys(settings).length > 1) await connection.client.threadSettingsUpdate(settings);
+      if (input.policy !== undefined) thread.policy = keepingMode(input.policy, thread.policy);
+      if (policy !== undefined) this.#sentSettings(thread, policy);
+      if (model !== undefined) thread.model = model;
+      const started = await connection.client.reviewStart({ threadId: thread.nativeId, target: args === "" ? { type: "uncommittedChanges" } : { type: "custom", instructions: args }, delivery: "inline" });
+      const turn = this.#turnsByNative.get(started.turn.id) ?? this.#beginTurn(thread, started.turn, true);
       return { status: "accepted", turnId: turn.id, accepted: "started" };
     } catch (error) {
       if (thread.pendingStart === pending) thread.pendingStart = undefined;

@@ -99,6 +99,7 @@ import type {
   RateLimitSnapshot,
   ReasoningSummary,
   SandboxPolicy,
+  SkillsListResponse,
   Thread,
   ThreadGoal,
   ThreadItem,
@@ -722,6 +723,11 @@ export class FakeAppServer {
       }
       case "review/start":
         return this.#startReview(params);
+      case "skills/list": {
+        const cwds = params["cwds"] as string[];
+        const skill = (name: string, enabled: boolean) => ({ name, enabled, description: `The ${name} skill`, path: `/skills/${name}/SKILL.md`, scope: "user" as const });
+        return { data: cwds.map((cwd) => ({ cwd, errors: [], skills: [skill("fix-bug", true), skill("retired", false)] })) } satisfies SkillsListResponse;
+      }
       case "config/read":
         if (!this.world.answersConfigRead) throw new RpcFailure(-32601, `method not found: ${method}`);
         // The effective config.toml; the fake keeps only the settings the driver reads.

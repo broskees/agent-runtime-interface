@@ -57,7 +57,7 @@ function outcomes(generation: Generation): { readonly [member: string]: Outcome 
     "Instance.auth.transferProfile": absent,
     "Instance.auth.transferSession": absent,
     "Instance.catalog.refresh": absent,
-    "Instance.workspace.snapshot": absent,
+    "Instance.workspace.snapshot": supported,
     "Instance.limits.current": absent,
     "Instance.limits.accountKey": absent,
     "Instance.limits.consumeResetCredit": absent,

@@ -299,6 +299,20 @@ a config file), while the host's tool servers are per thread. So:
   denying them. A removal OpenCode does not confirm keeps the other threads'
   denies, and `session.close()` rejects with it.
 
+## Slash commands
+
+`workspace.snapshot(cwd)` lists the commands of a directory from the server's
+`command.list` ([OpenCode server](https://opencode.ai/docs/server/),
+[OpenCode 2 API](https://opencode.ai/docs/build/api)). A 1.x server started
+only for the list stops again. A 2.x server loads a directory after the first
+request that names it, so the driver reads until two lists agree, for at most
+5 seconds.
+
+A turn whose text starts with `/name` runs that command (`session.command`),
+with the text after it as arguments and the files beside it, when the server
+lists the name. Any other text is an ordinary prompt. A command that sends no
+prompt still gives a turn, which completes when the server is done with it.
+
 ## Requests
 
 - A permission request becomes an approval (`command` for shell, `file_change`
@@ -530,7 +544,8 @@ server declares `sessionModel: "external"`, `externallyOwned: true`, and
 
 Of the 42 optional `Session` and `Instance` members, the driver implements
 `readSnapshot`, `forkThread`, `rollbackThread`, `compactThread`,
-`unloadThread`, `contextWindow` and `ext`. `unloadThread` rejects with
+`unloadThread`, `contextWindow`, `ext` and `workspace.snapshot` (`commands`
+only). `unloadThread` rejects with
 `unsupported{capability: "threads.unload"}` on a 2.x or external server.
 Every other optional member is left out, the `auth` group included.
 `test/drivers/opencode/capabilities.suite.ts` holds the full list for each
@@ -550,6 +565,8 @@ the server and with an external one.
 
 ## Limits
 
+- OpenCode 1.x takes no `system` text with a command, so the host's
+  instructions do not reach that turn.
 - The driver resolves a thread's directory on the machine it runs on; a
   directory only an external server can see is passed as given.
 - OpenCode 2.x before 2.2.6 loads a new MCP server's tools about 100 ms after

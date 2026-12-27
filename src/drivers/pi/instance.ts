@@ -12,7 +12,8 @@ import { AriError, callErrors } from "../../errors.ts";
 import { CliTooOldError } from "../../driver-kit/cli-too-old.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
-import type { AuthMethod, AuthState, InstanceStatus, ModelCatalog, OpenSessionInput, ProbeResult, UpdateAdvisory } from "../../generated/instance.ts";
+import type { AuthMethod, AuthState, InstanceStatus, ModelCatalog, OpenSessionInput, ProbeResult, UpdateAdvisory, WorkspaceSnapshot } from "../../generated/instance.ts";
+import type { SlashCommand } from "../../generated/config.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { BRIDGE_FILE_NAME, PI_BRIDGE_SOURCE } from "./bridge.ts";
 import { PI_MINIMUM_VERSION, PI_TESTED_VERSIONS, PI_UPDATE_STEP } from "./config.ts";
@@ -212,6 +213,32 @@ export class PiInstance implements Instance {
         });
         const current = typeof state.model?.provider === "string" && typeof state.model.id === "string" ? `${state.model.provider}/${state.model.id}` : undefined;
         return { models, ...(current === undefined ? {} : { defaultModelId: current }) };
+      } finally {
+        await pi.close();
+      }
+    },
+  };
+
+  workspace = {
+    /**
+     * The extension commands, prompt templates and skills Pi offers in `cwd`
+     * (`get_commands`), from a Pi process with no session, no MCP server and
+     * no bridge. It loads the user's extensions, as a session does: only
+     * loading them says which commands they add.
+     */
+    snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
+      const executable = await this.#resolvePi();
+      if (executable === null) throw this.#unavailable();
+      const spawned = await this.#host.process.spawn({ command: executable, args: ["--mode", "rpc", "--no-session", "--no-mcp"], cwd, env: { ...this.#environment }, purpose: "runtime", stdin: "pipe" });
+      const pi = new PiProcess(spawned, { onRecord: () => undefined, onExit: () => undefined });
+      try {
+        const listed = await pi.request<{ commands?: unknown }>({ type: "get_commands" });
+        const commands = (Array.isArray(listed.commands) ? listed.commands : []).flatMap((command): SlashCommand[] => {
+          const { name, description, source } = command as { name?: unknown; description?: unknown; source?: unknown };
+          if (typeof name !== "string") return [];
+          return [{ name, ...(typeof description === "string" && description !== "" ? { description } : {}), ...(typeof source === "string" ? { source } : {}) }];
+        });
+        return { commands, skills: [], options: [] };
       } finally {
         await pi.close();
       }

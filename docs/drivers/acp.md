@@ -303,6 +303,15 @@ const instance = await acpDriver.create(host, {
   `session.ext("acp", "_method", params)` sends an ACP extension request.
   Schemas: `spec/v1/extensions/acp.schema.json`.
 
+## Slash commands
+
+An agent lists its commands for a session (`available_commands_update`), and
+the driver reports them in `commands.updated`. ACP has no list before a
+session, so `workspace.snapshot` is left out. An agent runs a command from the
+text of a prompt, so a turn whose text starts with `/name` goes to it as the
+host sent it ([ACP slash
+commands](https://agentclientprotocol.com/protocol/slash-commands)).
+
 ## Resuming conversations ARI did not create
 
 The driver resumes any ACP session the host names, whoever created it: it

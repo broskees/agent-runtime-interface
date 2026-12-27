@@ -38,7 +38,7 @@ export interface MuseSessionConfig {
 }
 
 /** `TurnInputPart`, the two part types the driver sends. */
-export type MuseInputPart = { type: "text"; text: string } | { type: "image"; base64Data: string; mediaType: string };
+export type MuseInputPart = { type: "text"; text: string } | { type: "skill"; selector: string; arguments?: string } | { type: "image"; base64Data: string; mediaType: string };
 
 export interface MuseInitializeParams {
   clientInfo: { name: string; title?: string; version: string };
@@ -139,7 +139,23 @@ export interface MuseModelListParams {
   sessionId?: string;
 }
 
+export interface MuseSkillListParams {
+  sessionId: string;
+}
+
 // What the driver reads.
+
+/** `SkillCatalogEntry`: a skill the user can type as `/selector`. */
+export interface MuseSkillEntry {
+  selector: string;
+  description: string;
+  argumentHint?: string;
+  source: string;
+}
+
+export interface MuseSkillListResult {
+  skills: MuseSkillEntry[];
+}
 
 /** `EffectiveApprovalModeState`: the approval mode in effect, as the `Session` object and `session/setApprovalMode` report it. */
 export interface MuseEffectiveApprovalMode {
@@ -341,6 +357,7 @@ export interface MuseMethods {
   "approval/decide": { params: MuseApprovalDecideParams; result: MuseApprovalDecideResult };
   "userInput/answer": { params: MuseUserInputAnswerParams; result: MuseUserInputAnswerResult };
   "model/list": { params: MuseModelListParams; result: MuseModelListResult };
+  "skill/list": { params: MuseSkillListParams; result: MuseSkillListResult };
   "usage/read": { params: undefined; result: MuseUsageReadResult };
 }
 

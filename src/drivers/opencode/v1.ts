@@ -20,7 +20,8 @@
 //   steer, so the driver declares steering off for 1.x.
 
 import { callErrors } from "../../errors.ts";
-import type { CatalogModel, McpEntry, NativeError, NativeEvent, NativeMessage, NativeQuestion, NativeRule, NativeRuntime, NativeSessionInfo, NativeToolState, PromptInput } from "./native.ts";
+import type { CatalogModel, McpEntry, NativeCommand, NativeError, NativeEvent, NativeMessage, NativeQuestion, NativeRule, NativeRuntime, NativeSessionInfo, NativeToolState, PromptInput } from "./native.ts";
+import { nativeCommands } from "./native.ts";
 import { fromV1Rules, toV1Rules } from "./rules.ts";
 import type { V1Client, V1Result, V1Sdk } from "./sdk.ts";
 import type { ServerEndpoint } from "./server.ts";
@@ -433,6 +434,26 @@ export class V1Runtime implements NativeRuntime {
     );
     // 204: the user message's id arrives with its events.
     return {};
+  }
+
+  async commands(directory: string): Promise<NativeCommand[]> {
+    return nativeCommands(data(await this.#client.command.list({ directory }), "commands"));
+  }
+
+  /** 1.x has no per-command instructions, so the host's `system` text does not reach a command's run. */
+  async command(name: string, input: PromptInput): Promise<void> {
+    data(
+      await this.#client.session.command({
+        sessionID: input.sessionId,
+        directory: input.directory,
+        command: name,
+        arguments: input.text,
+        ...(input.files.length === 0 ? {} : { parts: input.files.map((file) => ({ type: "file" as const, mime: file.mime, url: file.url, filename: file.name })) }),
+        ...(input.model === undefined ? {} : { model: input.model }),
+        ...(input.agent === undefined ? {} : { agent: input.agent }),
+      }),
+      `command ${name}`,
+    );
   }
 
   async interrupt(sessionId: string, directory: string): Promise<void> {

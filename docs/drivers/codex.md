@@ -230,7 +230,7 @@ from `thread/tokenUsage/updated`; and the extensions below.
 | `maintenance.advisory` | supported: an `untested_version` advisory outside `>=0.172.0 <0.173.0` |
 | `auth.methods`, `.state`, `.reportRuntimeFailure`, `.start`, `.complete`, `.respond`, `.cancel`, `.logout`, `.transferProfile` | supported |
 | `auth.transferSession` | absent: Codex has no request that moves a thread to another account |
-| `workspace.snapshot` | absent: not built in this version |
+| `workspace.snapshot` | supported, `commands` only (`skills/list`) |
 | `limits.current`, `.accountKey`, `.consumeResetCredit` | supported (`account/rateLimits/read`, `account/rateLimitResetCredit/consume`) |
 | `usageHistory.scan` | absent: `account/usage/read` returns a summary, not records per time range |
 | `textGeneration.generate` | absent: Codex has no tool-free generation request; a thread would still run tools |
@@ -354,6 +354,22 @@ supported member against the fake app-server.
   `readSnapshot` read each child's turns with `thread/turns/list`. They read
   a grandchild's turns under the child's spawn call, give each child a
   record, and put its items right after its spawn call.
+
+## Slash commands
+
+The app-server has no slash commands: Codex's terminal turns each into a
+request of its own. The driver offers the ones the documented app-server
+protocol has a request for ([Codex app-server](https://learn.chatgpt.com/docs/app-server)):
+
+- `/review` starts Codex's reviewer (`review/start`, inline on the thread) for
+  the uncommitted changes, or for what the text after it describes. The turn's
+  mode, model and effort go first, in `thread/settings/update`. The turn's own
+  context does not reach a review. With files or images it stays a prompt.
+- Each skill that `skills/list` returns as enabled is a command. A turn that
+  names one sends `$name` in the text and the `skill` input item.
+
+`workspace.snapshot(cwd)` lists them. Any other text that starts with `/` is an
+ordinary prompt. `/compact` is not listed: a host calls `compactThread`.
 
 ## Extensions
 

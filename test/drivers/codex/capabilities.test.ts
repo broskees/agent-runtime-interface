@@ -51,7 +51,7 @@ export const CODEX_OPTIONAL_MEMBERS: { readonly [member: string]: "supported" | 
   "Instance.auth.transferProfile": "supported",
   "Instance.auth.transferSession": "absent",
   "Instance.catalog.refresh": "supported",
-  "Instance.workspace.snapshot": "absent",
+  "Instance.workspace.snapshot": "supported",
   "Instance.limits.current": "supported",
   "Instance.limits.accountKey": "supported",
   "Instance.limits.consumeResetCredit": "supported",

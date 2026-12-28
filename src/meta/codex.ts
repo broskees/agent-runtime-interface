@@ -16,6 +16,12 @@ export interface CodexDriverConfig {
   readonly model?: string;
   /** The reasoning effort for new turns (`low`, `medium`, `high`, ...); the model's default when unset. */
   readonly reasoningEffort?: string;
+  /**
+   * The ids of the only installed plugins sessions load
+   * (`name@marketplace`, as `plugins.list` gives them); none for an empty
+   * list. Codex's own settings decide when unset.
+   */
+  readonly plugins?: readonly string[];
 }
 
 export const CODEX_LABEL = "Codex";
@@ -67,15 +73,17 @@ export const CODEX_CONFIG_SCHEMA: JsonSchema = {
     extraArgs: { type: "array", items: { type: "string" }, description: "Extra arguments for `codex app-server`." },
     model: { type: "string", minLength: 1, description: "The model for new threads. The provider's default when unset." },
     reasoningEffort: { type: "string", minLength: 1, description: "The reasoning effort for new turns. The model's default when unset." },
+    plugins: { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true, description: "The ids of the only installed plugins Codex loads; an empty list loads none. Codex's own settings decide when unset." },
   },
   required: ["binaryPath"],
 };
 
 /** How a host renders each config field in a settings form. */
-export const CODEX_FORM_HINTS: { readonly [field: string]: { readonly label: string; readonly widget: "text" | "list"; readonly placeholder?: string; readonly advanced?: boolean } } = {
+export const CODEX_FORM_HINTS: { readonly [field: string]: { readonly label: string; readonly widget: "text" | "list" | "plugins"; readonly help?: string; readonly placeholder?: string; readonly advanced?: boolean } } = {
   binaryPath: { label: "Codex executable", widget: "text", placeholder: "codex" },
   model: { label: "Default model", widget: "text", placeholder: "Provider default" },
   reasoningEffort: { label: "Reasoning effort", widget: "text", placeholder: "Model default", advanced: true },
+  plugins: { label: "Plugins", help: "The installed Codex plugins to load. Leave unset for Codex's own setup.", widget: "plugins" },
   extraArgs: { label: "Extra app-server arguments", widget: "list", advanced: true },
 };
 

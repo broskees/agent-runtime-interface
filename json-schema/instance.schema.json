@@ -640,6 +640,62 @@
         "options"
       ]
     },
+    "PluginListOptions": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "The directory whose plugins are listed, project ones included. The agent's own when left out."
+        }
+      }
+    },
+    "PluginInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent's own id, as the driver config's `plugins` names it."
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the agent's own settings turn it on. The instance's `plugins` config does not change this."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled"
+      ]
+    },
+    "PluginList": {
+      "type": "object",
+      "description": "The plugins installed for the agent, each once.",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginInfo"
+          }
+        }
+      },
+      "required": [
+        "plugins"
+      ]
+    },
     "ConsumeResetCreditInput": {
       "type": "object",
       "properties": {

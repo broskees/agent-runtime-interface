@@ -37,6 +37,7 @@ var WireMethodVersions = map[string]Version{
 	"instance/catalog.list":              {Major: 1, Minor: 0},
 	"instance/catalog.refresh":           {Major: 1, Minor: 0},
 	"instance/workspace.snapshot":        {Major: 1, Minor: 0},
+	"instance/plugins.list":              {Major: 1, Minor: 0},
 	"instance/limits.current":            {Major: 1, Minor: 0},
 	"instance/limits.accountKey":         {Major: 1, Minor: 0},
 	"instance/limits.consumeResetCredit": {Major: 1, Minor: 0},
@@ -3426,6 +3427,28 @@ type WorkspaceSnapshot struct {
 	Options  []ConfigOption `json:"options"`
 }
 
+type PluginListOptions struct {
+	// The directory whose plugins are listed, project ones included. The agent's own when left out.
+	Cwd *string `json:"cwd,omitzero"`
+}
+
+type PluginInfo struct {
+	// The agent's own id, as the driver config's `plugins` names it.
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Version     *string `json:"version,omitzero"`
+	Description *string `json:"description,omitzero"`
+	// Whether the agent's own settings turn it on. The instance's `plugins` config does not change this.
+	Enabled bool `json:"enabled"`
+	// The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off.
+	Locked *bool `json:"locked,omitzero"`
+}
+
+// The plugins installed for the agent, each once.
+type PluginList struct {
+	Plugins []PluginInfo `json:"plugins"`
+}
+
 type ConsumeResetCreditInput struct {
 	IdempotencyKey string `json:"idempotencyKey"`
 }
@@ -4439,6 +4462,12 @@ type InstanceCatalogListParams struct {
 type InstanceWorkspaceSnapshotParams struct {
 	InstanceID string `json:"instanceId"`
 	Cwd        string `json:"cwd"`
+}
+
+type InstancePluginsListParams struct {
+	InstanceID string `json:"instanceId"`
+	// The directory whose plugins are listed, project ones included. The agent's own when left out.
+	Cwd *string `json:"cwd,omitzero"`
 }
 
 type InstanceConsumeResetCreditParams struct {
@@ -5988,6 +6017,13 @@ func (c *Client) InstanceCatalogRefresh(ctx context.Context, params InstanceTarg
 func (c *Client) InstanceWorkspaceSnapshot(ctx context.Context, params InstanceWorkspaceSnapshotParams) (WorkspaceSnapshot, error) {
 	var result WorkspaceSnapshot
 	err := c.call(ctx, "instance/workspace.snapshot", params, &result)
+	return result, err
+}
+
+// InstancePluginsList calls instance/plugins.list.
+func (c *Client) InstancePluginsList(ctx context.Context, params InstancePluginsListParams) (PluginList, error) {
+	var result PluginList
+	err := c.call(ctx, "instance/plugins.list", params, &result)
 	return result, err
 }
 

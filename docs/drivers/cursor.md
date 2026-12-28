@@ -48,7 +48,7 @@ const thread = await session.createThread({ cwd: "/work", policy: { mode: "full_
 | Field | Meaning |
 |---|---|
 | `model` | The Cursor model id new threads start with. Default `composer-2.5`. Local Cursor agents need an explicit model (`AgentOptions.model`). `config.model` on `createThread`, `resumeThread` or `startTurn` picks another for that thread; Cursor keeps it for later runs. |
-| `settingSources` | The on-disk Cursor settings the agent loads (`project`, `user`, `team`, `mdm`, `plugins` or `all`; the SDK's `local.settingSources`). Default `[]`: only what the host passes reaches the agent. |
+| `settingSources` | The on-disk Cursor settings the agent loads (`project`, `user`, `team`, `mdm`, `plugins` or `all`; the SDK's `local.settingSources`). Default `[]`: only what the host passes reaches the agent, so no Cursor plugin loads unless `plugins` or `all` is named. The SDK switches no single plugin. |
 
 `ari/meta/cursor` exports the label, icon, this schema and form hints without
 loading the driver or the SDK.
@@ -407,7 +407,7 @@ where it has no row. Every difference names its source: the docs page
 
 ## Optional members
 
-Of the 42 optional `Session` and `Instance` members, the driver implements
+Of the 43 optional `Session` and `Instance` members, the driver implements
 `compactThread`, `unloadThread` and the `auth` group. `forkThread` rejects
 with `unsupported{capability: "threads.fork"}` and `rollbackThread` with
 `unsupported{capability: "threads.rollback"}`, before any SDK call: Cursor's

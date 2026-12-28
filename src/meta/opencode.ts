@@ -25,7 +25,7 @@ export interface ConfigFieldHint {
   readonly label: string;
   readonly help?: string;
   readonly placeholder?: string;
-  readonly widget: "text" | "select" | "path" | "url";
+  readonly widget: "text" | "select" | "path" | "url" | "checkbox";
   /** Shown only when the user asks for advanced settings. */
   readonly advanced?: boolean;
 }
@@ -51,5 +51,6 @@ export const formHints: { readonly [field in keyof OpencodeConfig]-?: ConfigFiel
   binary: { label: "opencode executable", help: "A name looked up on PATH, or the full path to opencode.", placeholder: "opencode", widget: "path" },
   serverUrl: { label: "Server URL", help: "Leave empty to let the driver start OpenCode's server. A server you run yourself is never stopped by the driver; store its password as the secret opencode/server-password.", placeholder: "http://127.0.0.1:4096", widget: "url", advanced: true },
   model: { label: "Model", help: "The model new threads start with, as provider/model. Leave empty for OpenCode's default.", placeholder: "anthropic/claude-sonnet-4-5", widget: "text" },
+  plugins: { label: "Plugins", help: "Turn off to start OpenCode without the plugins you installed. Plugins can hold a sign-in: a provider that signs in through one stops working.", widget: "checkbox" },
   agent: { label: "Agent", help: "The OpenCode agent new threads use. Leave empty for OpenCode's default.", placeholder: "build", widget: "text", advanced: true },
 };

@@ -207,6 +207,28 @@ export type WorkspaceSnapshot = {
   options: ConfigOption[];
 };
 
+export type PluginListOptions = {
+  /** The directory whose plugins are listed, project ones included. The agent's own when left out. */
+  cwd?: string;
+};
+
+export type PluginInfo = {
+  /** The agent's own id, as the driver config's `plugins` names it. */
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  /** Whether the agent's own settings turn it on. The instance's `plugins` config does not change this. */
+  enabled: boolean;
+  /** The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off. */
+  locked?: boolean;
+};
+
+/** The plugins installed for the agent, each once. */
+export type PluginList = {
+  plugins: PluginInfo[];
+};
+
 export type ConsumeResetCreditInput = {
   idempotencyKey: string;
 };
@@ -936,6 +958,62 @@ export const instanceDocument: SchemaDocument = {
         "options"
       ]
     },
+    "PluginListOptions": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "The directory whose plugins are listed, project ones included. The agent's own when left out."
+        }
+      }
+    },
+    "PluginInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The agent's own id, as the driver config's `plugins` names it."
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether the agent's own settings turn it on. The instance's `plugins` config does not change this."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled"
+      ]
+    },
+    "PluginList": {
+      "type": "object",
+      "description": "The plugins installed for the agent, each once.",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginInfo"
+          }
+        }
+      },
+      "required": [
+        "plugins"
+      ]
+    },
     "ConsumeResetCreditInput": {
       "type": "object",
       "properties": {
@@ -1230,6 +1308,9 @@ export const ModelInfoSchema: Validator<ModelInfo> = /* @__PURE__ */ createValid
 export const ModelCatalogSchema: Validator<ModelCatalog> = /* @__PURE__ */ createValidator<ModelCatalog>("ModelCatalog", "https://ari.invalid/spec/v1/instance.schema.json", documents);
 export const CatalogListOptionsSchema: Validator<CatalogListOptions> = /* @__PURE__ */ createValidator<CatalogListOptions>("CatalogListOptions", "https://ari.invalid/spec/v1/instance.schema.json", documents);
 export const WorkspaceSnapshotSchema: Validator<WorkspaceSnapshot> = /* @__PURE__ */ createValidator<WorkspaceSnapshot>("WorkspaceSnapshot", "https://ari.invalid/spec/v1/instance.schema.json", documents);
+export const PluginListOptionsSchema: Validator<PluginListOptions> = /* @__PURE__ */ createValidator<PluginListOptions>("PluginListOptions", "https://ari.invalid/spec/v1/instance.schema.json", documents);
+export const PluginInfoSchema: Validator<PluginInfo> = /* @__PURE__ */ createValidator<PluginInfo>("PluginInfo", "https://ari.invalid/spec/v1/instance.schema.json", documents);
+export const PluginListSchema: Validator<PluginList> = /* @__PURE__ */ createValidator<PluginList>("PluginList", "https://ari.invalid/spec/v1/instance.schema.json", documents);
 export const ConsumeResetCreditInputSchema: Validator<ConsumeResetCreditInput> = /* @__PURE__ */ createValidator<ConsumeResetCreditInput>("ConsumeResetCreditInput", "https://ari.invalid/spec/v1/instance.schema.json", documents);
 export const UsageRangeSchema: Validator<UsageRange> = /* @__PURE__ */ createValidator<UsageRange>("UsageRange", "https://ari.invalid/spec/v1/instance.schema.json", documents);
 export const TextGenerationKindSchema: Validator<TextGenerationKind> = /* @__PURE__ */ createValidator<TextGenerationKind>("TextGenerationKind", "https://ari.invalid/spec/v1/instance.schema.json", documents);

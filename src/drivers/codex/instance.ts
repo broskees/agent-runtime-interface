@@ -24,6 +24,7 @@ import { CliTooOldError } from "../../driver-kit/cli-too-old.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
+import { pluginSwitches } from "../../driver-kit/plugins.ts";
 import { CodexTransferredTokensSchema } from "../../generated/extensions/codex.ts";
 import type { CodexNativeSessionFilters, CodexTransferredTokens } from "../../generated/extensions/codex.ts";
 import type { SpawnRequest } from "../../generated/host.ts";
@@ -38,6 +39,9 @@ import type {
   NativeSessionInfoPage,
   NativeSessionListInput,
   OpenSessionInput,
+  PluginInfo,
+  PluginList,
+  PluginListOptions,
   ProbeResult,
   TransferredProfile,
   UpdateAdvisory,
@@ -52,6 +56,7 @@ import { codexCommands, codexSkills } from "./commands.ts";
 import { CodexConnection, callErrorFromCodex } from "./connection.ts";
 import type { ThreadListParams } from "./generated/protocol.ts";
 import { CODEX_IDENTITY_VERSION, isoFromSeconds, limitsFromCodex, strongRef } from "./mapping.ts";
+import { codexPlugins, pluginArguments } from "./plugins.ts";
 import { CodexSession } from "./session.ts";
 
 export const CODEX_SECRET_NAMESPACE = "codex";
@@ -282,12 +287,12 @@ export class CodexInstance implements Instance {
     return undefined;
   }
 
-  /** The `codex app-server` spawn: a managed profile uses the instance's state directory as Codex's home. */
-  async #spawnRequest(): Promise<SpawnRequest> {
+  /** The `codex app-server` spawn: `pluginArgs` go before the config's own arguments, whose later word wins; a managed profile uses the instance's state directory as Codex's home. */
+  async #spawnRequest(pluginArgs: readonly string[] = []): Promise<SpawnRequest> {
     const managed = await this.#managed();
     return {
       command: this.#config.binaryPath,
-      args: ["app-server", ...(this.#config.extraArgs ?? [])],
+      args: ["app-server", ...pluginArgs, ...(this.#config.extraArgs ?? [])],
       env: { ...this.#forwardedEnvironment(), ...(managed === undefined ? {} : { CODEX_HOME: this.#host.paths.stateDir }) },
       purpose: "runtime",
       stdin: "pipe",
@@ -556,9 +561,30 @@ export class CodexInstance implements Instance {
       const skills = await codexSkills(connection.client, cwd).catch((error: unknown) => {
         throw callErrorFromCodex(error, "skills");
       });
-      return { commands: codexCommands(skills), skills: [], options: [] };
+      const chosen = this.#config.plugins;
+      // The account's app-server runs with Codex's own plugins, so a skill of one the choice leaves out is not a session's command.
+      const offered = chosen === undefined ? skills : skills.filter(({ pluginId }) => pluginId === undefined || pluginId === null || chosen.includes(pluginId));
+      return { commands: codexCommands(offered), skills: [], options: [] };
     },
   };
+
+  plugins = {
+    /** The plugins installed in Codex (`plugin/installed`), from the account's app-server, which runs without the config's choice. */
+    list: async (options?: PluginListOptions): Promise<PluginList> => ({ plugins: await this.#installedPlugins(options?.cwd) }),
+  };
+
+  async #installedPlugins(cwd: string | undefined): Promise<PluginInfo[]> {
+    const connection = await this.#accountConnection();
+    return codexPlugins(connection.client, cwd).catch((error: unknown) => {
+      throw callErrorFromCodex(error, "plugins");
+    });
+  }
+
+  /** A session's app-server arguments for the config's plugin choice. A list that cannot be read fails the start: Codex would load plugins the choice leaves out. */
+  async #pluginArguments(): Promise<string[]> {
+    if (this.#config.plugins === undefined) return [];
+    return pluginArguments(pluginSwitches(await this.#installedPlugins(undefined), this.#config.plugins));
+  }
 
   catalog: Instance["catalog"] = {
     list: async () => {
@@ -704,7 +730,7 @@ export class CodexInstance implements Instance {
         capabilities: CODEX_CAPABILITIES,
         ...(this.#config.model === undefined ? {} : { defaultModel: this.#config.model }),
         ...(this.#config.reasoningEffort === undefined ? {} : { defaultEffort: this.#config.reasoningEffort }),
-        spawnRequest: () => this.#spawnRequest(),
+        spawnRequest: async () => this.#spawnRequest(await this.#pluginArguments()),
         signIn: (connection) => this.#signIn(connection),
         refreshTokens: () => this.#refreshTokens(),
         onLimits: (limits) => {

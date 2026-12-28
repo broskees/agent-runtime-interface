@@ -1,5 +1,10 @@
 # Changelog: `ari/drivers/codex`
 
+## Unreleased
+
+- `plugins.list` gives the plugins installed in Codex, and the config's
+  `plugins` names the only ones sessions load.
+
 ## 0.3.6
 
 - `workspace.snapshot` lists `/review` and the skills Codex finds.

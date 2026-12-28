@@ -158,8 +158,8 @@ with the differences in the last rows.
 
 ## Optional members
 
-As the [ACP base driver](acp.md#optional-members-42); `test/drivers/kiro/rules.suite.ts`
-checks all 42.
+As the [ACP base driver](acp.md#optional-members-43); `test/drivers/kiro/rules.suite.ts`
+checks all 43.
 
 ## MCP tool identity
 

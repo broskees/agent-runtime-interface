@@ -402,6 +402,14 @@ export class FakeClaudeWorld {
     };
   }
 
+  /** What `claude plugin list --json` prints in a directory: its rows, or an answer as it is. Every call's directory is in `pluginListCwds`. */
+  plugins: readonly { readonly [field: string]: unknown }[] | { readonly code: number; readonly stdout: string } = [];
+  readonly pluginListCwds: (string | undefined)[] = [];
+  pluginList(cwd: string | undefined): { code: number; stdout: string; stderr: string } {
+    this.pluginListCwds.push(cwd);
+    return "code" in this.plugins ? { ...this.plugins, stderr: "" } : { code: 0, stdout: JSON.stringify(this.plugins), stderr: "" };
+  }
+
   /**
    * What the native `claude` binary prints for `claude auth status --json`:
    * `{ loggedIn, authMethod, apiProvider, ... }`, exit 0 signed in or not. A

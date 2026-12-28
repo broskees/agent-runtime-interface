@@ -15,6 +15,7 @@
 // - v1.ts and v2.ts: the two generations' APIs behind one `NativeRuntime`;
 // - server.ts: version detection and `opencode serve`.
 
+import { callErrors } from "../../errors.ts";
 import type { Driver } from "../../runtime.ts";
 import { ARI_VERSION } from "../../version.ts";
 import { OPENCODE_CLI_MANIFEST, OPENCODE_CONFIG_SCHEMA, OPENCODE_DOCS_URL, OPENCODE_DRIVER_KIND, defaultOpencodeConfig } from "./config.ts";
@@ -63,7 +64,11 @@ export function createOpencodeDriver(options: OpencodeDriverOptions = {}): Drive
     defaultConfig: defaultOpencodeConfig,
     cliManifest: OPENCODE_CLI_MANIFEST,
     async create(host, input) {
-      return new OpencodeInstance(host, { ...defaultOpencodeConfig(), ...input.config }, input.instanceId, input.environment, options.loadSdk ?? {});
+      const config = { ...defaultOpencodeConfig(), ...input.config };
+      if (config.plugins === false && config.serverUrl !== undefined && config.serverUrl !== "") {
+        throw callErrors.validation([{ message: "a server someone else runs keeps its own plugins; leave plugins out beside serverUrl", path: ["config", "plugins"] }]);
+      }
+      return new OpencodeInstance(host, config, input.instanceId, input.environment, options.loadSdk ?? {});
     },
   };
 }

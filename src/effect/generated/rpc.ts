@@ -236,6 +236,15 @@ export const InstanceWorkspaceSnapshotParamsSchema: Effect.Schema.Codec<Wire.Ins
   [kit.OtherFields],
 ).annotate({ identifier: "InstanceWorkspaceSnapshotParams" });
 
+export const InstancePluginsListParamsSchema: Effect.Schema.Codec<Wire.InstancePluginsListParams> = Schema.StructWithRest(
+  Schema.Struct({
+    instanceId: Schema.String,
+    /** The directory whose plugins are listed, project ones included. The agent's own when left out. */
+    cwd: Schema.optional(Schema.String),
+  }),
+  [kit.OtherFields],
+).annotate({ identifier: "InstancePluginsListParams" });
+
 export const InstanceConsumeResetCreditParamsSchema: Effect.Schema.Codec<Wire.InstanceConsumeResetCreditParams> = Schema.StructWithRest(
   Schema.Struct({
     instanceId: Schema.String,

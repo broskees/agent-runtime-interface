@@ -27,6 +27,8 @@ export type {
   JsonRpcResponse,
 } from "./json-rpc.ts";
 
+export { pluginSwitches } from "./plugins.ts";
+
 export { slashCommandOf } from "./slash-command.ts";
 export type { SlashCommandText } from "./slash-command.ts";
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `plugins: false` starts OpenCode without the plugins its user installed.
 - `workspace.snapshot` lists the server's commands, and a turn that starts with
   a listed `/name` runs that command. On 1.x the host's instructions do not
   reach a command.

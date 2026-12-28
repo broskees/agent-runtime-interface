@@ -155,7 +155,7 @@ export class ServerPool {
     const started = (async (): Promise<Link> => {
       const endpoint = detected.external
         ? externalEndpoint(detected.url!, detected.authorization, detected.version, detected.generation)
-        : await startServer(this.#host, { executable: detected.executable!, version: detected.version, generation: detected.generation, cwd: undefined, environment: this.#environment, timeoutMs });
+        : await startServer(this.#host, { executable: detected.executable!, version: detected.version, generation: detected.generation, cwd: undefined, environment: this.#environment, plugins: this.#config.plugins !== false, timeoutMs });
       try {
         return { endpoint, runtime: await this.#runtime(endpoint) };
       } catch (error) {
@@ -173,7 +173,7 @@ export class ServerPool {
   /** A server of its own for one 1.x thread, started in the thread's directory. */
   async dedicated(detected: Detected, cwd: string | undefined, timeoutMs: number): Promise<Link> {
     if (this.#disposed) throw callErrors.invalidState("instance_disposed");
-    const endpoint = await startServer(this.#host, { executable: detected.executable!, version: detected.version, generation: detected.generation, cwd, environment: this.#environment, timeoutMs });
+    const endpoint = await startServer(this.#host, { executable: detected.executable!, version: detected.version, generation: detected.generation, cwd, environment: this.#environment, plugins: this.#config.plugins !== false, timeoutMs });
     try {
       return { endpoint, runtime: await this.#runtime(endpoint) };
     } catch (error) {

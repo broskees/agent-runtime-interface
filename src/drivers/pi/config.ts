@@ -25,6 +25,11 @@ export interface PiConfig {
    * reads only that extension's payload (docs/drivers/pi.md, "Subagents").
    */
   readonly subagentExtension?: boolean;
+  /**
+   * `false` starts Pi without the extensions its user installed. Pi's own
+   * setup otherwise. Skills, prompt templates and context files stay.
+   */
+  readonly plugins?: boolean;
 }
 
 export const PI_DRIVER_KIND = "pi";
@@ -56,10 +61,23 @@ export const PI_CONFIG_SCHEMA: JsonSchema = {
     model: { type: "string", minLength: 1, description: "The model new threads start with, as `provider/id`. Pi's default when left out." },
     thinking: { enum: [...PI_THINKING_LEVELS], description: "The thinking level new threads start with." },
     subagentExtension: { type: "boolean", description: "Show the children of Pi's example subagent extension (examples/extensions/subagent) as subagents. Off by default." },
+    plugins: { type: "boolean", description: "False starts Pi without the extensions its user installed. Pi's own setup otherwise." },
   },
   required: ["binary"],
   additionalProperties: false,
 };
+
+/**
+ * What starts a `pi` without the extensions its user installed
+ * (https://pi.dev/docs/latest/cli, "Resource options"): `--no-extensions`
+ * turns off the built-in ones too, and an explicit `--extension` still loads.
+ * The names are those of Pi's settings docs ("Resources"). The driver's bridge
+ * needs `builtin:mcp` for the host's MCP servers.
+ */
+export function extensionArguments(config: PiConfig): string[] {
+  if (config.plugins !== false) return [];
+  return ["--no-extensions", ...["mcp", "llama.cpp", "codemode", "tool-search"].flatMap((name) => ["--extension", `builtin:${name}`])];
+}
 
 export function defaultPiConfig(): PiConfig {
   return { binary: "pi" };

@@ -50,6 +50,8 @@ import type {
   NativeSessionInfoPage,
   NativeSessionListInput,
   OpenSessionInput,
+  PluginList,
+  PluginListOptions,
   ProbeOptions,
   ProbeResult,
   RuntimeFailureReport,
@@ -299,6 +301,10 @@ export interface EffectInstance {
     snapshot(cwd: string): AriEffect<WorkspaceSnapshot>;
   };
 
+  plugins?: {
+    list(options?: PluginListOptions): AriEffect<PluginList>;
+  };
+
   limits?: {
     current(): AriEffect<LimitStatus>;
     accountKey(): AriEffect<string>;
@@ -377,6 +383,8 @@ export function toEffectInstance(instance: Instance): EffectInstance {
 
   const workspace = instance.workspace;
   if (workspace) effectInstance.workspace = { snapshot: (cwd) => fromPromise(() => workspace.snapshot(cwd)) };
+  const plugins = instance.plugins;
+  if (plugins) effectInstance.plugins = { list: (options) => fromPromise(() => plugins.list(options)) };
 
   const limits = instance.limits;
   if (limits) {

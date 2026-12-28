@@ -1,4 +1,4 @@
-// Capability honesty for the Claude driver: all 42 optional members of the
+// Capability honesty for the Claude driver: all 43 optional members of the
 // Session and Instance interfaces (inventories D and E) with the driver's
 // outcome for each. A member the driver leaves out is absent (and its
 // capability, if any, is off); auth.complete, which the auth group must
@@ -48,6 +48,7 @@ export const CLAUDE_OPTIONAL_MEMBERS: { readonly [member: string]: "supported" |
   "Instance.auth.transferSession": "absent",
   "Instance.catalog.refresh": "supported",
   "Instance.workspace.snapshot": "supported",
+  "Instance.plugins.list": "supported",
   "Instance.limits.current": "supported",
   "Instance.limits.accountKey": "supported",
   "Instance.limits.consumeResetCredit": "absent",
@@ -61,10 +62,10 @@ export const CLAUDE_OPTIONAL_MEMBERS: { readonly [member: string]: "supported" |
   "Instance.subProviders.disable": "absent",
 };
 
-describe("claude driver: capability honesty for the 42 optional members", () => {
-  test("the table lists exactly the 42 optional members; absent ones are left out and their capabilities are off; auth.complete rejects with unsupported", async () => {
+describe("claude driver: capability honesty for the 43 optional members", () => {
+  test("the table lists exactly the 43 optional members; absent ones are left out and their capabilities are off; auth.complete rejects with unsupported", async () => {
     const expected = [...Object.keys(OPTIONAL_SESSION_MEMBERS).map((member) => `Session.${member}`), ...OPTIONAL_INSTANCE_MEMBERS.map((member) => `Instance.${member}`)].sort();
-    assert.equal(expected.length, 42);
+    assert.equal(expected.length, 43);
     assert.deepEqual(Object.keys(CLAUDE_OPTIONAL_MEMBERS).sort(), expected);
     const rig = await openClaudeRig();
     try {

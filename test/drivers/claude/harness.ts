@@ -66,10 +66,10 @@ export function fakeClaudeSpawn(world: FakeClaudeWorld, versionLine: string = FA
   return async (request) => {
     const args = request.args ?? [];
     const asked = args.join(" ");
-    if (request.command !== FAKE_CLAUDE_BINARY || (asked !== "auth status --json" && asked !== "--version")) {
-      throw new Error(`the fake claude binary only answers \`claude --version\` and \`claude auth status --json\`, not ${request.command} ${asked}`);
+    if (request.command !== FAKE_CLAUDE_BINARY || (asked !== "auth status --json" && asked !== "--version" && asked !== "plugin list --json")) {
+      throw new Error(`the fake claude binary only answers \`claude --version\`, \`claude auth status --json\` and \`claude plugin list --json\`, not ${request.command} ${asked}`);
     }
-    const answer = asked === "--version" ? { stdout: `${versionLine}\n`, stderr: "", code: 0 } : world.authStatus();
+    const answer = asked === "--version" ? { stdout: `${versionLine}\n`, stderr: "", code: 0 } : asked === "plugin list --json" ? world.pluginList(request.cwd) : world.authStatus();
     const child = createMemoryProcess({ onStdin: () => undefined, onStdinClosed: () => undefined, onKill: () => undefined });
     queueMicrotask(() => {
       if (answer.stdout !== "") child.stdout(answer.stdout);

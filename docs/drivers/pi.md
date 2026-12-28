@@ -28,6 +28,7 @@ const thread = await session.createThread({ cwd: "/work", policy: { mode: "appro
 | `model` | The model new threads start with, as `provider/id` (Pi's `--model`). Pi's default when left out. |
 | `thinking` | The thinking level new threads start with (Pi's `--thinking`). |
 | `subagentExtension` | `true` shows the children of Pi's example subagent extension as subagents ([Subagents](#subagents)). Default off. |
+| `plugins` | `false` starts every `pi` without the extensions its user installed: `--no-extensions`, then `--extension builtin:<name>` for the built-in ones, which that flag turns off too, then the bridge ([cli.md](https://pi.dev/docs/latest/cli), "Resource options"). Skills, prompt templates and context files stay. Pi's own setup otherwise. |
 
 `ari/meta/pi` exports the label, icon, this schema and form hints without
 loading the driver.
@@ -457,7 +458,7 @@ it has no row. Every difference names its source.
 
 ## Optional members
 
-Of the 42 optional `Session` and `Instance` members, the driver implements
+Of the 43 optional `Session` and `Instance` members, the driver implements
 `readSnapshot`, `forkThread`, `rollbackThread`, `compactThread`,
 `unloadThread`, `contextWindow`, `workspace.snapshot` (`commands` only) and
 the `auth` group. `auth.complete` rejects

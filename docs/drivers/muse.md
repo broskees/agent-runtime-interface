@@ -306,7 +306,7 @@ where it has no row. Every difference names its source.
 | `contextWindowReporting` | `true` | not in §1.2 | `model/list` `contextLimit`. |
 | `extensions` | none | not checked (§14) | |
 
-## The 42 optional members
+## The 43 optional members
 
 | Member | Outcome |
 |---|---|
@@ -323,7 +323,7 @@ where it has no row. Every difference names its source.
 | `limits.consumeResetCredit`, `usageHistory.scan`, `textGeneration.generate` | absent |
 | `nativeSessions.*`, `subProviders.*` | absent |
 
-`test/drivers/muse/capabilities.suite.ts` lists all 42 and exercises each
+`test/drivers/muse/capabilities.suite.ts` lists all 43 and exercises each
 supported member against the fake `muse serve`.
 
 ## Host instructions and tools

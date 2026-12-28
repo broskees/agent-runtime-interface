@@ -89,6 +89,8 @@ export type InstanceSurface = [
   Expect<IsOptional<I["catalog"], "refresh">>, Expect<IsMethod<I["catalog"]["refresh"]>>,
   Expect<IsOptional<I, "workspace">>,
   Expect<IsRequired<Group<I, "workspace">, "snapshot">>, Expect<IsMethod<Group<I, "workspace">["snapshot"]>>,
+  Expect<IsOptional<I, "plugins">>,
+  Expect<IsRequired<Group<I, "plugins">, "list">>, Expect<IsMethod<Group<I, "plugins">["list"]>>,
   Expect<IsOptional<I, "limits">>,
   Expect<IsRequired<Group<I, "limits">, "current">>, Expect<IsMethod<Group<I, "limits">["current"]>>,
   Expect<IsRequired<Group<I, "limits">, "accountKey">>, Expect<IsMethod<Group<I, "limits">["accountKey"]>>,
@@ -164,7 +166,7 @@ const SESSION_METHODS = [
 const INSTANCE_METHODS = [
   "status", "statusChanges", "probe", "invalidateCaches", "maintenance.advisory", "auth.methods", "auth.state", "auth.reportRuntimeFailure", "auth.start", "auth.complete",
   "auth.respond", "auth.cancel", "auth.logout", "auth.transferProfile", "auth.transferSession", "catalog.list",
-  "catalog.refresh", "workspace.snapshot", "limits.current", "limits.accountKey", "limits.consumeResetCredit",
+  "catalog.refresh", "workspace.snapshot", "plugins.list", "limits.current", "limits.accountKey", "limits.consumeResetCredit",
   "usageHistory.scan", "textGeneration.generate", "nativeSessions.list", "nativeSessions.delete",
   "nativeSessions.archive", "subProviders.list", "subProviders.set", "subProviders.disable", "openSession", "dispose",
 ];
@@ -235,6 +237,7 @@ const fullInstance = {
   },
   catalog: { list: unused, refresh: unused },
   workspace: { snapshot: unused },
+  plugins: { list: unused },
   limits: { current: unused, accountKey: () => "account-a", consumeResetCredit: unused },
   usageHistory: { scan: () => noUsage() },
   textGeneration: { guarantees: { toolsDisabled: "native" }, generate: unused },
@@ -309,8 +312,8 @@ describe("runtime interfaces", () => {
     for (const member of SESSION_METHODS) assert.equal(typeof at(fullSession, member), "function", member);
   });
 
-  test("Instance has the 31 methods of inventory E and its five properties", () => {
-    assert.equal(INSTANCE_METHODS.length, 31);
+  test("Instance has the 32 methods of inventory E and its five properties", () => {
+    assert.equal(INSTANCE_METHODS.length, 32);
     for (const member of INSTANCE_METHODS) assert.equal(typeof at(fullInstance, member), "function", member);
     for (const property of ["id", "continuationKey", "bindingKey", "auth.credentialBinding", "textGeneration.guarantees"]) {
       assert.notEqual(at(fullInstance, property), undefined, property);

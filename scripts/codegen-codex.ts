@@ -73,6 +73,7 @@ export const CLIENT_REQUESTS = [
   "model/list",
   "config/read",
   "skills/list",
+  "plugin/installed",
   "mcpServerStatus/list",
   "mcpServer/tool/call",
   "mcpServer/resource/read",

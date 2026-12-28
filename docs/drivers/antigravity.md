@@ -104,7 +104,7 @@ section).
   refreshes only its own profile's.
 - **Signing in.** The driver signs in for no instance; `agy` says when it
   needs a sign-in, and an ACP `-32000` reaches the host as `auth_required`
-  with `agy`'s own message ([acp.md](acp.md#optional-members-42)). Use the
+  with `agy`'s own message ([acp.md](acp.md#optional-members-43)). Use the
   executable the instance configures; `--login` is "Log in with Google
   interactively, then exit (ACP terminal auth)" (`agy acp --help`).
   - `profile: "user"`: an instance is signed in when the user's own `agy` is.
@@ -460,12 +460,12 @@ with the differences in the last rows.
 
 ## Optional members
 
-As the [ACP base driver](acp.md#optional-members-42), except that
+As the [ACP base driver](acp.md#optional-members-43), except that
 `rollbackThread` is present and rejects `unsupported`. The instance has no
 `maintenance` member (no `maintenance.advisory`): ARI never installs or
 updates `agy`, so over `ari/wire` its `InstanceDescriptor.members` lists no
 `maintenance` member.
-`test/drivers/antigravity/rules.suite.ts` checks all 42, and
+`test/drivers/antigravity/rules.suite.ts` checks all 43, and
 `test/standalone/user-installed-cli.e2e.ts` checks the standalone
 `ari-driver`.
 

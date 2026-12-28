@@ -53,6 +53,7 @@ const OUTCOMES: { readonly [member: string]: Outcome } = {
   "Instance.auth.transferSession": { outcome: "absent" },
   "Instance.catalog.refresh": { outcome: "absent" },
   "Instance.workspace.snapshot": { outcome: "supported" },
+  "Instance.plugins.list": { outcome: "absent" },
   "Instance.limits.current": { outcome: "absent" },
   "Instance.limits.accountKey": { outcome: "absent" },
   "Instance.limits.consumeResetCredit": { outcome: "absent" },
@@ -85,9 +86,9 @@ function optionalMembers(): string[] {
   return methods.methods.filter((entry) => entry.optional === true && (entry.interface === "Session" || entry.interface === "Instance")).map((entry) => `${entry.interface}.${entry.member}`);
 }
 
-test("the outcome table covers exactly the 42 optional Session and Instance members", () => {
+test("the outcome table covers exactly the 43 optional Session and Instance members", () => {
   const members = optionalMembers();
-  assert.equal(members.length, 42);
+  assert.equal(members.length, 43);
   assert.deepEqual(Object.keys(OUTCOMES).sort(), [...members].sort());
 });
 

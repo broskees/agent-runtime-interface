@@ -22,7 +22,7 @@ import type { HostPaths } from "../../../src/index.ts";
 import { openRig } from "./rig.ts";
 import { NODE_EXECUTABLE } from "../../helpers/runtime.ts";
 
-/** The 17 optional Session members (inventory D) and 25 optional Instance members (inventory E). */
+/** The 17 optional Session members (inventory D) and 26 optional Instance members (inventory E). */
 export const OPTIONAL_SESSION_MEMBERS = [
   "readSnapshot",
   "forkThread",
@@ -58,6 +58,7 @@ export const OPTIONAL_INSTANCE_MEMBERS = [
   "auth.transferSession",
   "catalog.refresh",
   "workspace.snapshot",
+  "plugins.list",
   "limits.current",
   "limits.accountKey",
   "limits.consumeResetCredit",
@@ -178,9 +179,9 @@ function filesContaining(root: string, markers: readonly string[]): string[] {
 export function driverRuleTests<Config>(profile: DriverProfile<Config>): void {
   const { kind } = profile;
 
-  test(`${kind}: the 42 optional members are absent, reject with unsupported, or work`, async () => {
+  test(`${kind}: the 43 optional members are absent, reject with unsupported, or work`, async () => {
     const outcomes = { ...profile.session, ...profile.instance };
-    assert.equal(Object.keys(outcomes).length, 42);
+    assert.equal(Object.keys(outcomes).length, 43);
     const rig = await openRig(rigOptions(profile));
     try {
       const { session } = await rig.open();

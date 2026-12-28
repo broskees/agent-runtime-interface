@@ -44,6 +44,7 @@ const thread = await session.createThread({ cwd: "/work", policy: { mode: "appro
 | `serverUrl` | An OpenCode server someone else runs. When set, the driver never starts or stops a server. Its password, if any, is the instance secret `opencode/server-password`, never config. |
 | `model` | The model new threads start with, as `provider/model`. OpenCode's default when left out. |
 | `agent` | The OpenCode agent new threads use (for example `build`). OpenCode's default when left out. |
+| `plugins` | `false` starts OpenCode without the plugins its user installed; OpenCode's own setup otherwise ([Plugins](#plugins)). Refused beside `serverUrl`. |
 
 `ari/meta/opencode` exports the label, icon, this schema, form hints, the
 tested ranges and the SDK package of each generation, without loading the
@@ -313,6 +314,24 @@ with the text after it as arguments and the files beside it, when the server
 lists the name. Any other text is an ordinary prompt. A command that sends no
 prompt still gives a turn, which completes when the server is done with it.
 
+## Plugins
+
+`plugins: false` starts the driver's servers without the user's plugins, from
+config files, plugin directories and projects alike:
+
+- 1.x: `opencode serve --pure` ("run without external plugins"). An empty
+  `plugin` list in `OPENCODE_CONFIG_CONTENT` is no way to do it: `/config` then
+  shows no plugin and OpenCode still loads them all (1.17.14).
+- 2.x: `OPENCODE_CONFIG_CONTENT` with `"plugins": ["-*", "opencode.*"]` after
+  the entries the instance's own value holds. Entries run in order
+  ([Plugins, "Control"](https://opencode.ai/v2/docs/plugins)): `-*` turns every
+  plugin off and `opencode.*` turns the ones OpenCode ships on again. A value
+  that is not a JSON object is refused with `validation`.
+
+There is no choice of single plugins: 1.x has none, and in 2.x an entry that
+is not the id of a plugin OpenCode knows can name a package to install. A
+plugin can hold a provider's sign-in; without it that provider stops working.
+
 ## Requests
 
 - A permission request becomes an approval (`command` for shell, `file_change`
@@ -542,7 +561,7 @@ server declares `sessionModel: "external"`, `externallyOwned: true`, and
 
 ## Optional members
 
-Of the 42 optional `Session` and `Instance` members, the driver implements
+Of the 43 optional `Session` and `Instance` members, the driver implements
 `readSnapshot`, `forkThread`, `rollbackThread`, `compactThread`,
 `unloadThread`, `contextWindow`, `ext` and `workspace.snapshot` (`commands`
 only). `unloadThread` rejects with

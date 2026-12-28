@@ -136,6 +136,7 @@ export function createRecordingDriver(options: { readonly full: boolean; readonl
     };
     instance.catalog.refresh = recorded("instance", "catalog.refresh", async () => undefined) as never;
     instance.workspace = { snapshot: recorded("instance", "workspace.snapshot") as never };
+    instance.plugins = { list: recorded("instance", "plugins.list") as never };
     instance.limits = {
       current: recorded("instance", "limits.current") as never,
       accountKey: () => "account-key-1",

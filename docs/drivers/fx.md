@@ -192,8 +192,8 @@ with the differences in the last rows.
 
 ## Optional members
 
-As the [ACP base driver](acp.md#optional-members-42); `test/drivers/fx/rules.suite.ts`
-checks all 42.
+As the [ACP base driver](acp.md#optional-members-43); `test/drivers/fx/rules.suite.ts`
+checks all 43.
 
 ## Missing CLI
 

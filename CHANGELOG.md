@@ -2,6 +2,14 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+Plugins. A host can choose which of an agent's installed plugins an instance
+loads, without changing the agent's own settings. For Claude and Codex the
+config's `plugins` is a list of ids, and the new optional
+`instance.plugins.list` gives the installed ones. For OpenCode and Pi
+`plugins: false` starts the agent without any. Unset, nothing changes.
+
 ## 0.3.6
 
 Slash commands. A host runs an agent's own command by starting a turn whose

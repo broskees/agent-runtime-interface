@@ -31,6 +31,13 @@ export interface ClaudeDriverConfig {
   readonly effort?: ClaudeEffortLevel;
   /** Which settings files Claude Code loads; all three when unset (Claude Code's own default). */
   readonly settingSources?: readonly ClaudeSettingSource[];
+  /**
+   * The ids of the only installed plugins threads load (`name@marketplace`,
+   * as `plugins.list` gives them); none for an empty list. Claude Code's own
+   * settings decide when unset. Plugins the user's organisation requires and
+   * the ones Claude Code ships load as before.
+   */
+  readonly plugins?: readonly string[];
 }
 
 export const CLAUDE_LABEL = "Claude";
@@ -121,6 +128,7 @@ export const CLAUDE_CONFIG_SCHEMA: JsonSchema = {
       uniqueItems: true,
       description: "Which settings files Claude Code loads. All of them when unset.",
     },
+    plugins: { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true, description: "The ids of the only installed plugins Claude Code loads; an empty list loads none. Claude Code's own settings decide when unset." },
   },
   additionalProperties: false,
 };
@@ -130,7 +138,7 @@ export interface ClaudeConfigFieldHint {
   readonly label: string;
   readonly help?: string;
   readonly placeholder?: string;
-  readonly widget: "text" | "select" | "multi_select" | "path";
+  readonly widget: "text" | "select" | "multi_select" | "path" | "plugins";
   /** Shown only when the user asks for advanced settings. */
   readonly advanced?: boolean;
   readonly options?: ReadonlyArray<{ readonly value: string; readonly label: string }>;
@@ -158,6 +166,7 @@ export const CLAUDE_FORM_HINTS: { readonly [field in keyof ClaudeDriverConfig]-?
     advanced: true,
     options: CLAUDE_SETTING_SOURCES.map((source) => ({ value: source, label: source })),
   },
+  plugins: { label: "Plugins", help: "The installed Claude Code plugins to load. Leave unset for Claude Code's own setup.", widget: "plugins" },
 };
 
 export function claudeDefaultConfig(): ClaudeDriverConfig {

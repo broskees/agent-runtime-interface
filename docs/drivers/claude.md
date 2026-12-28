@@ -249,6 +249,27 @@ SDK](https://code.claude.com/docs/en/agent-sdk/slash-commands)).
 - Commands that need Claude Code's own terminal screen are not in the SDK's
   list.
 
+## Plugins
+
+`plugins.list` runs Claude Code's documented
+[`claude plugin list --json`](https://code.claude.com/docs/en/plugins/cli-reference#plugin-list)
+in the directory asked for, with the instance's environment, and gives each
+installed plugin once with Claude Code's own setting. A plugin of managed
+settings, or one the user's organisation requires, is `locked`. The ones
+Claude Code ships (`@builtin`) are left out.
+
+The config's `plugins` names the only installed plugins threads load; an empty
+list loads none, and unset leaves it to Claude Code. The driver reads the list
+in the thread's directory before every query and sends
+[`enabledPlugins`](https://code.claude.com/docs/en/settings) through
+`Options.settings`, above the user's, project's and local settings and below
+managed ones: `true` for each named plugin, `false` for every other. So one a
+project turns on, or the user installs later, stays off until the config names
+it, and an id that is not installed is never fetched. A later
+`claude.hooks` call leaves the choice as it is. When the list cannot be read,
+the thread does not start: Claude Code would load plugins the config leaves
+out. The user's settings files are not changed.
+
 ## Requests
 
 Permission prompts come through `canUseTool` and wait as `live` requests
@@ -442,7 +463,7 @@ driver names, so a policy that leaves `plan` for the default interaction
 without naming a mode is refused: `unsupported` with
 `runtimePolicy.switchInSession`.
 
-## The 42 optional members
+## The 43 optional members
 
 `test/drivers/claude/capabilities.test.ts` lists each with its outcome and
 exercises every supported one against the fake SDK.
@@ -460,6 +481,7 @@ exercises every supported one against the fake SDK.
 | `Instance.auth.complete` | rejects `unsupported{auth.complete}` | Sign-in runs in `claude auth login`; no callback comes back |
 | `Instance.auth.transferProfile`, `.transferSession` | absent | Claude has no credential handover |
 | `Instance.workspace.snapshot` | supported (`commands` only) | |
+| `Instance.plugins.list` | supported (`claude plugin list --json`) | |
 | `Instance.limits.consumeResetCredit` | absent | The SDK has no reset credits |
 | `Instance.usageHistory.scan` | absent | The SDK keeps no usage history |
 | `Instance.subProviders.*` | absent | Claude has no sub-providers |

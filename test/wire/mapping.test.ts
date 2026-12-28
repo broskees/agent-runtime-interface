@@ -90,6 +90,8 @@ describe("instance members over ari/wire", () => {
         { member: "catalog.list", call: () => instance.catalog.list(), args: [], result: echo("catalog.list", []) },
         { member: "catalog.refresh", call: () => instance.catalog.refresh!(), args: [], result: undefined },
         { member: "workspace.snapshot", call: () => instance.workspace!.snapshot("/w"), args: ["/w"], result: echo("workspace.snapshot", ["/w"]) },
+        { member: "plugins.list", call: () => instance.plugins!.list({ cwd: "/w" }), args: [{ cwd: "/w" }], result: echo("plugins.list", [{ cwd: "/w" }]) },
+        { member: "plugins.list", call: () => instance.plugins!.list(), args: [], result: echo("plugins.list", []) },
         { member: "limits.current", call: () => instance.limits!.current(), args: [], result: echo("limits.current", []) },
         { member: "limits.consumeResetCredit", call: () => instance.limits!.consumeResetCredit!({ idempotencyKey: "i-1" }), args: [{ idempotencyKey: "i-1" }], result: echo("limits.consumeResetCredit", [{ idempotencyKey: "i-1" }]) },
         { member: "textGeneration.generate", call: () => instance.textGeneration!.generate({ kind: "title", input: "fix" }), args: [{ kind: "title", input: "fix" }], result: echo("textGeneration.generate", [{ kind: "title", input: "fix" }]) },
@@ -242,7 +244,7 @@ describe("optional members over ari/wire", () => {
       const at = (target: object, path: string): unknown => path.split(".").reduce<unknown>((owner, segment) => (owner as { [key: string]: unknown } | undefined)?.[segment], target);
       for (const path of OPTIONAL_INSTANCE_MEMBERS) assert.equal(at(instance, path), undefined, `instance ${path} is absent`);
       for (const path of Object.keys(OPTIONAL_SESSION_MEMBERS)) assert.equal(at(session, path), undefined, `session ${path} is absent`);
-      for (const group of ["maintenance", "auth", "workspace", "limits", "usageHistory", "textGeneration", "nativeSessions", "subProviders"]) {
+      for (const group of ["maintenance", "auth", "workspace", "plugins", "limits", "usageHistory", "textGeneration", "nativeSessions", "subProviders"]) {
         assert.equal((instance as unknown as { [key: string]: unknown })[group], undefined, `instance.${group} is absent`);
       }
       assert.equal(session.backgroundTasks, undefined);

@@ -1,6 +1,6 @@
 # Changelog: `ari/drivers/muse`
 
-## Unreleased
+## 0.3.6
 
 - `commands.updated` reports the skills a user can type, and a turn that starts
   with a listed `/selector` sends Muse's `skill` part.

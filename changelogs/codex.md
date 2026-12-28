@@ -1,6 +1,6 @@
 # Changelog: `ari/drivers/codex`
 
-## Unreleased
+## 0.3.6
 
 - `workspace.snapshot` lists `/review` and the skills Codex finds.
 - A turn that starts with `/review` starts Codex's reviewer. One that starts

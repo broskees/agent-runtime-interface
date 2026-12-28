@@ -2,7 +2,7 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
-## Unreleased
+## 0.3.6
 
 Slash commands. A host runs an agent's own command by starting a turn whose
 text starts with `/name`, with the arguments after it. Claude, ACP agents and

@@ -1,5 +1,12 @@
 # Changelog: `ari/drivers/codex`
 
+## Unreleased
+
+- With `plugins` set, a session no longer loads a plugin the config leaves out
+  when `plugin/installed` does not list it: its marketplace is broken, gone or
+  no longer offers it. The driver now also reads `config.toml`'s plugins with
+  `config/read`.
+
 ## 0.3.7
 
 - `plugins.list` gives the plugins installed in Codex, and the config's

@@ -1,0 +1,70 @@
+# Codex plugins: the Codex driver's `plugins` choice against the real Codex.
+#
+# The gate tests the driver against a fake Codex, which cannot show that a new
+# Codex changed `plugin/installed`, `config/read` or the `plugins` override.
+# OpenAI calls its sibling methods "under development" (docs/drivers/codex.md,
+# "Plugins"). So this runs every day, and on changes to the driver, with the
+# oldest Codex the driver supports and the newest on npm. It uses no
+# credential and sends no prompt. It is not part of the gate: a Codex release
+# must not fail an unrelated change.
+
+name: Codex plugins
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/codex-plugins.yml"
+      - "src/driver-kit/plugins.ts"
+      - "src/drivers/codex/**"
+      - "src/meta/codex.ts"
+      - "test/drivers/codex/plugins.live.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-plugins-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plugins:
+    name: plugins (${{ matrix.codex }} Codex)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        codex: [oldest, newest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.16.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Codex
+        env:
+          CODEX: ${{ matrix.codex }}
+        run: |
+          version=latest
+          if [ "$CODEX" = oldest ]; then
+            version=$(node --input-type=module -e 'console.log((await import("./src/meta/codex.ts")).CODEX_MINIMUM_VERSION)')
+          fi
+          npm install --ignore-scripts --prefix "$RUNNER_TEMP/codex" "@openai/codex@$version"
+          "$RUNNER_TEMP/codex/node_modules/.bin/codex" --version
+
+      - name: Test
+        run: ARI_CODEX_BINARY="$RUNNER_TEMP/codex/node_modules/.bin/codex" pnpm run test:codex-live

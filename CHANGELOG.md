@@ -2,6 +2,12 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## Unreleased
+
+Codex: a session no longer loads a plugin the config's `plugins` leaves out
+when Codex does not list it, because its marketplace is broken, gone or no
+longer offers it.
+
 ## 0.3.7
 
 Plugins. A host can choose which of an agent's installed plugins an instance

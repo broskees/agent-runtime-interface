@@ -4,6 +4,7 @@
 // but "does not yet filter plugin capabilities" (codex-rs/app-server/README.md,
 // "Thread plugin settings").
 
+import { pluginSwitches } from "../../driver-kit/plugins.ts";
 import type { PluginInfo } from "../../generated/instance.ts";
 import type { CodexAppServerClient } from "./generated/protocol.ts";
 
@@ -25,6 +26,27 @@ export async function codexPlugins(client: CodexAppServerClient, cwd: string | u
     });
   }
   return [...plugins.values()];
+}
+
+/**
+ * The ids the user's `config.toml` names under `plugins` (`config/read`).
+ * Codex loads an installed plugin from this table and its own copy of the
+ * plugin, so one named here loads even when `plugin/installed` leaves it out:
+ * its marketplace's file is broken, its folder is gone, or it no longer
+ * offers the plugin. Only the first of the three is reported, in
+ * `marketplaceLoadErrors` (0.172.0 and 0.180.0).
+ */
+async function configuredPlugins(client: CodexAppServerClient): Promise<string[]> {
+  const { plugins } = (await client.configRead({ includeLayers: false })).config;
+  return Object.keys((plugins ?? {}) as { [id: string]: unknown }).filter((id) => id !== "_default");
+}
+
+/** A switch for every plugin Codex could load: the installed ones it lists, and the ones `config.toml` turns on by name, which `_default` does not turn off. */
+export async function codexPluginSwitches(client: CodexAppServerClient, chosen: readonly string[]): Promise<{ [id: string]: boolean }> {
+  const [installed, configured] = await Promise.all([codexPlugins(client, undefined), configuredPlugins(client)]);
+  const listed = new Set(installed.map(({ id }) => id));
+  const unlisted = configured.filter((id) => !listed.has(id)).map((id) => ({ id, name: id, enabled: true }));
+  return pluginSwitches([...installed, ...unlisted], chosen);
 }
 
 /**

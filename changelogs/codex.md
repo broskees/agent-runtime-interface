@@ -1,6 +1,6 @@
 # Changelog: `ari/drivers/codex`
 
-## Unreleased
+## 0.3.7
 
 - `plugins.list` gives the plugins installed in Codex, and the config's
   `plugins` names the only ones sessions load.

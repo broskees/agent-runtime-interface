@@ -1,6 +1,6 @@
 # Changelog: `ari/drivers/codex`
 
-## Unreleased
+## 0.3.8
 
 - With `plugins` set, a session no longer loads a plugin the config leaves out
   when `plugin/installed` does not list it: its marketplace is broken, gone or

@@ -59,6 +59,7 @@ METHOD_VERSIONS: dict[str, tuple[int, int]] = {
     "instance/catalog.list": (1, 0),
     "instance/catalog.refresh": (1, 0),
     "instance/workspace.snapshot": (1, 0),
+    "instance/plugins.list": (1, 0),
     "instance/limits.current": (1, 0),
     "instance/limits.accountKey": (1, 0),
     "instance/limits.consumeResetCredit": (1, 0),
@@ -5620,6 +5621,81 @@ class WorkspaceSnapshot:
 
 
 @dataclass(kw_only=True)
+class PluginListOptions:
+    cwd: str | None = None
+    """The directory whose plugins are listed, project ones included. The agent's own when left out."""
+
+    @classmethod
+    def from_json(cls, data: Any) -> PluginListOptions:
+        data = require_object(data, "PluginListOptions")
+        return cls(
+            cwd=optional(data, "cwd", decode_str),
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.cwd is not None:
+            out["cwd"] = encode(self.cwd)
+        return out
+
+
+@dataclass(kw_only=True)
+class PluginInfo:
+    id: str
+    """The agent's own id, as the driver config's `plugins` names it."""
+    name: str
+    version: str | None = None
+    description: str | None = None
+    enabled: bool
+    """Whether the agent's own settings turn it on. The instance's `plugins` config does not change this."""
+    locked: bool | None = None
+    """The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off."""
+
+    @classmethod
+    def from_json(cls, data: Any) -> PluginInfo:
+        data = require_object(data, "PluginInfo")
+        return cls(
+            id=required(data, "id", decode_str),
+            name=required(data, "name", decode_str),
+            version=optional(data, "version", decode_str),
+            description=optional(data, "description", decode_str),
+            enabled=required(data, "enabled", decode_bool),
+            locked=optional(data, "locked", decode_bool),
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        out["id"] = encode(self.id)
+        out["name"] = encode(self.name)
+        if self.version is not None:
+            out["version"] = encode(self.version)
+        if self.description is not None:
+            out["description"] = encode(self.description)
+        out["enabled"] = encode(self.enabled)
+        if self.locked is not None:
+            out["locked"] = encode(self.locked)
+        return out
+
+
+@dataclass(kw_only=True)
+class PluginList:
+    """The plugins installed for the agent, each once."""
+    plugins: list[PluginInfo]
+
+    @classmethod
+    def from_json(cls, data: Any) -> PluginList:
+        data = require_object(data, "PluginList")
+        return cls(
+            plugins=required(data, "plugins", list_of(PluginInfo.from_json)),
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        out["plugins"] = encode(self.plugins)
+        return out
+
+
+@dataclass(kw_only=True)
 class ConsumeResetCreditInput:
     idempotency_key: str
 
@@ -7797,6 +7873,28 @@ class InstanceWorkspaceSnapshotParams:
         out: dict[str, Any] = {}
         out["instanceId"] = encode(self.instance_id)
         out["cwd"] = encode(self.cwd)
+        return out
+
+
+@dataclass(kw_only=True)
+class InstancePluginsListParams:
+    instance_id: str
+    cwd: str | None = None
+    """The directory whose plugins are listed, project ones included. The agent's own when left out."""
+
+    @classmethod
+    def from_json(cls, data: Any) -> InstancePluginsListParams:
+        data = require_object(data, "InstancePluginsListParams")
+        return cls(
+            instance_id=required(data, "instanceId", decode_str),
+            cwd=optional(data, "cwd", decode_str),
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        out["instanceId"] = encode(self.instance_id)
+        if self.cwd is not None:
+            out["cwd"] = encode(self.cwd)
         return out
 
 
@@ -11321,6 +11419,10 @@ class GeneratedCalls:
     async def instance_workspace_snapshot(self, params: InstanceWorkspaceSnapshotParams) -> WorkspaceSnapshot:
         """`instance/workspace.snapshot`"""
         return WorkspaceSnapshot.from_json(await self._call("instance/workspace.snapshot", params))
+
+    async def instance_plugins_list(self, params: InstancePluginsListParams) -> PluginList:
+        """`instance/plugins.list`"""
+        return PluginList.from_json(await self._call("instance/plugins.list", params))
 
     async def instance_limits_current(self, params: InstanceTarget) -> LimitStatus:
         """`instance/limits.current`"""

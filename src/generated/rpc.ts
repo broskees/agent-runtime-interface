@@ -26,7 +26,7 @@ import type { CreateInstanceInput } from "./driver.ts";
 import type { CallError } from "./errors.ts";
 import type { AriEvent, OutputStream } from "./events.ts";
 import type { DiagnosticEntry, DynamicToolCall, HostPaths, Lease, McpServerForOptions, ProcessExit, ResolveExecutableInput, SecretKey, SecretValue, SpawnRequest, TelemetryEvent } from "./host.ts";
-import type { AuthCompleteInput, AuthMethod, AuthRespondInput, AuthStartInput, CatalogListOptions, ConsumeResetCreditInput, CredentialBinding, InstanceStatus, NativeSessionListInput, OpenSessionInput, ProbeOptions, RuntimeFailureReport, SubProvider, SubProviderDisableInput, SubProviderSetInput, TextGenerationGuarantees, TextGenerationRequest, TransferredProfile, UpdateAdvisory, UsageRange } from "./instance.ts";
+import type { AuthCompleteInput, AuthMethod, AuthRespondInput, AuthStartInput, CatalogListOptions, ConsumeResetCreditInput, CredentialBinding, InstanceStatus, NativeSessionListInput, OpenSessionInput, PluginListOptions, ProbeOptions, RuntimeFailureReport, SubProvider, SubProviderDisableInput, SubProviderSetInput, TextGenerationGuarantees, TextGenerationRequest, TransferredProfile, UpdateAdvisory, UsageRange } from "./instance.ts";
 import type { AwaitBackgroundTasksInput, BackgroundTaskListOptions, CreateThreadInput, EventsOptions, ForkThreadInput, InjectHistoryInput, InterruptTurnInput, McpTool, PlanConfigChangeInput, RespondInput, RespondResult, ResumeThreadInput, RollbackThreadInput, StartTurnInput, StopBackgroundTaskInput, StopSubagentInput, UploadFeedbackInput } from "./session.ts";
 import type { SubagentOutcome } from "./subagent.ts";
 import type { SessionHandle } from "./thread.ts";
@@ -150,6 +150,8 @@ export type InstanceWorkspaceSnapshotParams = {
   instanceId: string;
   cwd: string;
 };
+
+export type InstancePluginsListParams = InstanceTarget & PluginListOptions;
 
 export type InstanceConsumeResetCreditParams = InstanceTarget & ConsumeResetCreditInput;
 
@@ -749,6 +751,16 @@ export const rpcDocument: SchemaDocument = {
       "required": [
         "instanceId",
         "cwd"
+      ]
+    },
+    "InstancePluginsListParams": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/InstanceTarget"
+        },
+        {
+          "$ref": "instance.schema.json#/$defs/PluginListOptions"
+        }
       ]
     },
     "InstanceConsumeResetCreditParams": {
@@ -1592,6 +1604,7 @@ export const InstanceAuthTransferProfileParamsSchema: Validator<InstanceAuthTran
 export const InstanceAuthTransferSessionParamsSchema: Validator<InstanceAuthTransferSessionParams> = /* @__PURE__ */ createValidator<InstanceAuthTransferSessionParams>("InstanceAuthTransferSessionParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
 export const InstanceCatalogListParamsSchema: Validator<InstanceCatalogListParams> = /* @__PURE__ */ createValidator<InstanceCatalogListParams>("InstanceCatalogListParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
 export const InstanceWorkspaceSnapshotParamsSchema: Validator<InstanceWorkspaceSnapshotParams> = /* @__PURE__ */ createValidator<InstanceWorkspaceSnapshotParams>("InstanceWorkspaceSnapshotParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
+export const InstancePluginsListParamsSchema: Validator<InstancePluginsListParams> = /* @__PURE__ */ createValidator<InstancePluginsListParams>("InstancePluginsListParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
 export const InstanceConsumeResetCreditParamsSchema: Validator<InstanceConsumeResetCreditParams> = /* @__PURE__ */ createValidator<InstanceConsumeResetCreditParams>("InstanceConsumeResetCreditParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
 export const InstanceUsageHistoryScanParamsSchema: Validator<InstanceUsageHistoryScanParams> = /* @__PURE__ */ createValidator<InstanceUsageHistoryScanParams>("InstanceUsageHistoryScanParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);
 export const InstanceTextGenerationParamsSchema: Validator<InstanceTextGenerationParams> = /* @__PURE__ */ createValidator<InstanceTextGenerationParams>("InstanceTextGenerationParams", "https://ari.invalid/spec/v1/rpc.schema.json", documents);

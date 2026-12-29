@@ -37,6 +37,7 @@ pub const METHOD_VERSIONS: &[(&str, u32, u32)] = &[
     ("instance/catalog.list", 1, 0),
     ("instance/catalog.refresh", 1, 0),
     ("instance/workspace.snapshot", 1, 0),
+    ("instance/plugins.list", 1, 0),
     ("instance/limits.current", 1, 0),
     ("instance/limits.accountKey", 1, 0),
     ("instance/limits.consumeResetCredit", 1, 0),
@@ -3037,6 +3038,35 @@ pub struct WorkspaceSnapshot {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginListOptions {
+    /// The directory whose plugins are listed, project ones included. The agent's own when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginInfo {
+    /// The agent's own id, as the driver config's `plugins` names it.
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Whether the agent's own settings turn it on. The instance's `plugins` config does not change this.
+    pub enabled: bool,
+    /// The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+}
+
+/// The plugins installed for the agent, each once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PluginList {
+    pub plugins: Vec<PluginInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ConsumeResetCreditInput {
     #[serde(rename = "idempotencyKey")]
     pub idempotency_key: String,
@@ -4108,6 +4138,15 @@ pub struct InstanceWorkspaceSnapshotParams {
     #[serde(rename = "instanceId")]
     pub instance_id: String,
     pub cwd: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InstancePluginsListParams {
+    #[serde(rename = "instanceId")]
+    pub instance_id: String,
+    /// The directory whose plugins are listed, project ones included. The agent's own when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5818,6 +5857,11 @@ impl crate::Client {
     /// `instance/workspace.snapshot`
     pub async fn instance_workspace_snapshot(&self, params: &InstanceWorkspaceSnapshotParams) -> Result<WorkspaceSnapshot, CallError> {
         self.call("instance/workspace.snapshot", params).await
+    }
+
+    /// `instance/plugins.list`
+    pub async fn instance_plugins_list(&self, params: &InstancePluginsListParams) -> Result<PluginList, CallError> {
+        self.call("instance/plugins.list", params).await
     }
 
     /// `instance/limits.current`

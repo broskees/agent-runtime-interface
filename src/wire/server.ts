@@ -238,6 +238,7 @@ export function serveDriver(driver: Driver<any>, transport: WireTransport, optio
         return dispose(served);
       case "probe":
       case "catalog.list":
+      case "plugins.list":
         return callMember(instance, member, optionalArgument(rest));
       case "auth.cancel":
         return callMember(instance, member, [params.flowId]);

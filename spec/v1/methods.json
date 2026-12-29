@@ -415,6 +415,24 @@
       }
     },
     {
+      "name": "instance/plugins.list",
+      "direction": "host_to_driver",
+      "kind": "request",
+      "interface": "Instance",
+      "member": "plugins.list",
+      "optional": true,
+      "params": {
+        "$ref": "rpc.schema.json#/$defs/InstancePluginsListParams"
+      },
+      "result": {
+        "$ref": "instance.schema.json#/$defs/PluginList"
+      },
+      "version": {
+        "major": 1,
+        "minor": 0
+      }
+    },
+    {
       "name": "instance/limits.current",
       "direction": "host_to_driver",
       "kind": "request",

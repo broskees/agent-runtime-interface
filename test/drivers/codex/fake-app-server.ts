@@ -99,6 +99,8 @@ import type {
   RateLimitSnapshot,
   ReasoningSummary,
   SandboxPolicy,
+  PluginInstalledResponse,
+  PluginMarketplaceEntry,
   SkillsListResponse,
   Thread,
   ThreadGoal,
@@ -726,8 +728,11 @@ export class FakeAppServer {
       case "skills/list": {
         const cwds = params["cwds"] as string[];
         const skill = (name: string, enabled: boolean) => ({ name, enabled, description: `The ${name} skill`, path: `/skills/${name}/SKILL.md`, scope: "user" as const });
-        return { data: cwds.map((cwd) => ({ cwd, errors: [], skills: [skill("fix-bug", true), skill("retired", false)] })) } satisfies SkillsListResponse;
+        return { data: cwds.map((cwd) => ({ cwd, errors: [], skills: [skill("fix-bug", true), skill("retired", false), ...this.world.pluginSkills.map(({ name, pluginId }) => ({ ...skill(name, true), pluginId }))] })) } satisfies SkillsListResponse;
       }
+      case "plugin/installed":
+        if (!this.world.listsPlugins) throw new RpcFailure(-32603, "the plugin store cannot be read");
+        return { marketplaces: this.world.marketplaces, marketplaceLoadErrors: [] } satisfies PluginInstalledResponse;
       case "config/read":
         if (!this.world.answersConfigRead) throw new RpcFailure(-32601, `method not found: ${method}`);
         // The effective config.toml; the fake keeps only the settings the driver reads.
@@ -1204,6 +1209,11 @@ export class FakeCodexWorld {
   concurrentSummaries: boolean | undefined;
   /** False plays a Codex that cannot answer `config/read`: it fails with method not found. */
   answersConfigRead = true;
+  /** What `plugin/installed` lists, and the skills their plugins bring. */
+  marketplaces: PluginMarketplaceEntry[] = [];
+  pluginSkills: readonly { readonly name: string; readonly pluginId: string }[] = [];
+  /** False plays a Codex whose plugin store cannot be read. */
+  listsPlugins = true;
   readonly options: FakeCodexOptions;
   readonly #turns = new Map<string, FakeTurn>();
   readonly #logins = new Map<string, { server: FakeAppServer; kind: string }>();

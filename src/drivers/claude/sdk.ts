@@ -134,7 +134,7 @@ export type ClaudeQueryOptions = {
   systemPrompt?: ClaudeSystemPrompt;
   settingSources?: Array<"user" | "project" | "local">;
   /** Settings above the user's, project's and local ones. */
-  settings?: { disableAllHooks?: boolean };
+  settings?: { disableAllHooks?: boolean; enabledPlugins?: { [id: string]: boolean } };
   includePartialMessages?: boolean;
   forwardSubagentText?: boolean;
   includeHookEvents?: boolean;

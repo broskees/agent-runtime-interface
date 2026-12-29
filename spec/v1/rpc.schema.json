@@ -179,6 +179,9 @@
       },
       "required": ["instanceId", "cwd"]
     },
+    "InstancePluginsListParams": {
+      "allOf": [{ "$ref": "#/$defs/InstanceTarget" }, { "$ref": "instance.schema.json#/$defs/PluginListOptions" }]
+    },
     "InstanceConsumeResetCreditParams": {
       "allOf": [{ "$ref": "#/$defs/InstanceTarget" }, { "$ref": "instance.schema.json#/$defs/ConsumeResetCreditInput" }]
     },

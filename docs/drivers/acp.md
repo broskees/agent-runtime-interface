@@ -495,16 +495,16 @@ declaration. A host may therefore see a mode refused that it saw declared,
 such as `full_access` on an fx 0.0.13 that has no such mode; it reads the
 capabilities again after `capabilities.updated`.
 
-## Optional members (42)
+## Optional members (43)
 
 | Members | Outcome |
 |---|---|
 | `forkThread` | Present. Works when the agent advertises `session/fork` (at `latest`; `fromTurn` and `fromItem` reject `unsupported`); otherwise rejects `unsupported{threads.fork}` |
 | `ext` | Works for namespace `acp`; any other namespace rejects `unsupported` |
 | The other 15 Session members (`readSnapshot`, `rollbackThread`, `compactThread`, `injectHistory`, `unloadThread`, `backgroundTasks.*`, `stopSubagent`, `mcpApps.*`, `contextWindow`, `canReuseContextUsage`, `uploadFeedback`) | Left out |
-| All 25 optional Instance members (`invalidateCaches`, `maintenance.advisory`, `auth.*`, `catalog.refresh`, `workspace.snapshot`, `limits.*`, `usageHistory.scan`, `textGeneration.generate`, `nativeSessions.*`, `subProviders.*`) | Left out. Agents sign in through their own CLI, so `auth` is left out and an ACP `-32000` becomes `auth_required` |
+| All 26 optional Instance members (`invalidateCaches`, `maintenance.advisory`, `auth.*`, `catalog.refresh`, `workspace.snapshot`, `plugins.list`, `limits.*`, `usageHistory.scan`, `textGeneration.generate`, `nativeSessions.*`, `subProviders.*`) | Left out. Agents sign in through their own CLI, so `auth` is left out and an ACP `-32000` becomes `auth_required` |
 
-`test/drivers/acp/rules.suite.ts` checks every one of the 42.
+`test/drivers/acp/rules.suite.ts` checks every one of the 43.
 
 ## Missing agent
 

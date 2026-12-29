@@ -45,6 +45,7 @@ export interface CodexClientRequestMap {
   "model/list": { params: ModelListParams; result: ModelListResponse };
   "config/read": { params: ConfigReadParams; result: ConfigReadResponse };
   "skills/list": { params: SkillsListParams; result: SkillsListResponse };
+  "plugin/installed": { params: PluginInstalledParams; result: PluginInstalledResponse };
   "mcpServerStatus/list": { params: ListMcpServerStatusParams; result: ListMcpServerStatusResponse };
   "mcpServer/tool/call": { params: McpServerToolCallParams; result: McpServerToolCallResponse };
   "mcpServer/resource/read": { params: McpResourceReadParams; result: McpResourceReadResponse };
@@ -144,6 +145,7 @@ export const CODEX_CLIENT_REQUEST_METHODS: readonly CodexClientRequestMethod[] =
   "model/list",
   "config/read",
   "skills/list",
+  "plugin/installed",
   "mcpServerStatus/list",
   "mcpServer/tool/call",
   "mcpServer/resource/read",
@@ -369,6 +371,11 @@ export class CodexAppServerClient {
   /** `skills/list` */
   skillsList(params: CodexClientRequestMap["skills/list"]["params"]): Promise<CodexClientRequestMap["skills/list"]["result"]> {
     return this.#transport.request("skills/list", params) as Promise<CodexClientRequestMap["skills/list"]["result"]>;
+  }
+
+  /** `plugin/installed` */
+  pluginInstalled(params: CodexClientRequestMap["plugin/installed"]["params"]): Promise<CodexClientRequestMap["plugin/installed"]["result"]> {
+    return this.#transport.request("plugin/installed", params) as Promise<CodexClientRequestMap["plugin/installed"]["result"]>;
   }
 
   /** `mcpServerStatus/list` */
@@ -1399,6 +1406,15 @@ export type LoginAppBrand = "codex" | "chatgpt";
 
 export type LogoutAccountResponse = { [key: string]: unknown };
 
+export type MarketplaceInterface = {
+  displayName?: string | null;
+};
+
+export type MarketplaceLoadErrorInfo = {
+  marketplacePath: AbsolutePathBuf;
+  message: string;
+};
+
 export type McpAppDisplayMode = "inline" | "fullscreen";
 
 /** UI resource and display preference for model invocations, captured from the tool descriptor. */
@@ -1868,6 +1884,142 @@ export type PlanDeltaNotification = {
 };
 
 export type PlanType = "free" | "go" | "plus" | "pro" | "prolite" | "promax" | "team" | "self_serve_business_prolite" | "self_serve_business_usage_based" | "business" | "ent26" | "enterprise_cbp_automation" | "enterprise_cbp_usage_based" | "enterprise" | "edu" | "edu_plus" | "edu_pro" | "sci" | "sci_plus" | "unknown";
+
+export type PluginAuthPolicy = "ON_INSTALL" | "ON_USE";
+
+export type PluginAvailability = "DISABLED_BY_ADMIN" | "AVAILABLE";
+
+export type PluginDisabledReason = "disabled_by_admin" | "plan_not_eligible" | "required_app_unavailable" | "unknown";
+
+export type PluginInstalledParams = {
+  /** Optional working directories used to discover repo marketplaces. */
+  cwds?: AbsolutePathBuf[] | null;
+  /** Additional uninstalled plugin names that should be returned when present locally. This is used by mention surfaces that intentionally expose install entrypoints. */
+  installSuggestionPluginNames?: string[] | null;
+};
+
+export type PluginInstalledResponse = {
+  marketplaceLoadErrors?: MarketplaceLoadErrorInfo[];
+  marketplaces: PluginMarketplaceEntry[];
+};
+
+export type PluginInstallPolicy = "NOT_AVAILABLE" | "AVAILABLE" | "INSTALLED_BY_DEFAULT";
+
+export type PluginInstallPolicySource = "WORKSPACE_SETTING" | "IMPLICIT_CANONICAL_APP";
+
+export type PluginInterface = {
+  brandColor?: string | null;
+  capabilities: string[];
+  category?: string | null;
+  /** Local composer icon path, resolved from the installed plugin package. */
+  composerIcon?: AbsolutePathBuf | null;
+  /** Remote composer icon URL from the plugin catalog. */
+  composerIconUrl?: string | null;
+  /** Starter prompts for the plugin. Capped at 3 entries with a maximum of 512 characters per entry. */
+  defaultPrompt?: string[] | null;
+  developerName?: string | null;
+  displayName?: string | null;
+  /** Local logo path, resolved from the installed plugin package. */
+  logo?: AbsolutePathBuf | null;
+  /** Local dark-mode logo path, resolved from the installed plugin package. */
+  logoDark?: AbsolutePathBuf | null;
+  /** Remote logo URL from the plugin catalog. */
+  logoUrl?: string | null;
+  /** Remote dark-mode logo URL from the plugin catalog. */
+  logoUrlDark?: string | null;
+  longDescription?: string | null;
+  privacyPolicyUrl?: string | null;
+  /** Remote screenshot URLs from the plugin catalog. */
+  screenshotUrls: string[];
+  /** Local screenshot paths, resolved from the installed plugin package. */
+  screenshots: AbsolutePathBuf[];
+  shortDescription?: string | null;
+  termsOfServiceUrl?: string | null;
+  websiteUrl?: string | null;
+};
+
+export type PluginMarketplaceEntry = {
+  interface?: MarketplaceInterface | null;
+  name: string;
+  /** Local marketplace file path when the marketplace is backed by a local file. Remote-only catalog marketplaces do not have a local path. */
+  path?: AbsolutePathBuf | null;
+  plugins: PluginSummary[];
+};
+
+export type PluginShareContext = {
+  canPublishToWorkspace?: boolean | null;
+  creatorAccountUserId?: string | null;
+  creatorName?: string | null;
+  discoverability?: PluginShareDiscoverability | null;
+  remotePluginId: string;
+  /** Version of the remote shared plugin release when available. */
+  remoteVersion?: string | null;
+  sharePrincipals?: PluginSharePrincipal[] | null;
+  shareUrl?: string | null;
+};
+
+export type PluginShareDiscoverability = "LISTED" | "UNLISTED" | "PRIVATE";
+
+export type PluginSharePrincipal = {
+  name: string;
+  principalId: string;
+  principalType: PluginSharePrincipalType;
+  role: PluginSharePrincipalRole;
+};
+
+export type PluginSharePrincipalRole = "reader" | "editor" | "owner";
+
+export type PluginSharePrincipalType = "user" | "group" | "workspace";
+
+export type PluginSource = {
+  path: AbsolutePathBuf;
+  type: "local";
+} | {
+  path?: string | null;
+  refName?: string | null;
+  sha?: string | null;
+  type: "git";
+  url: string;
+} | {
+  package: string;
+  /** Optional HTTPS registry URL. Authentication stays in the user's npm config. */
+  registry?: string | null;
+  type: "npm";
+  /** Optional npm version or version range. */
+  version?: string | null;
+} | {
+  type: "remote";
+};
+
+export type PluginSummary = {
+  authPolicy: PluginAuthPolicy;
+  /** Availability state for installing and using the plugin. */
+  availability?: PluginAvailability;
+  /** Why the remote plugin is unavailable, when provided by plugin-service. */
+  disabledReason?: PluginDisabledReason | null;
+  /** Raw plugin-service plan identifiers eligible to install the plugin. */
+  eligiblePlanTypes?: string[] | null;
+  enabled: boolean;
+  id: string;
+  installPolicy: PluginInstallPolicy;
+  installPolicySource?: PluginInstallPolicySource | null;
+  installed: boolean;
+  /** Unix timestamp in seconds when the remote plugin was installed, when available. */
+  installedAt?: number | null;
+  interface?: PluginInterface | null;
+  keywords?: string[];
+  /** Version of the locally materialized plugin package when available. */
+  localVersion?: string | null;
+  mustShowInstallationInterstitial?: boolean | null;
+  name: string;
+  /** Backend remote plugin identifier when available. */
+  remotePluginId?: string | null;
+  /** Remote sharing context associated with this plugin when available. */
+  shareContext?: PluginShareContext | null;
+  source: PluginSource;
+  /** Version advertised by the remote marketplace backend when available. */
+  version?: string | null;
+};
 
 export type RateLimitReachedType = "rate_limit_reached" | "workspace_owner_credits_depleted" | "workspace_member_credits_depleted" | "workspace_owner_usage_limit_reached" | "workspace_member_usage_limit_reached";
 

@@ -2193,6 +2193,12 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "layers": {
       "place": "message.result.layers"
     },
+    "marketplaceLoadErrors": {
+      "place": "message.result.marketplaceLoadErrors"
+    },
+    "marketplaces": {
+      "place": "message.result.marketplaces"
+    },
     "multiAgentMode": {
       "words": [
         "explicitRequestOnly",
@@ -2853,6 +2859,133 @@ export const CODEX_PROTOCOL_WORDS: ProtocolWords = {
     "type": {
       "words": [
         "user"
+      ]
+    }
+  },
+  "message.result.marketplaceLoadErrors": {},
+  "message.result.marketplaces": {
+    "interface": {
+      "place": "message.result.marketplaces.interface"
+    },
+    "plugins": {
+      "place": "message.result.marketplaces.plugins"
+    }
+  },
+  "message.result.marketplaces.interface": {},
+  "message.result.marketplaces.plugins": {
+    "authPolicy": {
+      "words": [
+        "ON_INSTALL",
+        "ON_USE"
+      ]
+    },
+    "availability": {
+      "words": [
+        "AVAILABLE",
+        "DISABLED_BY_ADMIN"
+      ]
+    },
+    "disabledReason": {
+      "words": [
+        "disabled_by_admin",
+        "plan_not_eligible",
+        "required_app_unavailable",
+        "unknown"
+      ]
+    },
+    "installPolicy": {
+      "words": [
+        "AVAILABLE",
+        "INSTALLED_BY_DEFAULT",
+        "NOT_AVAILABLE"
+      ]
+    },
+    "installPolicySource": {
+      "words": [
+        "IMPLICIT_CANONICAL_APP",
+        "WORKSPACE_SETTING"
+      ]
+    },
+    "interface": {
+      "place": "message.result.marketplaces.plugins.interface"
+    },
+    "shareContext": {
+      "place": "message.result.marketplaces.plugins.shareContext"
+    },
+    "source": {
+      "place": "message.result.marketplaces.plugins.source"
+    }
+  },
+  "message.result.marketplaces.plugins.interface": {},
+  "message.result.marketplaces.plugins.shareContext": {
+    "discoverability": {
+      "words": [
+        "LISTED",
+        "PRIVATE",
+        "UNLISTED"
+      ]
+    },
+    "sharePrincipals": {
+      "place": "message.result.marketplaces.plugins.shareContext.sharePrincipals"
+    }
+  },
+  "message.result.marketplaces.plugins.shareContext.sharePrincipals": {
+    "principalType": {
+      "words": [
+        "group",
+        "user",
+        "workspace"
+      ]
+    },
+    "role": {
+      "words": [
+        "editor",
+        "owner",
+        "reader"
+      ]
+    }
+  },
+  "message.result.marketplaces.plugins.source": {
+    "type": {
+      "words": [
+        "git",
+        "local",
+        "npm",
+        "remote"
+      ],
+      "variants": {
+        "git": "message.result.marketplaces.plugins.source[type=git]",
+        "local": "message.result.marketplaces.plugins.source[type=local]",
+        "npm": "message.result.marketplaces.plugins.source[type=npm]",
+        "remote": "message.result.marketplaces.plugins.source[type=remote]"
+      }
+    }
+  },
+  "message.result.marketplaces.plugins.source[type=git]": {
+    "type": {
+      "words": [
+        "git"
+      ]
+    }
+  },
+  "message.result.marketplaces.plugins.source[type=local]": {
+    "type": {
+      "words": [
+        "local"
+      ]
+    }
+  },
+  "message.result.marketplaces.plugins.source[type=npm]": {
+    "type": {
+      "words": [
+        "npm"
+      ]
+    }
+  },
+  "message.result.marketplaces.plugins.source[type=remote]": {
+    "type": {
+      "words": [
+        "remote"
       ]
     }
   },

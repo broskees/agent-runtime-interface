@@ -282,6 +282,37 @@ export const WorkspaceSnapshotSchema: Effect.Schema.Codec<Wire.WorkspaceSnapshot
   [kit.OtherFields],
 ).annotate({ identifier: "WorkspaceSnapshot" });
 
+export const PluginListOptionsSchema: Effect.Schema.Codec<Wire.PluginListOptions> = Schema.StructWithRest(
+  Schema.Struct({
+    /** The directory whose plugins are listed, project ones included. The agent's own when left out. */
+    cwd: Schema.optional(Schema.String),
+  }),
+  [kit.OtherFields],
+).annotate({ identifier: "PluginListOptions" });
+
+export const PluginInfoSchema: Effect.Schema.Codec<Wire.PluginInfo> = Schema.StructWithRest(
+  Schema.Struct({
+    /** The agent's own id, as the driver config's `plugins` names it. */
+    id: Schema.String.check(Schema.isMinCodePoints(1)),
+    name: Schema.String,
+    version: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+    /** Whether the agent's own settings turn it on. The instance's `plugins` config does not change this. */
+    enabled: Schema.Boolean,
+    /** The agent or the user's organisation decides on it: the `plugins` config neither turns it on nor off. */
+    locked: Schema.optional(Schema.Boolean),
+  }),
+  [kit.OtherFields],
+).annotate({ identifier: "PluginInfo" });
+
+/** The plugins installed for the agent, each once. */
+export const PluginListSchema: Effect.Schema.Codec<Wire.PluginList> = Schema.StructWithRest(
+  Schema.Struct({
+    plugins: Schema.mutable(Schema.Array(Schema.suspend(() => PluginInfoSchema))),
+  }),
+  [kit.OtherFields],
+).annotate({ identifier: "PluginList" });
+
 export const ConsumeResetCreditInputSchema: Effect.Schema.Codec<Wire.ConsumeResetCreditInput> = Schema.StructWithRest(
   Schema.Struct({
     idempotencyKey: Schema.String,

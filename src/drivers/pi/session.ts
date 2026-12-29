@@ -68,6 +68,7 @@ import { BRIDGE_SETTINGS_VARIABLE, BRIDGE_STATUS_KEY, CONTEXT_COMMAND, MCP_COMMA
 import type { BridgeMode, BridgeSettings } from "./bridge.ts";
 import { piCapabilities } from "./capabilities.ts";
 import { ExtensionCall, SUBAGENT_EXTENSION_TOOL, extensionResults, extensionSnapshot } from "./subagents.ts";
+import { extensionArguments } from "./config.ts";
 import type { PiConfig } from "./config.ts";
 import { PiCommandError, PiProcess } from "./rpc.ts";
 import type { PiRecord } from "./rpc.ts";
@@ -714,7 +715,7 @@ export class PiSession implements Session {
     if (launch.thinking !== undefined) args.push("--thinking", launch.thinking);
     if (apiKey !== undefined && launch.model !== undefined) args.push("--api-key", apiKey);
     for (const prompt of launch.systemPrompts) args.push("--append-system-prompt", prompt);
-    args.push("--extension", bridgeFile);
+    args.push(...extensionArguments(this.#context.config), "--extension", bridgeFile);
     const settings: BridgeSettings = { mode: launch.mode ?? null };
     const spawned = await host.process.spawn({
       command: executable,

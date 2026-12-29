@@ -37,5 +37,6 @@ export const formHints: { readonly [field in keyof PiConfig]-?: ConfigFieldHint 
   provider: { label: "Provider", help: "Whose sign-in `pi auth check` reports, for example anthropic. Leave empty to let pi choose.", placeholder: "anthropic", widget: "text" },
   model: { label: "Model", help: "The model new threads start with, as provider/id. Leave empty for pi's default.", placeholder: "anthropic/claude-sonnet-4-5", widget: "text" },
   thinking: { label: "Thinking level", widget: "select", advanced: true, options: PI_THINKING_LEVELS.map((level) => ({ value: level, label: level })) },
+  plugins: { label: "Extensions", help: "Turn off to start pi without the extensions you installed. Its built-in ones stay.", widget: "checkbox" },
   subagentExtension: { label: "Subagent extension", help: "Show the children of pi's example subagent extension as subagents. Turn on only when that extension is installed.", widget: "checkbox", advanced: true },
 };

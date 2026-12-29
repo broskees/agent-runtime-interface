@@ -43,6 +43,8 @@ import type {
   NativeSessionInfoPage,
   NativeSessionListInput,
   OpenSessionInput,
+  PluginList,
+  PluginListOptions,
   ProbeOptions,
   ProbeResult,
   RuntimeFailureReport,
@@ -177,6 +179,11 @@ export interface Instance {
 
   workspace?: {
     snapshot(cwd: string): Promise<WorkspaceSnapshot>;
+  };
+
+  /** The plugins installed for the agent. The driver config's `plugins` picks among them. */
+  plugins?: {
+    list(options?: PluginListOptions): Promise<PluginList>;
   };
 
   limits?: {

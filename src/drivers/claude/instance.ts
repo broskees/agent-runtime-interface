@@ -39,6 +39,9 @@ import type {
   NativeSessionInfoPage,
   NativeSessionListInput,
   OpenSessionInput,
+  PluginInfo,
+  PluginList,
+  PluginListOptions,
   ProbeResult,
   TextGenerationRequest,
   UpdateAdvisory,
@@ -57,7 +60,9 @@ import {
 import type { ClaudeDriverConfig } from "../../meta/claude.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
+import { pluginSwitches } from "../../driver-kit/plugins.ts";
 import { ARI_VERSION } from "../../version.ts";
+import { claudePlugins } from "./plugins.ts";
 import { limitStatusFrom, limitWindowFrom, slashCommandsFrom, strongRef } from "./mapping.ts";
 import type { ClaudeLimitWindowState } from "./mapping.ts";
 import { claudeProcessOptions } from "./process.ts";
@@ -614,10 +619,11 @@ export class ClaudeInstance implements Instance {
     snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
       const { runtime, claudeCode } = await this.#available();
       const { settingSources: _none, ...isolated } = await this.#isolatedOptions(claudeCode);
+      const enabledPlugins = await this.#pluginSwitches(claudeCode, cwd);
       const input = noPrompts();
       const query = runtime.sdk.query({
         prompt: input,
-        options: { ...isolated, ...(this.#config.settingSources === undefined ? {} : { settingSources: [...this.#config.settingSources] }), settings: { disableAllHooks: true }, cwd },
+        options: { ...isolated, ...(this.#config.settingSources === undefined ? {} : { settingSources: [...this.#config.settingSources] }), settings: { disableAllHooks: true, ...(enabledPlugins === undefined ? {} : { enabledPlugins }) }, cwd },
       });
       try {
         return { commands: slashCommandsFrom(await query.supportedCommands()), skills: [], options: [] };
@@ -627,6 +633,44 @@ export class ClaudeInstance implements Instance {
       }
     },
   };
+
+  plugins = {
+    /** The plugins installed in Claude Code (`claude plugin list --json`), as its settings have them in `cwd`. */
+    list: async (options?: PluginListOptions): Promise<PluginList> => {
+      const { claudeCode } = await this.#available();
+      return { plugins: await this.#installedPlugins(claudeCode, options?.cwd) };
+    },
+  };
+
+  async #installedPlugins(claudeCode: ClaudeCode, cwd: string | undefined): Promise<PluginInfo[]> {
+    const child = await this.#host.process.spawn({
+      command: claudeCode.path,
+      args: ["plugin", "list", "--json"],
+      ...(cwd === undefined ? {} : { cwd }),
+      purpose: "probe",
+      stdin: "ignore",
+      timeoutMs: 10_000,
+      env: await this.#claudeCodeEnvironment(),
+      inheritEnv: false,
+    });
+    const [stdout, , exit] = await Promise.all([readAll(child.stdout), readAll(child.stderr), child.exited]);
+    const plugins = exit.code === 0 ? claudePlugins(stdout) : null;
+    if (plugins === null) {
+      const ended = exit.code === 0 ? "printed something else" : exit.code === null ? `was stopped by ${exit.signal ?? "a signal"}` : `exited with code ${exit.code}`;
+      throw callErrors.transport(`Claude Code's plugins cannot be read: \`claude plugin list --json\` ${ended}`);
+    }
+    return plugins;
+  }
+
+  /**
+   * The config's plugin choice as Claude Code's `enabledPlugins`, read where
+   * the query runs, since a folder can turn plugins on. A list that cannot be
+   * read fails the start: Claude Code would load plugins the choice leaves out.
+   */
+  async #pluginSwitches(claudeCode: ClaudeCode, cwd: string): Promise<{ [id: string]: boolean } | undefined> {
+    if (this.#config.plugins === undefined) return undefined;
+    return pluginSwitches(await this.#installedPlugins(claudeCode, cwd), this.#config.plugins);
+  }
 
   /** Options for a query that must not act: no settings files, no MCP servers, no tools, nothing persisted. */
   async #isolatedOptions(claudeCode: ClaudeCode): Promise<ClaudeQueryOptions> {
@@ -772,6 +816,7 @@ export class ClaudeInstance implements Instance {
         sessionId: sessionIdFor(this.id, ordinal),
         newUuid,
         environment: () => this.#claudeCodeEnvironment(),
+        pluginSwitches: (cwd) => this.#pluginSwitches(claudeCode, cwd),
         rateLimited: (info) => this.#rateLimited(info),
         authFailed: async () => {
           await this.#poisonCurrentScope();

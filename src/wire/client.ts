@@ -449,6 +449,7 @@ function buildInstance(client: WireClient, descriptor: InstanceDescriptor, forge
   }
 
   if (members.has("workspace.snapshot")) instance.workspace = { snapshot: (cwd) => call("workspace.snapshot", { cwd }) };
+  if (members.has("plugins.list")) instance.plugins = { list: (options) => call("plugins.list", { ...options }) };
 
   if (anyOf("limits.current", "limits.accountKey", "limits.consumeResetCredit")) {
     const accountKey = new Remembered(() => call<string>("limits.accountKey"), descriptor.accountKey);

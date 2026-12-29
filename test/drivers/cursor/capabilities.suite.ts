@@ -1,6 +1,6 @@
 // Honest capabilities. docs/drivers/cursor.md lists every declared capability
 // next to the proposal's §1.2 Cursor column, with a source for each
-// difference. The 42 optional members of inventories D and E each have an
+// difference. The 43 optional members of inventories D and E each have an
 // outcome here: left out, rejected with `unsupported{capability}`, or
 // supported and exercised below (the conformance run exercises the session
 // members again in scenario 14).
@@ -55,6 +55,7 @@ const OUTCOMES: { readonly [member: string]: Outcome } = {
   "Instance.auth.transferSession": { outcome: "absent" },
   "Instance.catalog.refresh": { outcome: "absent" },
   "Instance.workspace.snapshot": { outcome: "absent" },
+  "Instance.plugins.list": { outcome: "absent" },
   "Instance.limits.current": { outcome: "absent" },
   "Instance.limits.accountKey": { outcome: "absent" },
   "Instance.limits.consumeResetCredit": { outcome: "absent" },
@@ -101,9 +102,9 @@ test("the declared capabilities are valid and match the docs table", () => {
   }
 });
 
-test("the outcome table covers exactly the 42 optional Session and Instance members", () => {
+test("the outcome table covers exactly the 43 optional Session and Instance members", () => {
   const members = optionalMembers();
-  assert.equal(members.length, 42);
+  assert.equal(members.length, 43);
   assert.deepEqual(Object.keys(OUTCOMES).sort(), [...members].sort());
 });
 

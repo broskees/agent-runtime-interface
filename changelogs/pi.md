@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `plugins: false` starts Pi without the extensions its user installed.
 - `workspace.snapshot` lists the commands of Pi's `get_commands`.
 - `subagentExtension` (off by default) shows the results of Pi's example
   subagent extension as subagents under its `subagent` call, with their

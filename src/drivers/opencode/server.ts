@@ -146,27 +146,58 @@ export function externalEndpoint(url: string, authorization: string | undefined,
   };
 }
 
+/** The variable whose JSON OpenCode reads as one more config, over its files. */
+const CONFIG_CONTENT_VARIABLE = "OPENCODE_CONFIG_CONTENT";
+
 export interface StartServerInput {
   readonly executable: string;
   readonly version: string;
   readonly generation: Generation;
   readonly cwd: string | undefined;
+  /** False: the server loads none of the plugins the user installed. */
+  readonly plugins: boolean;
   /** The instance's environment; the driver adds the server password. */
   readonly environment: { readonly [name: string]: string };
   readonly timeoutMs: number;
 }
 
+/**
+ * What starts a server without its user's plugins. 1.x has the flag `--pure`
+ * ("run without external plugins", `opencode --help`); an empty `plugin` list
+ * in `OPENCODE_CONFIG_CONTENT` shows none in `/config` and still loads them.
+ * 2.x has no flag: its `plugins` entries run in order, `-*` turns every
+ * plugin off and a later id turns it on again, so `opencode.*` keeps the ones
+ * OpenCode ships (https://opencode.ai/v2/docs/plugins, "Control"). They go
+ * after the entries the instance's own `OPENCODE_CONFIG_CONTENT` holds.
+ */
+export function withoutUserPlugins(generation: Generation, environment: { readonly [name: string]: string }): { readonly args?: readonly string[]; readonly env?: { readonly [name: string]: string } } {
+  if (generation === 1) return { args: ["--pure"] };
+  const given = environment[CONFIG_CONTENT_VARIABLE];
+  let config: unknown = {};
+  try {
+    if (given !== undefined && given.trim() !== "") config = JSON.parse(given);
+  } catch {
+    config = undefined;
+  }
+  if (typeof config !== "object" || config === null || Array.isArray(config)) {
+    throw callErrors.validation([{ message: `${CONFIG_CONTENT_VARIABLE} is not a JSON object, so OpenCode cannot be started without plugins beside it`, path: ["environment", CONFIG_CONTENT_VARIABLE] }]);
+  }
+  const { plugins } = config as { plugins?: unknown };
+  return { env: { [CONFIG_CONTENT_VARIABLE]: JSON.stringify({ ...config, plugins: [...(Array.isArray(plugins) ? plugins : []), "-*", "opencode.*"] }) } };
+}
+
 /** Starts `opencode serve` on a free loopback port through the host and waits until it listens. */
 export async function startServer(host: HostServices<OpencodeConfig>, input: StartServerInput): Promise<ServerEndpoint> {
   const password = randomPassword();
+  const without = input.plugins ? {} : withoutUserPlugins(input.generation, input.environment);
   const passwordVariable = input.generation === 1 ? "OPENCODE_SERVER_PASSWORD" : "OPENCODE_PASSWORD";
   let child: SpawnedProcess;
   try {
     child = await host.process.spawn({
       command: input.executable,
-      args: ["serve", "--hostname", "127.0.0.1", "--port", "0"],
+      args: ["serve", "--hostname", "127.0.0.1", "--port", "0", ...(without.args ?? [])],
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
-      env: { ...input.environment, [passwordVariable]: password },
+      env: { ...input.environment, ...without.env, [passwordVariable]: password },
       purpose: "runtime",
       stdin: "ignore",
     });

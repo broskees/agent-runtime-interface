@@ -147,6 +147,8 @@ export interface ClaudeSessionContext {
   newUuid(): string;
   /** The environment a query starts with: the instance's own, without credentials it did not configure. */
   environment(): Promise<{ [name: string]: string }>;
+  /** Claude Code's `enabledPlugins` for a query in `cwd`, when the config picks plugins. */
+  pluginSwitches(cwd: string): Promise<{ [id: string]: boolean } | undefined>;
   /** Records a rate limit event and returns the instance's limit status. */
   rateLimited(info: ClaudeRateLimitInfo): LimitStatus;
   /** A live turn failed on the account's credentials. */
@@ -798,6 +800,7 @@ export class ClaudeSession implements Session {
         : mode.kind === "resume"
           ? { resume: thread.nativeId }
           : { resume: mode.sourceId, forkSession: true, sessionId: thread.nativeId, ...(mode.at === undefined ? {} : { resumeSessionAt: mode.at }) };
+    const enabledPlugins = await this.#context.pluginSwitches(thread.cwd);
     return {
       cwd: thread.cwd,
       env: await this.#context.environment(),
@@ -814,6 +817,7 @@ export class ClaudeSession implements Session {
       // Claude Code's own prompt. `snapshot: false` keeps the host's text out of the transcript and lets a resume carry a new one.
       systemPrompt: { type: "preset", preset: "claude_code", snapshot: false, ...(append === undefined ? {} : { append }) },
       ...(config.settingSources === undefined ? {} : { settingSources: [...config.settingSources] }),
+      ...(enabledPlugins === undefined ? {} : { settings: { enabledPlugins } }),
       includePartialMessages: true,
       // Without it Claude Code sends only a subagent's tool calls; with it, the subagent's text and thinking too.
       forwardSubagentText: true,

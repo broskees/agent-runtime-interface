@@ -71,7 +71,7 @@ export class OpencodeInstance implements Instance {
     this.#pool = new ServerPool(host, config, environment, loaders);
     // OpenCode keeps sessions in the user's own OpenCode database, which any server of the same user reads.
     this.continuationKey = config.serverUrl === undefined || config.serverUrl === "" ? "opencode" : `opencode:${config.serverUrl}`;
-    this.bindingKey = `opencode:${config.serverUrl ?? config.binary}:${config.model ?? ""}:${config.agent ?? ""}`;
+    this.bindingKey = `opencode:${config.serverUrl ?? config.binary}:${config.model ?? ""}:${config.agent ?? ""}${config.plugins === false ? ":no-plugins" : ""}`;
   }
 
   async status(): Promise<InstanceStatus> {

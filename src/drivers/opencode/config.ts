@@ -18,6 +18,12 @@ export interface OpencodeConfig {
   readonly model?: string;
   /** The OpenCode agent new threads use (for example `build`). OpenCode's default when left out. */
   readonly agent?: string;
+  /**
+   * `false` starts OpenCode without the plugins its user installed: not one
+   * of them loads. OpenCode's own setup otherwise. It changes nothing on an
+   * external server, so it is refused beside `serverUrl`.
+   */
+  readonly plugins?: boolean;
 }
 
 export const OPENCODE_DRIVER_KIND = "opencode";
@@ -70,6 +76,7 @@ export const OPENCODE_CONFIG_SCHEMA: JsonSchema = {
     serverUrl: { type: "string", pattern: "^https?://", description: "An OpenCode server someone else runs. The driver never starts or stops it." },
     model: { type: "string", pattern: "^[^/]+/.+$", description: "The model new threads start with, as provider/model. OpenCode's default when left out." },
     agent: { type: "string", minLength: 1, description: "The OpenCode agent new threads use, for example build." },
+    plugins: { type: "boolean", description: "False starts OpenCode without the plugins its user installed. OpenCode's own setup otherwise." },
   },
   required: ["binary"],
   additionalProperties: false,

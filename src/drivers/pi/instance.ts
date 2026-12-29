@@ -16,7 +16,7 @@ import type { AuthMethod, AuthState, InstanceStatus, ModelCatalog, OpenSessionIn
 import type { SlashCommand } from "../../generated/config.ts";
 import type { HostServices, Instance, Session } from "../../runtime.ts";
 import { BRIDGE_FILE_NAME, PI_BRIDGE_SOURCE } from "./bridge.ts";
-import { PI_MINIMUM_VERSION, PI_TESTED_VERSIONS, PI_UPDATE_STEP } from "./config.ts";
+import { PI_MINIMUM_VERSION, PI_TESTED_VERSIONS, PI_UPDATE_STEP, extensionArguments } from "./config.ts";
 import type { PiConfig } from "./config.ts";
 import { PiProcess } from "./rpc.ts";
 import { PiSession } from "./session.ts";
@@ -108,7 +108,7 @@ export class PiInstance implements Instance {
     this.#environment = withoutHostStripped(environment, host.process.envPolicy.stripAmbient);
     // Pi session files open from any instance (`--session <file>`), so every Pi instance can continue another's threads.
     this.continuationKey = "pi";
-    this.bindingKey = `pi:${config.binary}:${config.provider ?? ""}:${config.model ?? ""}`;
+    this.bindingKey = `pi:${config.binary}:${config.provider ?? ""}:${config.model ?? ""}${config.plugins === false ? ":no-plugins" : ""}`;
   }
 
   async status(): Promise<InstanceStatus> {
@@ -229,7 +229,7 @@ export class PiInstance implements Instance {
     snapshot: async (cwd: string): Promise<WorkspaceSnapshot> => {
       const executable = await this.#resolvePi();
       if (executable === null) throw this.#unavailable();
-      const spawned = await this.#host.process.spawn({ command: executable, args: ["--mode", "rpc", "--no-session", "--no-mcp"], cwd, env: { ...this.#environment }, purpose: "runtime", stdin: "pipe" });
+      const spawned = await this.#host.process.spawn({ command: executable, args: ["--mode", "rpc", "--no-session", "--no-mcp", ...extensionArguments(this.#config)], cwd, env: { ...this.#environment }, purpose: "runtime", stdin: "pipe" });
       const pi = new PiProcess(spawned, { onRecord: () => undefined, onExit: () => undefined });
       try {
         const listed = await pi.request<{ commands?: unknown }>({ type: "get_commands" });

@@ -35,6 +35,7 @@ nothing. `create()` only reads which managed credential the instance holds.
 | `extraArgs` | Extra arguments for `codex app-server`, for example `["-c", "model_reasoning_summary=detailed"]`. |
 | `model` | The model for new threads; Codex's default when unset. |
 | `reasoningEffort` | The reasoning effort for new turns; the model's default when unset. |
+| `plugins` | The ids of the only installed plugins sessions load; none for an empty list. Codex's own settings decide when unset ([Plugins](#plugins)). |
 
 `ari/meta/codex` exports the label, the icon, `CODEX_CONFIG_SCHEMA`,
 `CODEX_FORM_HINTS`, `codexDefaultConfig()`, `CODEX_TESTED_VERSIONS`,
@@ -215,7 +216,7 @@ scope `thread`; `sessionModel` `process_per_instance` (one app-server per
 session); `diffs` emitted and can be turned off; `contextWindowReporting`
 from `thread/tokenUsage/updated`; and the extensions below.
 
-## The 42 optional members
+## The 43 optional members
 
 | Member | Outcome |
 |---|---|
@@ -231,13 +232,14 @@ from `thread/tokenUsage/updated`; and the extensions below.
 | `auth.methods`, `.state`, `.reportRuntimeFailure`, `.start`, `.complete`, `.respond`, `.cancel`, `.logout`, `.transferProfile` | supported |
 | `auth.transferSession` | absent: Codex has no request that moves a thread to another account |
 | `workspace.snapshot` | supported, `commands` only (`skills/list`) |
+| `plugins.list` | supported (`plugin/installed`) |
 | `limits.current`, `.accountKey`, `.consumeResetCredit` | supported (`account/rateLimits/read`, `account/rateLimitResetCredit/consume`) |
 | `usageHistory.scan` | absent: `account/usage/read` returns a summary, not records per time range |
 | `textGeneration.generate` | absent: Codex has no tool-free generation request; a thread would still run tools |
 | `nativeSessions.list`, `.delete`, `.archive` | supported (`thread/list`, `thread/delete`, `thread/archive`) |
 | `subProviders.list`, `.set`, `.disable` | absent: Codex has no sub-provider registry |
 
-`test/drivers/codex/capabilities.test.ts` lists all 42 and exercises each
+`test/drivers/codex/capabilities.test.ts` lists all 43 and exercises each
 supported member against the fake app-server.
 
 ## Turns, items and requests
@@ -370,6 +372,32 @@ protocol has a request for ([Codex app-server](https://learn.chatgpt.com/docs/ap
 
 `workspace.snapshot(cwd)` lists them. Any other text that starts with `/` is an
 ordinary prompt. `/compact` is not listed: a host calls `compactThread`.
+
+## Plugins
+
+`plugins.list` gives the plugins installed in Codex's home
+(`plugin/installed`), each with Codex's own setting. The account's app-server
+answers it, which runs without the config's `plugins`.
+
+With `plugins` set, a session's app-server starts with
+`-c 'plugins={_default={enabled=false}, "<id>"={enabled=true|false}, …}'`: one
+entry for each installed plugin, on only when the config names it. Codex
+merges the table with `config.toml` by plugin and documents both keys
+([app-server README](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md),
+"Thread plugin settings"). `extraArgs` go after it, so an owner's own
+argument wins. Three things about it, checked with Codex 0.180.0:
+
+- It works only when the app-server starts. `thread/start`'s `config` changed
+  no plugin's MCP servers, and `disabledPluginIds` "does not yet filter plugin
+  capabilities".
+- A dotted key with a quoted id (`plugins."a@b".enabled=false`) changes
+  nothing: Codex keeps the quotes as part of the id.
+- `_default` alone leaves every plugin on that `config.toml` turns on by name.
+
+An id that is not installed is left out, so a config never makes Codex fetch a
+plugin. When `plugin/installed` fails, `openSession` fails: Codex would load
+plugins the config leaves out. An MCP server the user configured in
+`config.toml` is not a plugin's and stays.
 
 ## Extensions
 

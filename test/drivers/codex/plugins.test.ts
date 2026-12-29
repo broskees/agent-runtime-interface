@@ -56,6 +56,26 @@ test("a list Codex cannot give opens no session, so no plugin outside the choice
   await assert.rejects(rig.open(), (error: unknown) => isAriError(error) && /plugin store cannot be read/.test(error.message));
 });
 
+for (const [what, marketplaceLoadErrors] of [
+  ["whose marketplace file is broken", [{ marketplacePath: "/market/marketplace.json", message: "invalid marketplace file" }]],
+  ["whose marketplace is gone or no longer offers it", []],
+] as const) {
+  test(`a plugin config.toml turns on, ${what}, is switched though Codex does not list it`, async () => {
+    await withPlugins(["rotate@acme", "kept@lost"]);
+    rig.world.marketplaceLoadErrors = [...marketplaceLoadErrors];
+    rig.world.configuredPlugins = { _default: { enabled: true }, "board@acme": { enabled: true }, "policy@corp": { enabled: true }, "left@lost": { enabled: true }, "kept@lost": { enabled: true } };
+    await rig.open();
+    // policy@corp is the organisation's decision and gets no switch.
+    assert.deepEqual(lastArgs(), ["app-server", "-c", 'plugins={_default={enabled=false}, "board@acme"={enabled=false}, "rotate@acme"={enabled=true}, "left@lost"={enabled=false}, "kept@lost"={enabled=true}}']);
+  });
+}
+
+test("a config Codex cannot read opens no session, so no plugin it turns on loads", async () => {
+  await withPlugins([]);
+  rig.world.answersConfigRead = false;
+  await assert.rejects(rig.open(), (error: unknown) => isAriError(error) && /config\/read/.test(error.message));
+});
+
 test("workspace.snapshot leaves out the skills of a plugin the choice leaves out", async () => {
   await withPlugins(["rotate@acme"]);
   rig.world.pluginSkills = [{ name: "board-status", pluginId: "board@acme" }, { name: "rotate-now", pluginId: "rotate@acme" }];

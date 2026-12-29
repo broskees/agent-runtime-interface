@@ -100,6 +100,7 @@ import type {
   ReasoningSummary,
   SandboxPolicy,
   PluginInstalledResponse,
+  MarketplaceLoadErrorInfo,
   PluginMarketplaceEntry,
   SkillsListResponse,
   Thread,
@@ -732,13 +733,14 @@ export class FakeAppServer {
       }
       case "plugin/installed":
         if (!this.world.listsPlugins) throw new RpcFailure(-32603, "the plugin store cannot be read");
-        return { marketplaces: this.world.marketplaces, marketplaceLoadErrors: [] } satisfies PluginInstalledResponse;
+        return { marketplaces: this.world.marketplaces, marketplaceLoadErrors: this.world.marketplaceLoadErrors } satisfies PluginInstalledResponse;
       case "config/read":
         if (!this.world.answersConfigRead) throw new RpcFailure(-32601, `method not found: ${method}`);
         // The effective config.toml; the fake keeps only the settings the driver reads.
         return {
           config: {
             model_reasoning_summary: this.world.reasoningSummary ?? null,
+            ...(this.world.configuredPlugins === undefined ? {} : { plugins: this.world.configuredPlugins }),
             ...(this.world.concurrentSummaries === undefined ? {} : { features: { concurrent_reasoning_summaries: this.world.concurrentSummaries } }),
           },
           origins: {},
@@ -1211,6 +1213,9 @@ export class FakeCodexWorld {
   answersConfigRead = true;
   /** What `plugin/installed` lists, and the skills their plugins bring. */
   marketplaces: PluginMarketplaceEntry[] = [];
+  marketplaceLoadErrors: MarketplaceLoadErrorInfo[] = [];
+  /** The `plugins` table of the user's `config.toml`, which `config/read` reports; unset by default. */
+  configuredPlugins: { [id: string]: { enabled?: boolean } } | undefined;
   pluginSkills: readonly { readonly name: string; readonly pluginId: string }[] = [];
   /** False plays a Codex whose plugin store cannot be read. */
   listsPlugins = true;

@@ -24,7 +24,6 @@ import { CliTooOldError } from "../../driver-kit/cli-too-old.ts";
 import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { deriveId } from "../../driver-kit/ids.ts";
 import { JsonRpcError } from "../../driver-kit/json-rpc.ts";
-import { pluginSwitches } from "../../driver-kit/plugins.ts";
 import { CodexTransferredTokensSchema } from "../../generated/extensions/codex.ts";
 import type { CodexNativeSessionFilters, CodexTransferredTokens } from "../../generated/extensions/codex.ts";
 import type { SpawnRequest } from "../../generated/host.ts";
@@ -56,7 +55,7 @@ import { codexCommands, codexSkills } from "./commands.ts";
 import { CodexConnection, callErrorFromCodex } from "./connection.ts";
 import type { ThreadListParams } from "./generated/protocol.ts";
 import { CODEX_IDENTITY_VERSION, isoFromSeconds, limitsFromCodex, strongRef } from "./mapping.ts";
-import { codexPlugins, pluginArguments } from "./plugins.ts";
+import { codexPluginSwitches, codexPlugins, pluginArguments } from "./plugins.ts";
 import { CodexSession } from "./session.ts";
 
 export const CODEX_SECRET_NAMESPACE = "codex";
@@ -583,7 +582,11 @@ export class CodexInstance implements Instance {
   /** A session's app-server arguments for the config's plugin choice. A list that cannot be read fails the start: Codex would load plugins the choice leaves out. */
   async #pluginArguments(): Promise<string[]> {
     if (this.#config.plugins === undefined) return [];
-    return pluginArguments(pluginSwitches(await this.#installedPlugins(undefined), this.#config.plugins));
+    const connection = await this.#accountConnection();
+    const switches = await codexPluginSwitches(connection.client, this.#config.plugins).catch((error: unknown) => {
+      throw callErrorFromCodex(error, "plugins");
+    });
+    return pluginArguments(switches);
   }
 
   catalog: Instance["catalog"] = {

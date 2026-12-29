@@ -394,10 +394,27 @@ argument wins. Three things about it, checked with Codex 0.180.0:
   nothing: Codex keeps the quotes as part of the id.
 - `_default` alone leaves every plugin on that `config.toml` turns on by name.
 
-An id that is not installed is left out, so a config never makes Codex fetch a
-plugin. When `plugin/installed` fails, `openSession` fails: Codex would load
-plugins the config leaves out. An MCP server the user configured in
+Codex loads a plugin from `config.toml` and its own copy, so one can load that
+`plugin/installed` leaves out: its marketplace's file is broken (then named in
+`marketplaceLoadErrors`), the marketplace's folder is gone, or it no longer
+offers the plugin (neither is reported). So the driver also reads the
+`plugins` table with `config/read`, and each plugin named there gets an entry.
+
+An id that is neither installed nor in `config.toml` is left out, so a config
+never makes Codex fetch a plugin. When `plugin/installed` or `config/read`
+fails, `openSession` fails: Codex would load plugins the config leaves out. An MCP server the user configured in
 `config.toml` is not a plugin's and stays.
+
+OpenAI's app-server page does not list `plugin/installed`. The README above
+names it, and the protocol does not mark it experimental, but the page says of
+`plugin/list`, `plugin/read`, `plugin/install` and `plugin/uninstall`: "under
+development" and "Don't call this method from production clients yet"
+(https://learn.chatgpt.com/docs/app-server). That is a warning that they may
+change, not a term that forbids them, so
+`test/drivers/codex/plugins.live.ts` runs the driver's plugin choice against
+the real Codex, with no sign-in of anyone's and no prompt. The
+"Codex plugins" workflow runs it every day, and on changes to the driver, with
+the oldest supported Codex and the newest.
 
 ## Extensions
 

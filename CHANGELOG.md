@@ -2,7 +2,7 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
-## Unreleased
+## 0.3.7
 
 Plugins. A host can choose which of an agent's installed plugins an instance
 loads, without changing the agent's own settings. For Claude and Codex the

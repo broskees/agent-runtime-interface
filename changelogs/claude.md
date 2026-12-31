@@ -1,16 +1,24 @@
 # `claude` driver changelog
 
-## Unreleased
+## 0.3.9
 
 - `limits.current` reads the account's plan limits from Claude Code when asked,
   through the SDK's usage call. Before, it only repeated rate limit events,
   which are absent before a turn and often name no percentage. The events stay
   as the fallback.
+
+## 0.3.7
+
 - `plugins.list` gives the plugins installed in Claude Code, and the config's
   `plugins` names the only ones threads load.
+
+## 0.3.6
+
 - `workspace.snapshot` lists the commands Claude Code offers in a directory,
   from a query that gets no prompt, runs no hook and starts no MCP server.
 - `commands.updated` carries each command's description and argument hint.
+
+## 0.1.0 (unreleased)
 
 First version of `ari/drivers/claude` and `ari/meta/claude`.
 

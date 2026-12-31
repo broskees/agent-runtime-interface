@@ -2,6 +2,12 @@
 
 Each driver also has its own changelog under [`changelogs/`](changelogs/).
 
+## 0.3.9
+
+Claude: `limits.current` reads the account's plan limits from Claude Code when
+asked. Before, it only repeated rate limit events, which are absent before a
+turn and often name no percentage.
+
 ## 0.3.8
 
 Codex: a session no longer loads a plugin the config's `plugins` leaves out

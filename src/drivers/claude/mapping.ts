@@ -19,6 +19,8 @@ import type {
   ClaudeRateLimitInfo,
   ClaudeResultMessage,
   ClaudeSlashCommand,
+  ClaudePlanUsage,
+  ClaudeUsageWindow,
 } from "./sdk.ts";
 
 /** Bumped when the driver changes how it derives ids. */
@@ -436,6 +438,30 @@ export function limitWindowFrom(info: ClaudeRateLimitInfo): ClaudeLimitWindowSta
     },
     rejected: info.status === "rejected",
   };
+}
+
+/**
+ * The windows of the SDK's usage answer that have a percentage; null when it has no plan limits to give (an API key,
+ * a cloud provider, or an answer of another shape). A window is limited at 100%.
+ */
+export function limitWindowsFromUsage(usage: ClaudePlanUsage): ClaudeLimitWindowState[] | null {
+  const limits = usage.rate_limits_available ? usage.rate_limits : null;
+  if (limits === null || limits === undefined) return null;
+  const states = new Map<string, ClaudeLimitWindowState>();
+  const add = (window: LimitWindow["window"], entry: ClaudeUsageWindow | null | undefined): void => {
+    if (typeof entry?.utilization !== "number" || states.has(window)) return;
+    const resets = typeof entry.resets_at === "string" ? Date.parse(entry.resets_at) : Number.NaN;
+    states.set(window, {
+      window: { window, utilization: entry.utilization / 100, ...(Number.isNaN(resets) ? {} : { resetsAt: new Date(resets).toISOString() }) },
+      rejected: entry.utilization >= 100,
+    });
+  };
+  for (const type of ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] as const) add(LIMIT_WINDOWS[type]!, limits[type]);
+  for (const entry of limits.model_scoped ?? []) {
+    const model = entry.display_name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    if (model !== "") add(`x:claude.seven_day_${model}`, entry);
+  }
+  return [...states.values()];
 }
 
 /** The limit status of every window seen: limited while any is rejected, resetting when the last rejected one resets. */

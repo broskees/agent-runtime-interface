@@ -45,6 +45,7 @@ import type {
   PermissionUpdate,
   Query,
   SDKAssistantMessage,
+  SDKControlGetUsageResponse,
   SDKMessage,
   SDKResultMessage,
   SDKSessionInfo,
@@ -197,6 +198,7 @@ export type FakeCall =
   | { readonly kind: "stopTask"; readonly sessionId: string; readonly taskId: string }
   | { readonly kind: "interrupt"; readonly sessionId: string }
   | { readonly kind: "close"; readonly sessionId: string | undefined }
+  | { readonly kind: "usage"; readonly skipBehaviors: boolean }
   | { readonly kind: "canUseTool"; readonly sessionId: string; readonly toolName: string; readonly result: PermissionResult };
 
 interface StoredTask {
@@ -325,6 +327,8 @@ export class FakeClaudeWorld {
    * Code then starts as `claude -p` does, in that mode.
    */
   userPermissionMode: NonNullable<Options["permissionMode"]> = "default";
+  /** The plan limits the usage call answers: null for an account without any, an error for a call that fails. */
+  usage: SDKControlGetUsageResponse["rate_limits"] | Error = null;
   readonly #turns = new Waiters<FakeTurn>();
   #ids = 0;
   #sessionIds = 0;
@@ -1305,6 +1309,19 @@ export class FakeQuery implements Query {
     ];
   }
 
+  async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(options?: { skipBehaviors?: boolean }): Promise<SDKControlGetUsageResponse> {
+    await this.#init.promise;
+    this.world.calls.push({ kind: "usage", skipBehaviors: options?.skipBehaviors === true });
+    if (this.world.usage instanceof Error) throw this.world.usage;
+    return {
+      session: { total_cost_usd: 0, total_api_duration_ms: 0, total_duration_ms: 0, total_lines_added: 0, total_lines_removed: 0, model_usage: {} },
+      subscription_type: this.world.usage === null ? null : "max",
+      rate_limits_available: this.world.usage !== null,
+      rate_limits: this.world.usage,
+      behaviors: null,
+    };
+  }
+
   async supportedModels(): Promise<ModelInfo[]> {
     await this.#init.promise;
     return [
@@ -1375,9 +1392,6 @@ export class FakeQuery implements Query {
   }
   getContextUsage(): ReturnType<Query["getContextUsage"]> {
     return this.#unused("getContextUsage");
-  }
-  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(): ReturnType<Query["usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET"]> {
-    return this.#unused("usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET");
   }
   readFile(): ReturnType<Query["readFile"]> {
     return this.#unused("readFile");

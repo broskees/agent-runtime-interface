@@ -47,7 +47,8 @@ is fine, and each case below was checked against that vendor's own terms:
 
 - **Claude.** The driver is allowed as it is. Its "Sign in with Claude"
   method only tells the user to run `claude auth login`, Anthropic's own
-  flow, and its limits come from the SDK's `rate_limit_event` messages.
+  flow, and its limits come from the SDK: its usage call and its
+  `rate_limit_event` messages.
   Anthropic allows "an end user … signing in to the unmodified Claude Code
   binary with their own Claude subscription, including where a platform
   hosts Claude Code". It forbids third parties to "collect, store, or

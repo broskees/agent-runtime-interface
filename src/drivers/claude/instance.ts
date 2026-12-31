@@ -63,7 +63,7 @@ import { withoutHostStripped } from "../../driver-kit/env-policy.ts";
 import { pluginSwitches } from "../../driver-kit/plugins.ts";
 import { ARI_VERSION } from "../../version.ts";
 import { claudePlugins } from "./plugins.ts";
-import { limitStatusFrom, limitWindowFrom, slashCommandsFrom, strongRef } from "./mapping.ts";
+import { limitStatusFrom, limitWindowFrom, limitWindowsFromUsage, slashCommandsFrom, strongRef } from "./mapping.ts";
 import type { ClaudeLimitWindowState } from "./mapping.ts";
 import { claudeProcessOptions } from "./process.ts";
 import type { ClaudeQueryOptions, ClaudeRateLimitInfo, ClaudeResultMessage, ClaudeSdkLoader, ClaudeSdkRuntime, ClaudeUserMessage } from "./sdk.ts";
@@ -218,6 +218,22 @@ async function readAll(stream: AsyncIterable<Uint8Array>): Promise<string> {
 /** One prompt, then the end of input: what a one-shot query reads. */
 async function* onePrompt(text: string): AsyncGenerator<ClaudeUserMessage> {
   yield { type: "user", message: { role: "user", content: text }, parent_tool_use_id: null };
+}
+
+/** How long Claude Code gets to answer with the account's limits. */
+const LIMITS_READ_MS = 10_000;
+
+/** `answer`, or a failure once `ms` have passed. */
+async function within<T>(ms: number, answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** No prompt at all: a query that only answers control requests until it is closed. */
@@ -717,9 +733,34 @@ export class ClaudeInstance implements Instance {
     return limitStatusFrom(this.#limits.values());
   }
 
+  /**
+   * The SDK's usage call, from a query that gets no prompt and is closed at once. The SDK marks the call experimental,
+   * so a failure is logged and gives null.
+   */
+  async #readLimits(): Promise<ClaudeLimitWindowState[] | null> {
+    try {
+      const { runtime, claudeCode } = await this.#available();
+      const input = noPrompts();
+      const query = runtime.sdk.query({ prompt: input, options: { ...(await this.#isolatedOptions(claudeCode)), cwd: this.#host.paths.tmpDir } });
+      try {
+        const asked = query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?.({ skipBehaviors: true });
+        return asked === undefined ? null : limitWindowsFromUsage(await within(LIMITS_READ_MS, asked));
+      } finally {
+        input.end();
+        query.close();
+      }
+    } catch (error) {
+      this.#host.diagnostics.log({ level: "warn", msg: `claude: the account's limits could not be read: ${error instanceof Error ? error.message : String(error)}` });
+      return null;
+    }
+  }
+
   limits = {
-    /** What Claude Code's rate limit events reported for this account, latest per window. */
-    current: async (): Promise<LimitStatus> => limitStatusFrom(this.#limits.values()),
+    /**
+     * The account's plan limits as Claude Code reads them now, else what its rate limit events reported, latest per
+     * window: an event often names a window without a percentage, and there is none before a turn.
+     */
+    current: async (): Promise<LimitStatus> => limitStatusFrom((await this.#readLimits()) ?? this.#limits.values()),
     accountKey: (): string => (this.#managed ? `claude:managed:${this.id}` : `${this.continuationKey}:ambient`),
   };
 

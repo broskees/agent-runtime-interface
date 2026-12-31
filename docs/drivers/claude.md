@@ -503,7 +503,15 @@ exercises every supported one against the fake SDK.
 - **Catalog.** `Query.supportedModels()` from a query that loads no settings,
   MCP servers or tools, persists nothing and is closed at once; cached until
   `catalog.refresh()` or `invalidateCaches()`.
-- **Limits.** Rate limit events (`rate_limit_event`) update the instance's
+- **Limits.** `limits.current` asks Claude Code for the plan's windows with
+  the Agent SDK's usage call
+  (`usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`, with
+  `skipBehaviors`), from a query that loads no settings, MCP servers or tools,
+  gets no prompt and is closed at once. A window with no percentage is left
+  out; one model's own week is `x:claude.seven_day_<model>`. The SDK marks the
+  call experimental, so when it is missing, fails or takes over 10 seconds,
+  `limits.current` gives what the events said.
+  Rate limit events (`rate_limit_event`) update the instance's
   windows (`five_hour` is `5h`, `seven_day` is `weekly`, `overage` is
   `credits`, others are `x:claude.<type>`) and each session emits
   `limits.updated`.

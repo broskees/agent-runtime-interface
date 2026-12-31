@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `limits.current` reads the account's plan limits from Claude Code when asked,
+  through the SDK's usage call. Before, it only repeated rate limit events,
+  which are absent before a turn and often name no percentage. The events stay
+  as the fallback.
 - `plugins.list` gives the plugins installed in Claude Code, and the config's
   `plugins` names the only ones threads load.
 - `workspace.snapshot` lists the commands Claude Code offers in a directory,

@@ -280,6 +280,32 @@ describe("claude driver: capability honesty for the 43 optional members", () => 
     }
   });
 
+  test("limits.current reads the plan's windows from Claude Code, with no prompt, and falls back to the events", async () => {
+    const rig = await openClaudeRig();
+    try {
+      const at = "2027-01-04T21:00:00+00:00";
+      const resetsAt = "2027-01-04T21:00:00.000Z";
+      rig.world.usage = { five_hour: null, seven_day: { utilization: 3, resets_at: at }, seven_day_opus: { utilization: null, resets_at: at }, model_scoped: [{ display_name: "Fable", utilization: 0, resets_at: null }] };
+      assert.deepEqual(await rig.instance.limits!.current(), { windows: [{ window: "weekly", utilization: 0.03, resetsAt }, { window: "x:claude.seven_day_fable", utilization: 0 }], limited: false });
+      const options = rig.world.queries.at(-1)!.options;
+      assert.deepEqual([options.tools, options.mcpServers, options.strictMcpConfig, options.settingSources, options.persistSession], [[], {}, true, [], false]);
+      assert.deepEqual(rig.world.calls.filter((call) => call.kind === "usage" || call.kind === "prompt"), [{ kind: "usage", skipBehaviors: true }]);
+
+      rig.world.usage = { five_hour: { utilization: 100, resets_at: at } };
+      assert.deepEqual(await rig.instance.limits!.current(), { windows: [{ window: "5h", utilization: 1, resetsAt }], limited: true, resetsAt });
+
+      rig.world.usage = new Error("the call is gone");
+      const thread = await rig.thread();
+      const { turnId, native } = await rig.turn(thread.id, "Work.");
+      await native.rateLimit({ status: "allowed", rateLimitType: "seven_day", utilization: 0.4 });
+      await native.complete();
+      await rig.terminal(turnId);
+      assert.deepEqual(await rig.instance.limits!.current(), { windows: [{ window: "weekly", utilization: 0.4 }], limited: false });
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
   test("textGeneration.generate runs Claude Code without tools, MCP servers or settings, as text or against a schema", async () => {
     const rig = await openClaudeRig();
     try {

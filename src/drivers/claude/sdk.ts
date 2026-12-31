@@ -295,6 +295,19 @@ export type ClaudeInitializeResult = { models: ClaudeModelInfo[]; commands: Clau
 export type ClaudeRewindResult = { canRewind: boolean; error?: string; filesChanged?: string[]; insertions?: number; deletions?: number };
 export type ClaudeSetServersResult = { added: string[]; removed: string[]; errors: Record<string, string> };
 
+/** One plan window of `ClaudePlanUsage`: percent used (0 to 100) and when it resets (ISO 8601). */
+export type ClaudeUsageWindow = { utilization: number | null; resets_at: string | null };
+/** The plan rate limits of the SDK's usage answer, as far as this driver reads them. */
+export type ClaudePlanUsage = {
+  rate_limits_available: boolean;
+  rate_limits:
+    | ({ [name in "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet"]?: ClaudeUsageWindow | null } & {
+        /** A week of its own for one model, under the server's name for it ("Fable"). */
+        model_scoped?: Array<ClaudeUsageWindow & { display_name: string }>;
+      })
+    | null;
+};
+
 /** The `Query` a `query()` call returns: its message stream plus the control methods the driver calls. */
 export type ClaudeQuery = AsyncIterable<ClaudeMessage> & {
   readonly interrupt: () => Promise<unknown>;
@@ -306,6 +319,8 @@ export type ClaudeQuery = AsyncIterable<ClaudeMessage> & {
   readonly rewindFiles: (userMessageId: string, options?: { dryRun?: boolean }) => Promise<ClaudeRewindResult>;
   readonly initializationResult: () => Promise<ClaudeInitializeResult>;
   readonly supportedModels: () => Promise<ClaudeModelInfo[]>;
+  /** The SDK marks it experimental and says its name will change, so it may be missing. */
+  readonly usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: (options?: { skipBehaviors?: boolean }) => Promise<ClaudePlanUsage>;
   readonly supportedCommands: () => Promise<ClaudeSlashCommand[]>;
   readonly close: () => void;
 };

@@ -1,5 +1,14 @@
 # `claude` driver changelog
 
+## Unreleased
+
+- A turn that went on and answered after a `rejected` rate limit event ends
+  `completed`. Before, it ended `failed` with `usage_limit`, and its failure
+  message was the whole answer. A turn fails with `usage_limit` when its result
+  reports an error, or when its last message is Claude Code's limit notice.
+- A failure's message is never the turn's reply: the last assistant message
+  gives its text only when it carries an error.
+
 ## 0.3.9
 
 - `limits.current` reads the account's plan limits from Claude Code when asked,

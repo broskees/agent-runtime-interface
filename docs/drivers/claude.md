@@ -224,9 +224,18 @@ Claude Code.
 - **Process exit** ends the turn `failed` with `transport_error` and
   `threadDisposition: "reusable"`: the next turn resumes the session in a new
   process. Background tasks end with the process.
-- **Failures.** A rejected rate limit, an assistant `rate_limit` error or an
-  API 429 is `usage_limit`, with `resetAt` from the rate limit event's
-  `resetsAt`. `authentication_failed` and its relatives, or a 401/403, are
+- **Failures.** A result that reports an error fails the turn. After a
+  rejected rate limit, an assistant `rate_limit` error or an API 429 the
+  failure is `usage_limit`, with `resetAt` from the rate limit event's
+  `resetsAt`. A rejected rate limit alone fails no turn: a turn was seen to
+  go on and answer after one (2027-01-01; the SDK's event type also has
+  fields for extra usage, `isUsingOverage` and `overageStatus`). Such a turn
+  ends `completed`, and the limit reaches the host as `limits.updated`. A
+  result that reports no error fails the turn
+  only when the turn's last message is Claude Code's limit notice, after a
+  rejected rate limit. The failure's message is the result's text or errors,
+  else the text of the last assistant message when that message carries an
+  error, never the turn's reply. `authentication_failed` and its relatives, or a 401/403, are
   `permission_error`, and also poison the instance's auth scope for 30
   seconds. `invalid_request` and `model_not_found` are `validation_error`;
   the rest are `provider_error`.

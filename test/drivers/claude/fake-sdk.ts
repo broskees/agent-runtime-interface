@@ -77,6 +77,8 @@ export interface FakeTurn extends NativeTurn {
   askQuestions(questions: Array<{ question: string; header: string; options: Array<{ label: string; description: string }>; multiSelect: boolean }>): Promise<PermissionResult>;
   /** Calls `canUseTool` for a tool with the given suggestions and context and resolves with the result. */
   ask(toolName: string, input: Record<string, unknown>, extra?: { suggestions?: PermissionUpdate[]; agentID?: string; suppressAlwaysAllowRule?: boolean }): Promise<PermissionResult>;
+  /** Writes an assistant message that carries an API error, and does not end the turn (`fail` ends it after such a message). */
+  sayError(text: string, error: NonNullable<SDKAssistantMessage["error"]>): Promise<void>;
   /** Streams a rate limit event, as Claude Code does on claude.ai subscriptions. */
   rateLimit(info: { status: "allowed" | "allowed_warning" | "rejected"; resetsAt?: number; rateLimitType?: "five_hour" | "seven_day"; utilization?: number }): Promise<void>;
   /** Claude calls its SetGoal tool; `askUser` (the tool's default) only proposes the goal to the user. */
@@ -803,6 +805,13 @@ class FakeNativeTurn implements FakeTurn {
     this.#end();
     query.emit(this.#result({ is_error: true, api_error_status: status, result: text, terminal_reason: "api_error" }));
     query.afterTurn();
+  }
+
+  async sayError(text: string, error: NonNullable<SDKAssistantMessage["error"]>): Promise<void> {
+    this.#live();
+    const query = this.#query;
+    query.assistant(betaMessage(`msg_${query.world.uuid()}`, [{ type: "text", text, citations: null }], "end_turn"), { error });
+    this.lastText = text;
   }
 
   async failAuthentication(): Promise<void> {

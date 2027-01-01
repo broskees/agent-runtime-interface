@@ -1203,7 +1203,8 @@ export class ClaudeSession implements Session {
     // A subagent's frames go to its own transcript and never start a turn.
     const turn = parentToolUseId === null ? this.#turnFor(thread, message.uuid) : undefined;
     const scope: ItemScope = turn ?? this.#child(thread, parentToolUseId!);
-    if (turn !== undefined && message.error !== undefined) turn.assistantError = message.error;
+    // The error of the turn's last message: a turn that went on after an error's message did not end with that error.
+    if (turn !== undefined) turn.assistantError = message.error;
     const seen = scope.blocksSeen.get(message.message.id) ?? 0;
     message.message.content.forEach((block, offset) => {
       const index = seen + offset;

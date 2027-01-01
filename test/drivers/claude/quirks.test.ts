@@ -602,4 +602,38 @@ describe("claude driver quirks", () => {
       await rig.cleanup();
     }
   });
+
+  // 2027-01-01: Claude Code reported a rejected rate limit during a turn that went on and answered. To 0.3.9 the turn
+  // ended failed with usage_limit, and its failure message was the whole answer, which a host then showed as an error.
+  test("a rejected rate limit does not fail a turn that went on and answered; the limit stays the instance's", async () => {
+    const rig = await openClaudeRig();
+    try {
+      const thread = await rig.thread();
+      const { turnId, native } = await rig.turn(thread.id, "Work.");
+      await native.rateLimit({ status: "rejected", resetsAt: 1_900_000_000, rateLimitType: "five_hour", utilization: 1 });
+      await native.completeWith({ text: "Done: the fix is merged." });
+      const terminal = await rig.terminal(turnId);
+      assert.equal(terminal.status, "completed");
+      assert.equal(terminal.failure, undefined);
+      assert.equal((await rig.instance.limits!.current()).limited, true);
+    } finally {
+      await rig.cleanup();
+    }
+  });
+
+  test("a turn that went on after Claude Code's limit notice and answered completed: only the last message's error is the turn's", async () => {
+    const rig = await openClaudeRig();
+    try {
+      const thread = await rig.thread();
+      const { turnId, native } = await rig.turn(thread.id, "Work.");
+      await native.rateLimit({ status: "rejected", resetsAt: 1_900_000_000, rateLimitType: "five_hour", utilization: 1 });
+      await native.sayError("You've hit your limit · resets soon", "rate_limit");
+      await native.completeWith({ text: "Done: the fix is merged." });
+      const terminal = await rig.terminal(turnId);
+      assert.equal(terminal.status, "completed");
+      assert.equal(terminal.failure, undefined);
+    } finally {
+      await rig.cleanup();
+    }
+  });
 });

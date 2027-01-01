@@ -366,7 +366,11 @@ export interface TurnFailureEvidence {
   readonly assistantError?: string | undefined;
   /** The text of that message. */
   readonly assistantText?: string | undefined;
-  /** The latest `rejected` rate limit seen during the turn. */
+  /**
+   * The latest `rejected` rate limit seen during the turn. It does not say
+   * that the turn stopped: a turn was seen to go on and answer after one
+   * (2027-01-01; the SDK's event also has fields for extra usage).
+   */
   readonly rejectedLimit?: ClaudeRateLimitInfo | undefined;
 }
 
@@ -376,17 +380,25 @@ export function isAbortedResult(result: ClaudeResultMessage): boolean {
   return result.subtype !== "success" && (result.errors ?? []).some((error) => /interrupt|abort/i.test(error));
 }
 
-/** The failure a result reports, or undefined when the turn completed. */
+/**
+ * The failure a result reports, or undefined when the turn completed.
+ *
+ * A result that reports no error is a failure only when the turn's last
+ * message is Claude Code's notice that the account has no use left, after a
+ * `rejected` rate limit. A `rejected` rate limit alone is none: a turn that
+ * went on and answered after it completed. To 0.3.9 such a turn ended `failed`
+ * with `usage_limit`, and its failure message was the whole answer.
+ */
 export function failureFromResult(result: ClaudeResultMessage, evidence: TurnFailureEvidence): Failure | undefined {
   const failed = result.is_error || result.subtype !== "success";
-  if (!failed && evidence.rejectedLimit === undefined) return undefined;
-  const message =
-    (result.subtype === "success" ? result.result : (result.errors ?? []).join("\n")) || evidence.assistantText || `Claude Code ended the turn with ${result.subtype}`;
-  const limited =
-    evidence.rejectedLimit !== undefined ||
-    evidence.assistantError === "rate_limit" ||
-    result.api_error_status === 429 ||
-    USAGE_LIMIT_PREFIXES.some((prefix) => message.startsWith(prefix) || (evidence.assistantText ?? "").startsWith(prefix));
+  const said = (result.subtype === "success" ? result.result : undefined) ?? "";
+  const lastText = evidence.assistantText ?? "";
+  const limitNotice = evidence.assistantError === "rate_limit" || USAGE_LIMIT_PREFIXES.some((prefix) => said.startsWith(prefix) || lastText.startsWith(prefix));
+  if (!failed && !(evidence.rejectedLimit !== undefined && limitNotice)) return undefined;
+  // The last message's text is the failure's message only when that message is an error's: any other is the turn's reply.
+  const errorText = evidence.assistantError !== undefined || limitNotice ? evidence.assistantText : undefined;
+  const message = (result.subtype === "success" ? result.result : (result.errors ?? []).join("\n")) || errorText || `Claude Code ended the turn with ${result.subtype}`;
+  const limited = evidence.rejectedLimit !== undefined || limitNotice || result.api_error_status === 429 || USAGE_LIMIT_PREFIXES.some((prefix) => message.startsWith(prefix));
   if (limited) {
     const resetsAt = evidence.rejectedLimit?.resetsAt;
     return {

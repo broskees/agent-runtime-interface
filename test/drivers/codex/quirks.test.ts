@@ -417,6 +417,49 @@ describe("codex quirks", () => {
     assert.notEqual((next as { turnId: string }).turnId, turnId);
   });
 
+  test("identical MCP prompts require separate explicit decisions and show the supplied tool arguments", async () => {
+    rig = await codexRig();
+    const opened = await rig.open();
+    const thread = await opened.session.createThread({ cwd: rig.cwd, policy: policy(rig.cwd) });
+    await opened.session.startTurn({ threadId: thread.id, clientTurnKey: "mcp", intent: "start", content: [{ type: "text", text: "Check both." }] });
+    const native = await rig.nextTurn();
+    const form = { mode: "form", message: "Allow this action?", requestedSchema: { type: "object", properties: {} } };
+    const ask = (branch: string) => native.elicit({
+      ...form, _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "publish", tool_params: { branch }, persist: "always" },
+    });
+    const pending = (index: number) => opened.until(() => opened.bodies("request.upsert").filter((body) => body.request.status === "pending")[index]?.request, "MCP request");
+    const first = ask("one");
+    const second = ask("two");
+    const a = await pending(0);
+    const b = await pending(1);
+    assert.notEqual(a.id, b.id);
+    assert.equal(a.kind, "mcp_elicitation");
+    assert.equal(a.questions, undefined);
+    assert.deepEqual(a.subject?.tool, { server: "example", name: "publish\nAllow this action?", input: { branch: "one" } });
+    assert.deepEqual(b.subject?.tool?.input, { branch: "two" });
+    await assert.rejects(opened.session.respond({ requestId: a.id, responseKey: "empty", answers: {} }), (error) => isAriError(error, "validation"));
+    await opened.session.respond({ requestId: b.id, responseKey: "decision", optionId: "accept" });
+    assert.deepEqual(await second, { action: "accept", content: {} });
+    await opened.session.respond({ requestId: a.id, responseKey: "decision", optionId: "decline" });
+    assert.deepEqual(await first, { action: "decline" });
+
+    const cancelled = native.elicit(form);
+    const c = await pending(2);
+    assert.deepEqual(c.subject?.tool, { server: "example", name: form.message });
+    await opened.session.respond({ requestId: c.id, responseKey: "cancel", optionId: "cancel" });
+    assert.deepEqual(await cancelled, { action: "cancel" });
+    const unsafe = { codex_approval_kind: "mcp_tool_call", tool_name: "publish", tool_params: { ids: [2 ** 53] } };
+    assert.deepEqual(await native.elicit({ ...form, _meta: unsafe }), { action: "decline" });
+
+    const question = native.elicit({ ...form, requestedSchema: { type: "object", properties: { branch: { type: "string" } } } });
+    const q = await pending(3);
+    assert.equal(q.questions?.[0]?.id, "branch");
+    await opened.session.respond({ requestId: q.id, responseKey: "form", answers: { branch: { text: "main" } } });
+    assert.deepEqual(await question, { action: "accept", content: { branch: "main" } });
+    assert.deepEqual(await native.elicit({ mode: "openai/userVerification", challenge: "proof", title: "Verify", description: "Verify identity" }), { action: "decline" });
+    await native.complete();
+  });
+
   test("the approvals pinned Codex produces keep each decision as its own option, and the reply is the exact decision chosen", async () => {
     rig = await codexRig();
     const opened = await rig.open();
